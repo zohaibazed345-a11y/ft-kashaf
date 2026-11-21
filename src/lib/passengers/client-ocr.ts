@@ -23,14 +23,91 @@ function getAuthHeaders(): HeadersInit {
 }
 
 /**
+ * Renders up to 3 pages of a scanned PDF to canvas using pdfjs-dist and runs Tesseract OCR.
+ */
+async function runScannedPdfOcr(
+  file: File,
+  onProgress?: (status: string) => void
+): Promise<string> {
+  try {
+    onProgress?.('Rendering scanned PDF pages...');
+    const pdfjsLib = await import('pdfjs-dist');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
+
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const maxPages = Math.min(pdf.numPages, 3);
+    const Tesseract = await import('tesseract.js');
+    const texts: string[] = [];
+
+    for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+      onProgress?.(`Running OCR on PDF page ${pageNum}/${maxPages}...`);
+      const page = await pdf.getPage(pageNum);
+      const viewport = page.getViewport({ scale: 2.0 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+
+      await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+      const result = await Tesseract.recognize(canvas, 'eng');
+      if (result.data.text) {
+        texts.push(result.data.text);
+      }
+    }
+
+    return texts.join('\n');
+  } catch {
+    return '';
+  }
+}
+
+async function parseOcrTextViaApi(
+  ocrText: string
+): Promise<ClientExtractResult> {
+  const formData = new FormData();
+  formData.append('ocrText', ocrText);
+
+  const res = await fetch('/api/v1/passengers/extract', {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: formData,
+  });
+
+  const data = (await res.json()) as {
+    passengers?: ExtractedPassenger[];
+    extractedTrip?: ExtractedTripMetadata;
+    method?: string;
+    error?: string;
+  };
+
+  if (!res.ok) {
+    return {
+      passengers: [],
+      extractedTrip: {},
+      method: 'error',
+      error: data.error ?? `HTTP ${res.status}`,
+    };
+  }
+
+  return {
+    passengers: data.passengers ?? [],
+    extractedTrip: data.extractedTrip ?? {},
+    method: data.method ?? 'client_tesseract_ocr',
+  };
+}
+
+/**
  * Extracts passengers and trip metadata from Images/Screenshots (via client-side
- * Tesseract.js OCR — zero API keys required) or PDF/CSV/TXT files (via /api/v1/passengers/extract).
+ * Tesseract.js OCR) or PDF/CSV/TXT files (with automatic scanned-PDF canvas OCR fallback).
  */
 export async function extractPassengersFromFile(
   file: File,
   onProgress?: (status: string) => void
 ): Promise<ClientExtractResult> {
   const isImage = file.type.startsWith('image/');
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
   try {
     if (isImage) {
@@ -41,47 +118,16 @@ export async function extractPassengersFromFile(
         const result = await Tesseract.recognize(file, 'eng');
         ocrText = result.data.text ?? '';
       } catch {
-        // Fallback: send raw image to server endpoint if Tesseract is blocked
+        // Fallback below
       }
 
-      const formData = new FormData();
       if (ocrText.trim().length > 0) {
-        formData.append('ocrText', ocrText);
-      } else {
-        formData.append('file', file);
+        onProgress?.('Parsing passenger list...');
+        return await parseOcrTextViaApi(ocrText);
       }
-
-      onProgress?.('Parsing passenger list...');
-      const res = await fetch('/api/v1/passengers/extract', {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: formData,
-      });
-
-      const data = (await res.json()) as {
-        passengers?: ExtractedPassenger[];
-        extractedTrip?: ExtractedTripMetadata;
-        method?: string;
-        error?: string;
-      };
-
-      if (!res.ok) {
-        return {
-          passengers: [],
-          extractedTrip: {},
-          method: 'error',
-          error: data.error ?? `HTTP ${res.status}`,
-        };
-      }
-
-      return {
-        passengers: data.passengers ?? [],
-        extractedTrip: data.extractedTrip ?? {},
-        method: data.method ?? 'client_tesseract_ocr',
-      };
     }
 
-    // PDF, CSV, or TXT — send directly to /api/v1/passengers/extract
+    // PDF, CSV, TXT, or image fallback
     onProgress?.('Extracting from document...');
     const formData = new FormData();
     formData.append('file', file);
@@ -96,6 +142,7 @@ export async function extractPassengersFromFile(
       passengers?: ExtractedPassenger[];
       extractedTrip?: ExtractedTripMetadata;
       method?: string;
+      needsClientOcr?: boolean;
       error?: string;
     };
 
@@ -106,6 +153,15 @@ export async function extractPassengersFromFile(
         method: 'error',
         error: data.error ?? `HTTP ${res.status}`,
       };
+    }
+
+    // Scanned PDF fallback: render PDF pages to canvas and run Tesseract OCR
+    if (isPdf && (data.needsClientOcr || (data.passengers ?? []).length === 0)) {
+      const pdfOcrText = await runScannedPdfOcr(file, onProgress);
+      if (pdfOcrText.trim().length > 0) {
+        onProgress?.('Parsing scanned PDF...');
+        return await parseOcrTextViaApi(pdfOcrText);
+      }
     }
 
     return {

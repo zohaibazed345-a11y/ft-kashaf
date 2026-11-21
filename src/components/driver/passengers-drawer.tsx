@@ -224,29 +224,33 @@ export function PassengersDrawer({
           {/* Passenger List */}
           {passengers.length > 0 && (
             <ul className="max-h-56 space-y-2 overflow-y-auto">
-              {passengers.map((p, idx) => (
-                <li
-                  key={`${p.fullName}-${idx}`}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-surface-muted px-3 py-2 text-sm"
-                >
-                  <div>
-                    <p className="font-extrabold text-slate-deep">
-                      {idx + 1}. {p.fullName}
-                    </p>
-                    <p className="text-xs font-semibold text-slate-600">
-                      {p.passportNo} • {p.nationality} • {p.visaType}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemove(idx)}
-                    className="rounded-lg p-2 text-red-600 hover:bg-red-50"
-                    aria-label="Remove passenger"
+              {passengers.map((p, idx) => {
+                const cleanName = p.fullName.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '').trim();
+                const cleanPassport = p.passportNo.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '').trim();
+                return (
+                  <li
+                    key={`${cleanName}-${idx}`}
+                    className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-surface-muted px-3 py-2.5 text-sm"
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </li>
-              ))}
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words font-extrabold leading-snug text-slate-deep">
+                        {idx + 1}. {cleanName}
+                      </p>
+                      <p className="mt-0.5 break-words text-xs font-semibold text-slate-600">
+                        {cleanPassport} • {p.nationality} • {p.visaType}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemove(idx)}
+                      className="shrink-0 rounded-lg p-2 text-red-600 hover:bg-red-50"
+                      aria-label="Remove passenger"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

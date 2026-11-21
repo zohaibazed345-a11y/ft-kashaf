@@ -132,10 +132,15 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
 }
 
 function sanitizeText(text: string | null | undefined, hasUnicodeFont: boolean): string {
-  const raw = (text ?? '').toString().trim();
+  const raw = (text ?? '')
+    .toString()
+    .replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '')
+    .replace(/[—–]/g, '-')
+    .replace(/[•]/g, '|')
+    .trim();
   if (!raw) return '-';
   if (hasUnicodeFont) return raw;
-  return raw.replace(/[^\x20-\x7E]/g, '').trim() || '-';
+  return raw.replace(/[^\x20-\x7E]/g, '').replace(/\s+/g, ' ').trim() || '-';
 }
 
 export async function generateKashafPdfBytes(
@@ -455,19 +460,20 @@ export async function generateKashafPdfBytes(
 
   y2 = drawSectionBox(page2, y2, '3. JOURNEY ROUTE, CUSTOMER & TELEMETRY');
   drawField(page2, y2, 'Customer / Group', customerName);
-  y2 -= 18;
+  y2 -= 20;
   drawField(page2, y2, 'Origin', input.route.originCity);
-  drawField(page2, y2, 'Destination', input.route.destinationCity, 260);
-  y2 -= 18;
+  y2 -= 20;
+  drawField(page2, y2, 'Destination', input.route.destinationCity);
+  y2 -= 20;
   drawField(page2, y2, 'Checkpoint / Miqat', input.route.borderCrossing || 'Direct Transfer');
+  y2 -= 20;
   drawField(
     page2,
     y2,
     'GPS Stamp',
-    input.gps ? `${input.gps.latitude.toFixed(5)}, ${input.gps.longitude.toFixed(5)}` : 'Captured on Device',
-    260
+    input.gps ? `${input.gps.latitude.toFixed(5)}, ${input.gps.longitude.toFixed(5)}` : 'Captured on Device'
   );
-  y2 -= 18;
+  y2 -= 20;
   drawField(page2, y2, 'Notes', input.trip?.notes || 'None');
 
   // =========================================================================
@@ -477,14 +483,14 @@ export async function generateKashafPdfBytes(
   let y3 = drawPageChrome(
     page3,
     3,
-    'PDF 03 — APPROVED PASSENGER MANIFEST',
+    'PDF 03 - APPROVED PASSENGER MANIFEST',
     'قائمة الركاب المعتمدة'
   );
 
   y3 = drawSectionBox(
     page3,
     y3,
-    `PASSENGER LIST — TOTAL: ${passengers.length} PASSENGERS (MAX 45)`
+    `PASSENGER LIST - TOTAL: ${passengers.length} ${passengers.length === 1 ? 'PASSENGER' : 'PASSENGERS'} (MAX 45)`
   );
 
   // Table Header
@@ -585,44 +591,44 @@ export async function generateKashafPdfBytes(
 
   page4.drawRectangle({
     x: margin,
-    y: y4 - 16,
+    y: y4 - 18,
     width: page4.getSize().width - margin * 2,
-    height: 18,
+    height: 20,
     color: saudiGreen,
   });
-  page4.drawText('#', { x: margin + 8, y: y4 - 11, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
-  page4.drawText('Inspection Item', { x: margin + 36, y: y4 - 11, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
-  page4.drawText('Status', { x: margin + 390, y: y4 - 11, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
-  y4 -= 32;
+  page4.drawText('#', { x: margin + 10, y: y4 - 12, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
+  page4.drawText('Inspection Item', { x: margin + 40, y: y4 - 12, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
+  page4.drawText('Status', { x: margin + 420, y: y4 - 12, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
+  y4 -= 36;
 
   INSPECTION_LABELS.forEach((item, idx) => {
     const isOk = checklist[item.key];
-    if (idx % 2 === 1) {
-      page4.drawRectangle({
-        x: margin,
-        y: y4 - 5,
-        width: page4.getSize().width - margin * 2,
-        height: 22,
-        color: lightBg,
-      });
-    }
+    page4.drawRectangle({
+      x: margin,
+      y: y4 - 6,
+      width: page4.getSize().width - margin * 2,
+      height: 22,
+      color: idx % 2 === 1 ? lightBg : rgb(1, 1, 1),
+      borderColor: borderGray,
+      borderWidth: 0.5,
+    });
     page4.drawText(String(idx + 1), {
-      x: margin + 8,
-      y: y4,
+      x: margin + 10,
+      y: y4 + 1,
       size: 9,
       font: boldFont,
       color: deepSlate,
     });
     page4.drawText(item.en, {
-      x: margin + 36,
-      y: y4,
+      x: margin + 40,
+      y: y4 + 1,
       size: 9,
       font: regularFont,
       color: deepSlate,
     });
     page4.drawText(isOk ? 'OK' : 'DEFECT', {
-      x: margin + 390,
-      y: y4,
+      x: margin + 420,
+      y: y4 + 1,
       size: 9,
       font: boldFont,
       color: isOk ? saudiGreen : dangerRed,

@@ -66,34 +66,81 @@ const KNOWN_NATIONALITIES = [
 
 const VISA_TYPES = ['UMRAH', 'HAJJ', 'VISIT', 'TOURIST', 'RESIDENT', 'IQAMA'];
 
+const PDF_SYNTAX_PATTERN =
+  /(\/Type|\/Font|\/Page|\/Filter|FlateDecode|endobj|endstream|xref|trailer|startxref|BT\s|ET\s|\bTf\b|\bTd\b|\bTj\b|\bTJ\b)/i;
+
 /**
- * Extracts readable text from a PDF buffer using Node's built-in zlib
- * (handles both uncompressed and FlateDecode content streams).
+ * Strips control characters, replacement characters, and stray binary noise.
+ */
+export function sanitizeCleanText(input: string | null | undefined): string {
+  if (!input) return '';
+  return input
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFD]/g, '')
+    .replace(/[—–]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Rejects binary/mojibake/PDF-syntax garbage strings.
+ */
+export function isLikelyGarbageText(text: string): boolean {
+  if (!text) return true;
+  if (text.includes('\uFFFD')) return true;
+  if (PDF_SYNTAX_PATTERN.test(text)) return true;
+
+  // Reject if too many non-alphanumeric symbols
+  const nonSpace = text.replace(/\s+/g, '');
+  if (nonSpace.length === 0) return true;
+  const validChars = nonSpace.match(/[A-Za-z0-9\u0600-\u06FF.,\-/()' ]/g)?.length ?? 0;
+  return validChars / nonSpace.length < 0.78;
+}
+
+export function isValidPassportNo(val: string): boolean {
+  const cleaned = sanitizeCleanText(val).toUpperCase();
+  if (cleaned.length < 6 || cleaned.length > 12) return false;
+  return /^[A-Z]{1,3}[0-9]{5,9}$/.test(cleaned) || /^[0-9]{8,10}$/.test(cleaned);
+}
+
+export function isValidHumanName(val: string): boolean {
+  const cleaned = sanitizeCleanText(val);
+  if (cleaned.length < 3 || cleaned.length > 80) return false;
+  if (isLikelyGarbageText(cleaned)) return false;
+  // Must contain at least 3 alphabetic characters and mostly letters/spaces
+  const letters = cleaned.match(/[A-Za-z\u0600-\u06FF]/g)?.length ?? 0;
+  if (letters < 3) return false;
+  const digits = cleaned.match(/[0-9]/g)?.length ?? 0;
+  if (digits > 2) return false;
+  return true;
+}
+
+/**
+ * Extracts readable text from a PDF buffer using Node's built-in zlib.
+ * Filters out binary/mojibake chunks so scanned PDFs cleanly return empty text.
  */
 export function extractTextFromPdfBuffer(buffer: Buffer): string {
   const raw = buffer.toString('latin1');
   const chunks: string[] = [];
 
   const extractPdfStringOps = (content: string) => {
-    // Match (text) Tj or [(text) ...] TJ
     const parenRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)/g;
     let match: RegExpExecArray | null;
     while ((match = parenRegex.exec(content)) !== null) {
-      const cleaned = match[1]
-        .replace(/\\n/g, '\n')
-        .replace(/\\r/g, '\r')
-        .replace(/\\t/g, '\t')
-        .replace(/\\\(/g, '(')
-        .replace(/\\\)/g, ')')
-        .replace(/\\\\/g, '\\')
-        .trim();
-      if (cleaned.length > 0) {
+      const cleaned = sanitizeCleanText(
+        match[1]
+          .replace(/\\n/g, '\n')
+          .replace(/\\r/g, '\r')
+          .replace(/\\t/g, '\t')
+          .replace(/\\\(/g, '(')
+          .replace(/\\\)/g, ')')
+          .replace(/\\\\/g, '\\')
+      );
+      if (cleaned.length >= 2 && !isLikelyGarbageText(cleaned)) {
         chunks.push(cleaned);
       }
     }
   };
 
-  // Decompress FlateDecode streams
   const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
   let streamMatch: RegExpExecArray | null;
   while ((streamMatch = streamRegex.exec(raw)) !== null) {
@@ -134,22 +181,82 @@ function detectVisaType(text: string): string {
 function detectHub(text: string): string | undefined {
   const lower = text.toLowerCase();
   if (lower.includes('jeddah') || lower.includes('kaia') || lower.includes('جدة')) {
-    return 'Jeddah — KAIA Airport';
+    return 'Jeddah - KAIA Airport';
   }
   if (lower.includes('makkah') || lower.includes('mecca') || lower.includes('مكة')) {
-    return 'Makkah — Haram & Hotels';
+    return 'Makkah - Haram & Hotels';
   }
   if (lower.includes('madinah') || lower.includes('medina') || lower.includes('المدينة')) {
-    return 'Madinah — Prophet Mosque & Hotels';
+    return 'Madinah - Prophet Mosque & Hotels';
   }
   if (lower.includes('taif') || lower.includes('الطائف')) {
-    return 'Taif — Miqat Qarn Al-Manazil';
+    return 'Taif - Miqat Qarn Al-Manazil';
   }
   return undefined;
 }
 
 /**
- * Deterministic parser for passenger lists & trip metadata from text/PDF/OCR output.
+ * Extracts a single passenger from a labeled Umrah/Visit Visa or Passport document.
+ */
+function tryExtractSingleVisaDocument(lines: string[], fullText: string): ExtractedPassenger | null {
+  let fullName = '';
+  let passportNo = '';
+  let nationality = '';
+  let visaType = detectVisaType(fullText);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const nextLine = lines[i + 1] ?? '';
+
+    if (!fullName && /^(full\s*name|name|passenger\s*name|holder\s*name)\s*[:\-]/i.test(line)) {
+      const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
+      if (isValidHumanName(val)) fullName = val;
+      else if (isValidHumanName(nextLine)) fullName = sanitizeCleanText(nextLine);
+    }
+
+    if (!passportNo && /(passport\s*(no|number|#)?|document\s*no)\s*[:\-]/i.test(line)) {
+      const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
+      const m = val.match(/\b([A-Z]{1,3}\d{5,9}|\d{8,10})\b/i);
+      if (m && isValidPassportNo(m[1])) passportNo = m[1].toUpperCase();
+      else {
+        const mNext = nextLine.match(/\b([A-Z]{1,3}\d{5,9}|\d{8,10})\b/i);
+        if (mNext && isValidPassportNo(mNext[1])) passportNo = mNext[1].toUpperCase();
+      }
+    }
+
+    if (!nationality && /^nationality\s*[:\-]/i.test(line)) {
+      const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
+      if (val.length >= 2 && !isLikelyGarbageText(val)) nationality = val;
+    }
+
+    if (/^visa\s*type\s*[:\-]/i.test(line)) {
+      const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
+      if (val.length >= 2) visaType = detectVisaType(val);
+    }
+  }
+
+  // Fallback passport match anywhere in document if name was found
+  if (fullName && !passportNo) {
+    const anyPassport = fullText.match(/\b([A-Z]{1,2}\d{6,9})\b/);
+    if (anyPassport && isValidPassportNo(anyPassport[1])) {
+      passportNo = anyPassport[1].toUpperCase();
+    }
+  }
+
+  if (fullName && passportNo) {
+    return {
+      fullName,
+      passportNo,
+      nationality: nationality || detectNationality(fullText),
+      visaType,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Strict deterministic parser for passenger lists & trip metadata from text/PDF/OCR output.
  */
 export function parsePassengersAndTripFromText(text: string): {
   passengers: ExtractedPassenger[];
@@ -157,40 +264,37 @@ export function parsePassengersAndTripFromText(text: string): {
 } {
   const lines = text
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length >= 3);
+    .map((l) => sanitizeCleanText(l))
+    .filter((l) => l.length >= 3 && !isLikelyGarbageText(l));
 
   const extractedTrip: ExtractedTripMetadata = {};
   const passengers: ExtractedPassenger[] = [];
   const seenPassports = new Set<string>();
 
-  // Extract trip metadata
-  const dateMatch = text.match(/\b(20\d{2}-\d{2}-\d{2}|\d{2}\/\d{2}\/20\d{2})\b/);
-  if (dateMatch) {
-    extractedTrip.tripDate = dateMatch[1];
-  }
-  const timeMatch = text.match(/\b([01]?\d|2[0-3]):[0-5]\d\b/);
-  if (timeMatch) {
-    extractedTrip.tripTime = timeMatch[0];
-  }
+  const cleanFullText = lines.join('\n');
+
+  const dateMatch = cleanFullText.match(/\b(20\d{2}-\d{2}-\d{2}|\d{2}\/\d{2}\/20\d{2})\b/);
+  if (dateMatch) extractedTrip.tripDate = dateMatch[1];
+
+  const timeMatch = cleanFullText.match(/\b([01]?\d|2[0-3]):[0-5]\d\b/);
+  if (timeMatch) extractedTrip.tripTime = timeMatch[0];
 
   for (const line of lines) {
     const lower = line.toLowerCase();
     if (!extractedTrip.customerName && /(customer|group|agency|company|المجموعة|العميل)\s*[:\-]/i.test(line)) {
-      const val = line.split(/[:\-]/).slice(1).join(' ').trim();
-      if (val.length >= 2) extractedTrip.customerName = val.slice(0, 120);
+      const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
+      if (val.length >= 2 && !isLikelyGarbageText(val)) extractedTrip.customerName = val.slice(0, 120);
       continue;
     }
     if (!extractedTrip.originCity && /(origin|from|pickup|من|الانطلاق)\s*[:\-]/i.test(line)) {
-      extractedTrip.originCity = detectHub(line) ?? line.split(/[:\-]/).slice(1).join(' ').trim();
+      extractedTrip.originCity = detectHub(line) ?? sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
       continue;
     }
     if (!extractedTrip.destinationCity && /(destination|to|dropoff|إلى|الوصول)\s*[:\-]/i.test(line)) {
-      extractedTrip.destinationCity = detectHub(line) ?? line.split(/[:\-]/).slice(1).join(' ').trim();
+      extractedTrip.destinationCity = detectHub(line) ?? sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
       continue;
     }
 
-    // Skip obvious header lines
     if (
       lower.includes('full name') &&
       (lower.includes('passport') || lower.includes('nationality'))
@@ -198,38 +302,39 @@ export function parsePassengersAndTripFromText(text: string): {
       continue;
     }
 
-    // 1. Delimited row (comma, tab, pipe)
+    // 1. Delimited row (comma, tab, pipe) — MUST have a valid human name AND valid passport
     if (/[,\t|]/.test(line)) {
       const parts = line
         .split(/[,\t|]+/)
-        .map((p) => p.replace(/^\d+[.)]\s*/, '').trim())
+        .map((p) => sanitizeCleanText(p.replace(/^\d+[.)]\s*/, '')))
         .filter(Boolean);
       if (parts.length >= 2) {
-        const passportCandidate =
-          parts.find((p) => /^[A-Z]{1,3}\d{5,9}$/i.test(p) || /^\d{8,10}$/.test(p)) ??
-          parts[1];
-        const nameCandidate =
-          parts.find((p) => p !== passportCandidate && /[A-Za-z\u0600-\u06FF]{2,}/.test(p)) ??
-          parts[0];
-        if (nameCandidate && passportCandidate && !seenPassports.has(passportCandidate.toUpperCase())) {
+        const passportCandidate = parts.find((p) => isValidPassportNo(p));
+        const nameCandidate = parts.find(
+          (p) => p !== passportCandidate && isValidHumanName(p)
+        );
+        if (
+          nameCandidate &&
+          passportCandidate &&
+          !seenPassports.has(passportCandidate.toUpperCase())
+        ) {
           seenPassports.add(passportCandidate.toUpperCase());
           passengers.push({
-            fullName: nameCandidate.slice(0, 180),
-            passportNo: passportCandidate.toUpperCase().slice(0, 40),
-            nationality: parts[2] || detectNationality(line),
-            visaType: parts[3] ? parts[3].toUpperCase() : detectVisaType(line),
+            fullName: nameCandidate,
+            passportNo: passportCandidate.toUpperCase(),
+            nationality: parts[2] && !isLikelyGarbageText(parts[2]) ? parts[2] : detectNationality(line),
+            visaType: parts[3] ? detectVisaType(parts[3]) : detectVisaType(line),
           });
         }
         continue;
       }
     }
 
-    // 2. Freeform line containing a passport number
-    const passportMatch = line.match(/\b([A-Z]{1,2}\d{6,9})\b/i);
-    if (passportMatch) {
+    // 2. Freeform line containing a valid passport number + valid human name
+    const passportMatch = line.match(/\b([A-Z]{1,2}\d{6,9})\b/);
+    if (passportMatch && isValidPassportNo(passportMatch[1])) {
       const passportNo = passportMatch[1].toUpperCase();
       if (seenPassports.has(passportNo)) continue;
-      seenPassports.add(passportNo);
 
       const withoutPassport = line
         .replace(passportMatch[0], '')
@@ -237,16 +342,17 @@ export function parsePassengersAndTripFromText(text: string): {
         .trim();
       const nationality = detectNationality(withoutPassport);
       const visaType = detectVisaType(withoutPassport);
-      const fullName = withoutPassport
-        .replace(new RegExp(nationality, 'ig'), '')
-        .replace(new RegExp(visaType, 'ig'), '')
-        .replace(/[\-|,:]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const fullName = sanitizeCleanText(
+        withoutPassport
+          .replace(new RegExp(nationality, 'ig'), '')
+          .replace(new RegExp(visaType, 'ig'), '')
+          .replace(/[\-|,:]+/g, ' ')
+      );
 
-      if (fullName.length >= 2) {
+      if (isValidHumanName(fullName)) {
+        seenPassports.add(passportNo);
         passengers.push({
-          fullName: fullName.slice(0, 180),
+          fullName,
           passportNo,
           nationality,
           visaType,
@@ -255,6 +361,14 @@ export function parsePassengersAndTripFromText(text: string): {
     }
 
     if (passengers.length >= 45) break;
+  }
+
+  // 3. Single Visa / Passport Document fallback (when no table rows matched)
+  if (passengers.length === 0) {
+    const single = tryExtractSingleVisaDocument(lines, cleanFullText);
+    if (single) {
+      passengers.push(single);
+    }
   }
 
   return {

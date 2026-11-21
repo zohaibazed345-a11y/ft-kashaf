@@ -251,6 +251,16 @@ export async function POST(request: Request) {
     }
 
     const parsed = parsePassengersAndTripFromText(fallbackText);
+    if (mimeType === 'application/pdf' && parsed.passengers.length === 0) {
+      return NextResponse.json({
+        ok: true,
+        passengers: [],
+        extractedTrip: parsed.extractedTrip,
+        method: 'pdf_needs_ocr',
+        needsClientOcr: true,
+      });
+    }
+
     return NextResponse.json({
       ok: true,
       passengers: parsed.passengers,
