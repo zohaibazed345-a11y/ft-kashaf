@@ -247,6 +247,7 @@ export async function POST(request: Request) {
   try {
     assertRole(getSessionFromRequest(request), ['ADMIN', 'DRIVER']);
 
+    const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
     const formData = await request.formData();
     const file = formData.get('file');
     const ocrText = formData.get('ocrText');
@@ -258,6 +259,11 @@ export async function POST(request: Request) {
         passengers: parsed.passengers,
         extractedTrip: parsed.extractedTrip,
         method: 'ocr_text_parser',
+        debug: {
+          method: 'ocr_text_parser',
+          hasGeminiKey,
+          ocrTextLength: ocrText.trim().length,
+        },
       });
     }
 
@@ -333,7 +339,15 @@ export async function POST(request: Request) {
         method: 'no_ai_key_for_image',
         diagnostic:
           geminiAttempt.diagnostic ??
-          'No GEMINI_API_KEY configured on server for direct image extraction.',
+          (hasGeminiKey
+            ? 'Gemini returned 0 passengers for this image.'
+            : 'GEMINI_API_KEY is not set in Vercel/server environment.'),
+        debug: {
+          method: 'no_ai_key_for_image',
+          hasGeminiKey,
+          geminiStatus: geminiAttempt.diagnostic ?? 'empty_result',
+          ocrTextLength: 0,
+        },
       });
     }
 
@@ -345,7 +359,17 @@ export async function POST(request: Request) {
         extractedTrip: parsed.extractedTrip,
         method: 'pdf_needs_ocr',
         needsClientOcr: true,
-        diagnostic: geminiAttempt.diagnostic,
+        diagnostic:
+          geminiAttempt.diagnostic ??
+          (hasGeminiKey
+            ? 'Gemini returned 0 passengers for this PDF; trying on-device OCR.'
+            : 'GEMINI_API_KEY is not set in Vercel/server environment; trying on-device OCR.'),
+        debug: {
+          method: 'pdf_needs_ocr',
+          hasGeminiKey,
+          geminiStatus: geminiAttempt.diagnostic ?? 'empty_result',
+          ocrTextLength: fallbackText.length,
+        },
       });
     }
 
@@ -355,6 +379,12 @@ export async function POST(request: Request) {
       extractedTrip: parsed.extractedTrip,
       method,
       diagnostic: geminiAttempt.diagnostic,
+      debug: {
+        method,
+        hasGeminiKey,
+        geminiStatus: geminiAttempt.diagnostic ?? 'ok',
+        ocrTextLength: fallbackText.length,
+      },
     });
   } catch (err: unknown) {
     if (err instanceof AuthError) {

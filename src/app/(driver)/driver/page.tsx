@@ -28,8 +28,10 @@ import { saveOfflineManifest } from '@/lib/offline/offline-store';
 import { runTwoWaySync } from '@/lib/offline/sync-engine';
 import { captureSingleManifestPoint } from '@/lib/telemetry/gps-tracker';
 import type { KashafPdfInput } from '@/lib/pdf/kashaf-pdf';
+import { generateKashafManifestNumber } from '@/lib/compliance/ksa-corridors';
 import {
   createEmptyWizardDraft,
+  normalizeIsoDate,
   saveActiveWizardDraft,
   type KashafWizardDraft,
   type PassengerDraftRow,
@@ -113,6 +115,17 @@ export default function DriverMinimalPage() {
   const [issuedHash, setIssuedHash] = React.useState<string | null>(null);
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
   const [formError, setFormError] = React.useState<string | null>(null);
+
+  // Initialize client-only date, time, and manifestNumber after mount (avoids SSR hydration #418)
+  React.useEffect(() => {
+    const now = new Date();
+    setDraft((prev) => ({
+      ...prev,
+      manifestNumber: prev.manifestNumber || generateKashafManifestNumber(now),
+      tripDate: normalizeIsoDate(prev.tripDate) || now.toISOString().slice(0, 10),
+      tripTime: prev.tripTime || now.toTimeString().slice(0, 5),
+    }));
+  }, []);
 
   // Auto-fill driver & assigned vehicle details whenever profile is loaded
   React.useEffect(() => {
@@ -505,8 +518,8 @@ export default function DriverMinimalPage() {
                 </label>
                 <input
                   type="date"
-                  value={draft.tripDate}
-                  onChange={(e) => updateDraft({ tripDate: e.target.value })}
+                  value={normalizeIsoDate(draft.tripDate)}
+                  onChange={(e) => updateDraft({ tripDate: normalizeIsoDate(e.target.value) })}
                   className="mt-1 min-h-[52px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3 text-sm font-extrabold text-slate-deep"
                 />
               </div>
@@ -634,7 +647,9 @@ export default function DriverMinimalPage() {
                 ...(meta.destinationCity && !draft.destinationCity
                   ? { destinationCity: meta.destinationCity }
                   : {}),
-                ...(meta.tripDate ? { tripDate: meta.tripDate } : {}),
+                ...(meta.tripDate && normalizeIsoDate(meta.tripDate)
+                  ? { tripDate: normalizeIsoDate(meta.tripDate) }
+                  : {}),
                 ...(meta.tripTime ? { tripTime: meta.tripTime } : {}),
               });
             }}

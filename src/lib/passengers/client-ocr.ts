@@ -158,7 +158,14 @@ export async function extractPassengersFromFile(
         const ocrText = result.data.text ?? '';
         if (ocrText.trim().length > 0) {
           onProgress?.('Parsing passenger list...');
-          return await parseOcrTextViaApi(ocrText);
+          const ocrRes = await parseOcrTextViaApi(ocrText);
+          if (ocrRes.passengers.length > 0) return ocrRes;
+          return {
+            ...ocrRes,
+            diagnostic:
+              data.diagnostic ??
+              `OCR read ${ocrText.trim().length} chars but found 0 valid passenger rows.`,
+          };
         }
       } catch {
         // Ignore OCR error
@@ -170,7 +177,14 @@ export async function extractPassengersFromFile(
       const pdfOcrText = await runScannedPdfOcr(file, onProgress);
       if (pdfOcrText.trim().length > 0) {
         onProgress?.('Parsing scanned PDF...');
-        return await parseOcrTextViaApi(pdfOcrText);
+        const ocrRes = await parseOcrTextViaApi(pdfOcrText);
+        if (ocrRes.passengers.length > 0) return ocrRes;
+        return {
+          ...ocrRes,
+          diagnostic:
+            data.diagnostic ??
+            `Scanned PDF OCR read ${pdfOcrText.trim().length} chars but found 0 valid passenger rows.`,
+        };
       }
     }
 

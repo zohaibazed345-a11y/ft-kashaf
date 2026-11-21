@@ -81,16 +81,33 @@ export interface KashafWizardDraft {
   updatedAt: number;
 }
 
+export function normalizeIsoDate(raw?: string | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  // Convert DD/MM/YYYY or MM/DD/YYYY -> YYYY-MM-DD
+  const slashMatch = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (slashMatch) {
+    const a = Number(slashMatch[1]);
+    const b = Number(slashMatch[2]);
+    const year = slashMatch[3];
+    // If first part > 12 it's definitely DD/MM/YYYY; otherwise assume DD/MM/YYYY for KSA
+    const day = a > 12 ? a : b > 12 ? b : a;
+    const month = a > 12 ? b : b > 12 ? a : b;
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+  return '';
+}
+
 export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft {
   const id =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : uuidv4();
 
-  const nowDate = new Date();
   return {
     id,
-    manifestNumber: generateKashafManifestNumber(),
+    manifestNumber: '',
     status: 'DRAFT',
     driverId,
     driverNameAr: '',
@@ -110,8 +127,8 @@ export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft
     chassisNumber: '',
     sequenceNumber: '',
     tripType: 'AIRPORT_PICKUP',
-    tripDate: nowDate.toISOString().slice(0, 10),
-    tripTime: nowDate.toTimeString().slice(0, 5),
+    tripDate: '',
+    tripTime: '',
     customerName: '',
     umrahGroupName: '',
     mutamerCount: '',

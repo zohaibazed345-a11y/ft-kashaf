@@ -137,10 +137,9 @@ export async function POST(request: Request) {
         const gps = gpsParsed.data;
 
         if (!canAccessDriverResource(session, gps.driverId)) {
-          return NextResponse.json(
-            { error: 'Forbidden: cannot push telemetry for another driver' },
-            { status: 403 }
-          );
+          // Skip stale outbox items queued under a previous driver PIN instead of failing the batch
+          processedIds.push(item.id);
+          continue;
         }
 
         const recordedDate = new Date(gps.recordedAt);
@@ -186,10 +185,9 @@ export async function POST(request: Request) {
         const mf = mfParsed.data;
 
         if (!canAccessDriverResource(session, mf.driverId)) {
-          return NextResponse.json(
-            { error: 'Forbidden: cannot push manifest for another driver' },
-            { status: 403 }
-          );
+          // Skip stale outbox items queued under a previous driver PIN instead of failing the batch
+          processedIds.push(item.id);
+          continue;
         }
 
         const [existingAudit] = await db
