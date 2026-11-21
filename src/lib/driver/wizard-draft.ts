@@ -1,5 +1,10 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { IdentityType, UmrahTripType } from '@/db/schema';
+import {
+  DEFAULT_INSPECTION_CHECKLIST,
+  type IdentityType,
+  type InspectionChecklist,
+  type UmrahTripType,
+} from '@/db/schema';
 import { generateKashafManifestNumber } from '@/lib/compliance/ksa-corridors';
 import {
   cacheMasterData,
@@ -15,6 +20,13 @@ export interface GpsStamp {
   recordedAt: number;
 }
 
+export interface PassengerDraftRow {
+  fullName: string;
+  passportNo: string;
+  nationality: string;
+  visaType: string;
+}
+
 export interface KashafWizardDraft {
   id: string;
   manifestNumber: string;
@@ -27,21 +39,30 @@ export interface KashafWizardDraft {
   identityNumber: string;
   nationality: string;
   licenseNumber: string;
+  driverCardNumber: string;
+  operatingCardNumber: string;
   vehicleId: string;
+  vehicleModel: string;
   plateLettersEn: string;
   plateDigits: string;
   plateNumberEn: string;
   plateNumberAr: string;
   chassisNumber: string;
   sequenceNumber: string;
-  // Step 2: Pilgrims & Umrah Group
+  // Step 2: Pilgrims & Umrah Group / Trips Sheet
   tripType: UmrahTripType;
+  tripDate: string;
+  tripTime: string;
+  customerName: string;
   umrahGroupName: string;
   mutamerCount: string;
   groupNationality: string;
   nusukPermitNumber: string;
   flightNumber: string;
   luggageCount: string;
+  notes: string;
+  passengers: PassengerDraftRow[];
+  inspectionChecklist: InspectionChecklist;
   // Legacy fields kept for backward compatibility
   cargoDescriptionAr: string;
   cargoDescriptionEn: string;
@@ -66,6 +87,7 @@ export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft
       ? crypto.randomUUID()
       : uuidv4();
 
+  const nowDate = new Date();
   return {
     id,
     manifestNumber: generateKashafManifestNumber(),
@@ -77,7 +99,10 @@ export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft
     identityNumber: '',
     nationality: '',
     licenseNumber: '',
+    driverCardNumber: '',
+    operatingCardNumber: '',
     vehicleId: '',
+    vehicleModel: 'Hyundai Staria',
     plateLettersEn: '',
     plateDigits: '',
     plateNumberEn: '',
@@ -85,12 +110,18 @@ export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft
     chassisNumber: '',
     sequenceNumber: '',
     tripType: 'AIRPORT_PICKUP',
+    tripDate: nowDate.toISOString().slice(0, 10),
+    tripTime: nowDate.toTimeString().slice(0, 5),
+    customerName: '',
     umrahGroupName: '',
     mutamerCount: '',
     groupNationality: '',
     nusukPermitNumber: '',
     flightNumber: '',
     luggageCount: '',
+    notes: '',
+    passengers: [],
+    inspectionChecklist: { ...DEFAULT_INSPECTION_CHECKLIST },
     cargoDescriptionAr: '',
     cargoDescriptionEn: '',
     totalWeightKg: '',

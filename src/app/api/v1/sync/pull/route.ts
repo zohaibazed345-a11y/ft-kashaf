@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
-import { and, eq, gt } from 'drizzle-orm';
-import { db, companies, drivers, manifests, vehicles } from '@/db';
+import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import {
+  db,
+  companies,
+  drivers,
+  manifests,
+  manifestPassengers,
+  vehicles,
+} from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
 
@@ -87,13 +94,35 @@ export async function GET(request: Request) {
                 .where(eq(manifests.companyId, session.companyId)),
       ]);
 
+    const manifestIds = manifestRows.map((m) => m.id);
+    const passengerRows =
+      manifestIds.length > 0
+        ? await db
+            .select()
+            .from(manifestPassengers)
+            .where(inArray(manifestPassengers.manifestId, manifestIds))
+            .orderBy(asc(manifestPassengers.sortOrder))
+        : [];
+
+    const passengersByManifest = new Map<string, typeof passengerRows>();
+    for (const p of passengerRows) {
+      const list = passengersByManifest.get(p.manifestId) ?? [];
+      list.push(p);
+      passengersByManifest.set(p.manifestId, list);
+    }
+
+    const manifestsWithPassengers = manifestRows.map((m) => ({
+      ...m,
+      passengers: passengersByManifest.get(m.id) ?? [],
+    }));
+
     return NextResponse.json({
       ok: true,
       serverTimestamp: new Date().toISOString(),
       companies: companyRows,
       vehicles: vehicleRows,
       drivers: driverRows,
-      manifests: manifestRows,
+      manifests: manifestsWithPassengers,
     });
   } catch (err: unknown) {
     if (err instanceof AuthError) {

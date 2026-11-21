@@ -1,11 +1,80 @@
+import { eq } from 'drizzle-orm';
 import { db } from './index';
-import { appUsers, companies } from './schema';
+import { appUsers, companies, drivers, vehicles } from './schema';
 import { hashPassword } from '@/lib/auth/session';
 
+const FLEET_SEED_DRIVERS = [
+  {
+    pin: '1',
+    fullNameEn: 'Asif Khan Tanoli Abdul Hannan',
+    fullNameAr: 'آصف خان تنولي عبدالمنان',
+    plateEn: '6845-STA',
+    plateAr: '٦٨٤٥ أ ط س',
+    chassisNumber: 'KMHSTARIA00006845',
+    sequenceNumber: '1000684501',
+    identityNumber: '2500000001',
+    licenseNumber: 'DL-FT-0001',
+    mobileNumber: '+966500000001',
+    email: 'driver1@ftinternational.sa',
+  },
+  {
+    pin: '2',
+    fullNameEn: 'Muhammad Asghar Sher Muhammad',
+    fullNameAr: 'محمد أصغر شير محمد',
+    plateEn: '2670-NTA',
+    plateAr: '٢٦٧٠ أ ط ن',
+    chassisNumber: 'KMHSTARIA00002670',
+    sequenceNumber: '1000267002',
+    identityNumber: '2500000002',
+    licenseNumber: 'DL-FT-0002',
+    mobileNumber: '+966500000002',
+    email: 'driver2@ftinternational.sa',
+  },
+  {
+    pin: '3',
+    fullNameEn: 'Sheraz Kayani',
+    fullNameAr: 'شيراز كياني',
+    plateEn: '3957-ATA',
+    plateAr: '٣٩٥٧ أ ط أ',
+    chassisNumber: 'KMHSTARIA00003957',
+    sequenceNumber: '1000395703',
+    identityNumber: '2500000003',
+    licenseNumber: 'DL-FT-0003',
+    mobileNumber: '+966500000003',
+    email: 'driver3@ftinternational.sa',
+  },
+  {
+    pin: '4',
+    fullNameEn: 'Muhammad Talha Abdullah',
+    fullNameAr: 'محمد طلحة عبدالله',
+    plateEn: '6846-STA',
+    plateAr: '٦٨٤٦ أ ط س',
+    chassisNumber: 'KMHSTARIA00006846',
+    sequenceNumber: '1000684604',
+    identityNumber: '2500000004',
+    licenseNumber: 'DL-FT-0004',
+    mobileNumber: '+966500000004',
+    email: 'driver4@ftinternational.sa',
+  },
+  {
+    pin: '5',
+    fullNameEn: 'Jamshed Ahsan Muhammad Ahsan',
+    fullNameAr: 'جمشيد أحسن محمد أحسن',
+    plateEn: 'SXA-8117',
+    plateAr: '٨١١٧ أ ص س',
+    chassisNumber: 'KMHSTARIA00008117',
+    sequenceNumber: '1000811705',
+    identityNumber: '2500000005',
+    licenseNumber: 'DL-FT-0005',
+    mobileNumber: '+966500000005',
+    email: 'driver5@ftinternational.sa',
+  },
+] as const;
+
 /**
- * Operator Bootstrap Script (Zero Demo Data Policy)
- * Inserts ONLY real operator-configured initial company & admin credentials
- * when all required BOOTSTRAP_* environment variables are explicitly supplied.
+ * Operator & Fleet Bootstrap Script
+ * Idempotently inserts the operator company, ADMIN account, and the 5 fleet
+ * Hyundai Staria vehicles + PIN-enabled drivers from the Drivers sheet.
  */
 export async function bootstrapOperatorAccount(): Promise<void> {
   if (!process.env.POSTGRES_URL) {
@@ -37,7 +106,7 @@ export async function bootstrapOperatorAccount(): Promise<void> {
     );
   }
 
-  const [company] = await db
+  let [company] = await db
     .insert(companies)
     .values({
       nameAr: requiredEnv.companyNameAr,
@@ -49,8 +118,15 @@ export async function bootstrapOperatorAccount(): Promise<void> {
     .returning({ id: companies.id });
 
   if (!company) {
-    console.log('Company already exists (CR/TGA conflict). Skipping bootstrap.');
-    return;
+    [company] = await db
+      .select({ id: companies.id })
+      .from(companies)
+      .where(eq(companies.crNumber, requiredEnv.crNumber))
+      .limit(1);
+  }
+
+  if (!company) {
+    throw new Error('Unable to resolve operator company record.');
   }
 
   await db
@@ -66,7 +142,74 @@ export async function bootstrapOperatorAccount(): Promise<void> {
     })
     .onConflictDoNothing();
 
-  console.log('Operator company and initial ADMIN account bootstrapped cleanly.');
+  // Idempotently seed the 5 Hyundai Staria fleet vehicles & PIN-enabled drivers
+  for (const item of FLEET_SEED_DRIVERS) {
+    await db
+      .insert(vehicles)
+      .values({
+        companyId: company.id,
+        plateNumberEn: item.plateEn,
+        plateNumberAr: item.plateAr,
+        plateType: 'PUBLIC_TRANSPORT',
+        vehicleType: 'H1_VAN',
+        vehicleModel: 'Hyundai Staria',
+        seatCapacity: 9,
+        chassisNumber: item.chassisNumber,
+        sequenceNumber: item.sequenceNumber,
+        status: 'ACTIVE',
+      })
+      .onConflictDoNothing();
+
+    const [vehicle] = await db
+      .select({ id: vehicles.id })
+      .from(vehicles)
+      .where(eq(vehicles.chassisNumber, item.chassisNumber))
+      .limit(1);
+
+    await db
+      .insert(drivers)
+      .values({
+        companyId: company.id,
+        fullNameEn: item.fullNameEn,
+        fullNameAr: item.fullNameAr,
+        identityType: 'IQAMA',
+        identityNumber: item.identityNumber,
+        nationality: 'Pakistan',
+        mobileNumber: item.mobileNumber,
+        licenseNumber: item.licenseNumber,
+        licenseExpiryDate: '2028-12-31',
+        iqamaExpiryDate: '2028-12-31',
+        driverPin: item.pin,
+        assignedVehicleId: vehicle?.id ?? null,
+        trackingStatus: 'OFFLINE',
+      })
+      .onConflictDoNothing();
+
+    const [driver] = await db
+      .select({ id: drivers.id })
+      .from(drivers)
+      .where(eq(drivers.identityNumber, item.identityNumber))
+      .limit(1);
+
+    if (driver) {
+      await db
+        .insert(appUsers)
+        .values({
+          companyId: company.id,
+          driverId: driver.id,
+          email: item.email,
+          mobileNumber: item.mobileNumber,
+          role: 'DRIVER',
+          passwordHash: hashPassword(`FTDriver${item.pin}!`),
+          isActive: true,
+        })
+        .onConflictDoNothing();
+    }
+  }
+
+  console.log(
+    'Operator company, ADMIN account, and 5 Hyundai Staria PIN drivers bootstrapped cleanly.'
+  );
 }
 
 const isDirectRun =

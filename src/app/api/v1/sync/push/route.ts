@@ -1,9 +1,18 @@
 import { NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { db, drivers, driverLocations, manifests, auditLogs } from '@/db';
+import {
+  db,
+  drivers,
+  driverLocations,
+  manifests,
+  manifestPassengers,
+  auditLogs,
+  DEFAULT_INSPECTION_CHECKLIST,
+} from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole, canAccessDriverResource } from '@/lib/auth/rbac';
+import { mirrorManifestToAppsScript } from '@/lib/sync/apps-script-webhook';
 
 const syncItemSchema = z.object({
   id: z.number().int().positive(),
@@ -29,6 +38,34 @@ const gpsPayloadSchema = z.object({
   recordedAt: z.number().int().positive(),
 });
 
+const inspectionChecklistSchema = z
+  .object({
+    inspFuelGauge: z.boolean().default(true),
+    inspTempGauge: z.boolean().default(true),
+    inspOilPressure: z.boolean().default(true),
+    inspEngineLight: z.boolean().default(true),
+    inspAbsLight: z.boolean().default(true),
+    inspWarningLights: z.boolean().default(true),
+    inspTires: z.boolean().default(true),
+    inspHeadlights: z.boolean().default(true),
+    inspSignals: z.boolean().default(true),
+    inspGlassMirrors: z.boolean().default(true),
+    inspNoLeaks: z.boolean().default(true),
+    inspFireExtinguisher: z.boolean().default(true),
+    inspWarningTriangle: z.boolean().default(true),
+    inspFirstAid: z.boolean().default(true),
+    inspHammer: z.boolean().default(true),
+    inspSeatbelts: z.boolean().default(true),
+  })
+  .optional();
+
+const passengerItemSchema = z.object({
+  fullName: z.string().trim().min(1).max(200),
+  passportNo: z.string().trim().min(1).max(50),
+  nationality: z.string().trim().min(1).max(80),
+  visaType: z.string().trim().max(60).default('UMRAH'),
+});
+
 const manifestPayloadSchema = z.object({
   manifestId: z.string().uuid(),
   manifestNumber: z.string().min(5),
@@ -46,6 +83,18 @@ const manifestPayloadSchema = z.object({
   nusukPermitNumber: z.string().nullable().optional(),
   luggageCount: z.coerce.number().int().min(0).default(0),
   checkpointName: z.string().nullable().optional(),
+  // Journey Manifest (Trips Sheet) fields
+  tripDate: z.string().nullable().optional(),
+  tripTime: z.string().nullable().optional(),
+  customerName: z.string().nullable().optional(),
+  operatingCardNumber: z.string().nullable().optional(),
+  driverCardNumber: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  manifestRequest: z.string().nullable().optional(),
+  manifestStatus: z.string().nullable().optional(),
+  manifestUrl: z.string().nullable().optional(),
+  inspectionChecklist: inspectionChecklistSchema,
+  passengers: z.array(passengerItemSchema).max(45).optional(),
   cargoDescriptionAr: z.string().optional().default(''),
   cargoDescriptionEn: z.string().nullable().optional(),
   totalWeightKg: z.union([z.number(), z.string()]).optional().default(0),
@@ -155,6 +204,8 @@ export async function POST(request: Request) {
           continue;
         }
 
+        const checklist = mf.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST;
+
         await db
           .insert(manifests)
           .values({
@@ -167,17 +218,35 @@ export async function POST(request: Request) {
             destinationCity: mf.destinationCity,
             borderCrossing: mf.borderCrossing ?? mf.checkpointName ?? null,
             tripType: mf.tripType,
-            umrahGroupName: mf.umrahGroupName ?? null,
-            mutamerCount: mf.mutamerCount,
+            umrahGroupName: mf.umrahGroupName ?? mf.customerName ?? null,
+            mutamerCount:
+              mf.mutamerCount || (mf.passengers ? mf.passengers.length : 0),
             groupNationality: mf.groupNationality ?? null,
             hotelName: mf.hotelName ?? null,
             flightNumber: mf.flightNumber ?? null,
             nusukPermitNumber: mf.nusukPermitNumber ?? mf.sealNumber ?? null,
             luggageCount: mf.luggageCount,
             checkpointName: mf.checkpointName ?? mf.borderCrossing ?? null,
+            tripDate: mf.tripDate ?? null,
+            tripTime: mf.tripTime ?? null,
+            customerName: mf.customerName ?? mf.umrahGroupName ?? null,
+            operatingCardNumber: mf.operatingCardNumber ?? null,
+            driverCardNumber: mf.driverCardNumber ?? null,
+            notes: mf.notes ?? null,
+            manifestRequest: mf.manifestRequest ?? 'REQUESTED',
+            manifestStatus: mf.manifestStatus ?? mf.status,
+            manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl ?? null,
+            inspectionChecklist: checklist,
             cargoDescriptionAr:
-              mf.cargoDescriptionAr || mf.umrahGroupName || 'Umrah Group',
-            cargoDescriptionEn: mf.cargoDescriptionEn ?? mf.umrahGroupName ?? null,
+              mf.cargoDescriptionAr ||
+              mf.umrahGroupName ||
+              mf.customerName ||
+              'Umrah Group',
+            cargoDescriptionEn:
+              mf.cargoDescriptionEn ??
+              mf.umrahGroupName ??
+              mf.customerName ??
+              null,
             totalWeightKg: String(mf.totalWeightKg ?? 0),
             sealNumber: mf.sealNumber ?? mf.nusukPermitNumber ?? null,
             status: mf.status,
@@ -190,12 +259,66 @@ export async function POST(request: Request) {
             target: manifests.id,
             set: {
               status: mf.status,
+              tripDate: mf.tripDate ?? null,
+              tripTime: mf.tripTime ?? null,
+              customerName: mf.customerName ?? mf.umrahGroupName ?? null,
+              operatingCardNumber: mf.operatingCardNumber ?? null,
+              driverCardNumber: mf.driverCardNumber ?? null,
+              notes: mf.notes ?? null,
+              manifestRequest: mf.manifestRequest ?? 'REQUESTED',
+              manifestStatus: mf.manifestStatus ?? mf.status,
+              manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl ?? null,
+              inspectionChecklist: checklist,
               sha256Hash: mf.sha256Hash ?? null,
               pdfBlobUrl: mf.pdfBlobUrl ?? null,
               signatureBlobUrl: mf.signatureBlobUrl ?? null,
               updatedAt: new Date(),
             },
           });
+
+        if (Array.isArray(mf.passengers)) {
+          await db
+            .delete(manifestPassengers)
+            .where(eq(manifestPassengers.manifestId, mf.manifestId));
+
+          if (mf.passengers.length > 0) {
+            await db.insert(manifestPassengers).values(
+              mf.passengers.slice(0, 45).map((p, idx) => ({
+                manifestId: mf.manifestId,
+                fullName: p.fullName,
+                passportNo: p.passportNo,
+                nationality: p.nationality,
+                visaType: p.visaType || 'UMRAH',
+                sortOrder: idx + 1,
+              }))
+            );
+          }
+        }
+
+        // Optional non-blocking mirror to Google Sheet Apps Script
+        void mirrorManifestToAppsScript({
+          manifestId: mf.manifestId,
+          manifestNumber: mf.manifestNumber,
+          tripDate: mf.tripDate,
+          tripTime: mf.tripTime,
+          customerName: mf.customerName ?? mf.umrahGroupName,
+          originCity: mf.originCity,
+          destinationCity: mf.destinationCity,
+          driverId: mf.driverId,
+          vehicleId: mf.vehicleId,
+          operatingCardNumber: mf.operatingCardNumber,
+          driverCardNumber: mf.driverCardNumber,
+          notes: mf.notes,
+          manifestRequest: mf.manifestRequest ?? 'REQUESTED',
+          manifestStatus: mf.manifestStatus ?? mf.status,
+          manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl,
+          umrahGroupName: mf.umrahGroupName,
+          mutamerCount:
+            mf.mutamerCount || (mf.passengers ? mf.passengers.length : 0),
+          hotelName: mf.hotelName,
+          inspectionChecklist: checklist,
+          passengers: mf.passengers,
+        });
 
         await db
           .insert(auditLogs)

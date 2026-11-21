@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { db, appUsers, type UserRole } from '@/db';
+import { db, appUsers, drivers, vehicles, type UserRole } from '@/db';
 import {
   OFFLINE_SESSION_TTL_SECONDS,
   createSessionBundle,
@@ -16,6 +16,11 @@ const authRequestSchema = z.discriminatedUnion('action', [
     action: z.literal('login'),
     email: z.string().email(),
     password: z.string().min(6),
+  }),
+  z.object({
+    action: z.literal('pin_login'),
+    pin: z.string().trim().min(1).max(20),
+    mobileNumber: z.string().trim().optional(),
   }),
   z.object({
     action: z.literal('refresh'),
@@ -134,6 +139,112 @@ export async function POST(request: Request) {
       maxAge: OFFLINE_SESSION_TTL_SECONDS,
     });
     return response;
+  }
+
+  // action === 'pin_login' — quick driver numeric PIN sign-in
+  if (body.action === 'pin_login') {
+    if (!process.env.POSTGRES_URL) {
+      return NextResponse.json(
+        { error: 'Database is not configured for authentication.' },
+        { status: 503 }
+      );
+    }
+
+    try {
+      const normalizedPin = body.pin.trim();
+      const normalizedMobile = body.mobileNumber?.trim();
+
+      const [driverRecord] = await db
+        .select()
+        .from(drivers)
+        .where(
+          normalizedMobile
+            ? and(
+                eq(drivers.driverPin, normalizedPin),
+                eq(drivers.mobileNumber, normalizedMobile)
+              )
+            : eq(drivers.driverPin, normalizedPin)
+        )
+        .limit(1);
+
+      if (!driverRecord) {
+        return NextResponse.json(
+          { error: 'Invalid driver PIN' },
+          { status: 401 }
+        );
+      }
+
+      const [userRecord] = await db
+        .select()
+        .from(appUsers)
+        .where(eq(appUsers.driverId, driverRecord.id))
+        .limit(1);
+
+      const [assignedVehicle] = driverRecord.assignedVehicleId
+        ? await db
+            .select()
+            .from(vehicles)
+            .where(eq(vehicles.id, driverRecord.assignedVehicleId))
+            .limit(1)
+        : [];
+
+      const bundle = createSessionBundle({
+        userId: userRecord?.id ?? driverRecord.id,
+        companyId: driverRecord.companyId,
+        driverId: driverRecord.id,
+        email:
+          userRecord?.email ?? `driver${normalizedPin}@ftinternational.sa`,
+        role: 'DRIVER',
+      });
+
+      const response = NextResponse.json({
+        ...bundle,
+        driverProfile: {
+          id: driverRecord.id,
+          fullNameEn: driverRecord.fullNameEn,
+          fullNameAr: driverRecord.fullNameAr,
+          mobileNumber: driverRecord.mobileNumber,
+          identityNumber: driverRecord.identityNumber,
+          identityType: driverRecord.identityType,
+          nationality: driverRecord.nationality,
+          licenseNumber: driverRecord.licenseNumber,
+          driverPin: driverRecord.driverPin,
+          driverCardNumber: driverRecord.driverCardNumber,
+          operatingCardNumber:
+            driverRecord.operatingCardNumber ??
+            assignedVehicle?.operatingCardNumber ??
+            null,
+          assignedVehicleId: driverRecord.assignedVehicleId,
+        },
+        assignedVehicle: assignedVehicle
+          ? {
+              id: assignedVehicle.id,
+              plateNumberEn: assignedVehicle.plateNumberEn,
+              plateNumberAr: assignedVehicle.plateNumberAr,
+              vehicleModel: assignedVehicle.vehicleModel,
+              vehicleType: assignedVehicle.vehicleType,
+              seatCapacity: assignedVehicle.seatCapacity,
+              operatingCardNumber: assignedVehicle.operatingCardNumber,
+              chassisNumber: assignedVehicle.chassisNumber,
+              sequenceNumber: assignedVehicle.sequenceNumber,
+            }
+          : null,
+      });
+
+      response.cookies.set(SESSION_COOKIE_NAME, bundle.refreshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: OFFLINE_SESSION_TTL_SECONDS,
+      });
+      return response;
+    } catch {
+      return NextResponse.json(
+        { error: 'Driver PIN authentication unavailable' },
+        { status: 500 }
+      );
+    }
   }
 
   // action === 'login' — strictly authenticated against live Vercel Postgres

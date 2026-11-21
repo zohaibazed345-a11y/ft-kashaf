@@ -1,45 +1,160 @@
 'use client';
 
 import * as React from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import {
+  Bus,
+  CheckCircle2,
+  Download,
+  FileCheck2,
+  LogOut,
+  MapPin,
+  RotateCcw,
+  Send,
+  Share2,
+  Sparkles,
+} from 'lucide-react';
+import { DEFAULT_INSPECTION_CHECKLIST } from '@/db/schema';
 import { AppHeader } from '@/components/layout/app-header';
-import { RoleGate } from '@/components/auth/role-gate';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useLanguage } from '@/components/providers/language-provider';
 import { LiveGpsBar } from '@/components/driver/live-gps-bar';
-import { DocumentScanCard } from '@/components/driver/document-scan-card';
-import { WizardStep1 } from '@/components/driver/wizard-step-1';
-import { WizardStep2 } from '@/components/driver/wizard-step-2';
-import { WizardStep3 } from '@/components/driver/wizard-step-3';
-import { WizardStep4 } from '@/components/driver/wizard-step-4';
+import { PinLoginScreen } from '@/components/driver/pin-login-screen';
+import { InspectionDrawer } from '@/components/driver/inspection-drawer';
+import { PassengersDrawer } from '@/components/driver/passengers-drawer';
+import { useKashafPdfActions } from '@/hooks/use-kashaf-pdf-actions';
+import { useOfflineStatus } from '@/hooks/use-offline-status';
+import { offlineDb, type OfflineManifestRecord } from '@/lib/offline/dexie';
+import { saveOfflineManifest } from '@/lib/offline/offline-store';
+import { runTwoWaySync } from '@/lib/offline/sync-engine';
+import { captureSingleManifestPoint } from '@/lib/telemetry/gps-tracker';
+import type { KashafPdfInput } from '@/lib/pdf/kashaf-pdf';
 import {
   createEmptyWizardDraft,
-  loadActiveWizardDraft,
   saveActiveWizardDraft,
-  saveDraftToManifestStore,
   type KashafWizardDraft,
+  type PassengerDraftRow,
 } from '@/lib/driver/wizard-draft';
 
-type WizardStep = 1 | 2 | 3 | 4;
+const QUICK_ROUTES = [
+  {
+    id: 'jed-mkh',
+    labelEn: 'Jeddah Airport → Makkah',
+    labelAr: 'مطار جدة ← مكة',
+    origin: 'Jeddah — KAIA Airport',
+    destination: 'Makkah — Haram & Hotels',
+    checkpoint: 'Al-Shumaysi Checkpoint (Makkah Entry)',
+    tripType: 'AIRPORT_PICKUP' as const,
+  },
+  {
+    id: 'mkh-med',
+    labelEn: 'Makkah → Madinah',
+    labelAr: 'مكة ← المدينة',
+    origin: 'Makkah — Haram & Hotels',
+    destination: 'Madinah — Prophet Mosque & Hotels',
+    checkpoint: 'Al-Nawarriyah Checkpoint (Makkah–Madinah)',
+    tripType: 'MAKKAH_MADINAH' as const,
+  },
+  {
+    id: 'med-jed',
+    labelEn: 'Madinah → Jeddah Airport',
+    labelAr: 'المدينة ← مطار جدة',
+    origin: 'Madinah — Prophet Mosque & Hotels',
+    destination: 'Jeddah — KAIA Airport',
+    checkpoint: 'Al-Hijrah Highway TGA Checkpoint',
+    tripType: 'AIRPORT_DROPOFF' as const,
+  },
+  {
+    id: 'mkh-zry',
+    labelEn: 'Makkah Ziyarah',
+    labelAr: 'مزارات مكة',
+    origin: 'Makkah — Haram & Hotels',
+    destination: 'Makkah — Ziyarah Sites',
+    checkpoint: '',
+    tripType: 'ZIYARAH' as const,
+  },
+  {
+    id: 'med-zry',
+    labelEn: 'Madinah Ziyarah',
+    labelAr: 'مزارات المدينة',
+    origin: 'Madinah — Prophet Mosque & Hotels',
+    destination: 'Madinah — Ziyarah Sites (Quba / Uhud)',
+    checkpoint: '',
+    tripType: 'ZIYARAH' as const,
+  },
+] as const;
 
-export default function DriverWizardPage() {
-  const { user } = useAuth();
+export default function DriverMinimalPage() {
+  const {
+    user,
+    driverProfile,
+    assignedVehicle,
+    isAuthenticated,
+    isLoading,
+    logout,
+  } = useAuth();
   const { dir, isRtl, t } = useLanguage();
-  const [step, setStep] = React.useState<WizardStep>(1);
+  const { isOnline } = useOfflineStatus();
+  const {
+    isGenerating,
+    isSaving,
+    isSharing,
+    error: pdfError,
+    generateAndSaveLocal,
+    generateAndShare,
+    archiveToCloud,
+  } = useKashafPdfActions();
+
   const [draft, setDraft] = React.useState<KashafWizardDraft>(() =>
     createEmptyWizardDraft(user?.driverId ?? user?.userId ?? '')
   );
-  const [draftSavedNotice, setDraftSavedNotice] = React.useState(false);
+  const [assignedTrips, setAssignedTrips] = React.useState<OfflineManifestRecord[]>([]);
+  const [showCustomRoute, setShowCustomRoute] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [issuedHash, setIssuedHash] = React.useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
+  const [formError, setFormError] = React.useState<string | null>(null);
 
+  // Auto-fill driver & assigned vehicle details whenever profile is loaded
   React.useEffect(() => {
-    void loadActiveWizardDraft().then((saved) => {
-      if (saved) {
-        setDraft(saved);
-      } else if (user) {
-        setDraft(createEmptyWizardDraft(user.driverId ?? user.userId));
+    if (!isAuthenticated) return;
+    setDraft((prev) => ({
+      ...prev,
+      driverId: driverProfile?.id ?? user?.driverId ?? prev.driverId,
+      driverNameEn: driverProfile?.fullNameEn ?? prev.driverNameEn,
+      driverNameAr: driverProfile?.fullNameAr ?? prev.driverNameAr,
+      identityNumber: driverProfile?.identityNumber ?? prev.identityNumber,
+      nationality: driverProfile?.nationality ?? prev.nationality,
+      licenseNumber: driverProfile?.licenseNumber ?? prev.licenseNumber,
+      driverCardNumber: driverProfile?.driverCardNumber ?? prev.driverCardNumber,
+      operatingCardNumber:
+        driverProfile?.operatingCardNumber ??
+        assignedVehicle?.operatingCardNumber ??
+        prev.operatingCardNumber,
+      vehicleId: assignedVehicle?.id ?? prev.vehicleId,
+      vehicleModel: assignedVehicle?.vehicleModel ?? prev.vehicleModel ?? 'Hyundai Staria',
+      plateNumberEn: assignedVehicle?.plateNumberEn ?? prev.plateNumberEn,
+      plateNumberAr: assignedVehicle?.plateNumberAr ?? prev.plateNumberAr,
+      chassisNumber: assignedVehicle?.chassisNumber ?? prev.chassisNumber,
+      sequenceNumber: assignedVehicle?.sequenceNumber ?? prev.sequenceNumber,
+    }));
+  }, [isAuthenticated, driverProfile, assignedVehicle, user]);
+
+  // Pull assigned/dispatched trips on login
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    const loadDispatched = async () => {
+      if (isOnline) {
+        await runTwoWaySync().catch(() => {});
       }
-    });
-  }, [user]);
+      const all = await offlineDb.manifest_store
+        .orderBy('updatedAt')
+        .reverse()
+        .limit(5)
+        .toArray();
+      setAssignedTrips(all.filter((m) => m.status === 'DRAFT' || m.status === 'ISSUED'));
+    };
+    void loadDispatched();
+  }, [isAuthenticated, isOnline]);
 
   const updateDraft = React.useCallback((patch: Partial<KashafWizardDraft>) => {
     setDraft((prev) => {
@@ -49,137 +164,513 @@ export default function DriverWizardPage() {
     });
   }, []);
 
-  const handleSaveDraft = async () => {
-    await saveDraftToManifestStore(draft);
-    setDraftSavedNotice(true);
-    setTimeout(() => setDraftSavedNotice(false), 3000);
+  const handlePickAssignedTrip = (record: OfflineManifestRecord) => {
+    const p = record.payload as Record<string, unknown>;
+    const passengers = Array.isArray(p.passengers)
+      ? (p.passengers as PassengerDraftRow[])
+      : [];
+    updateDraft({
+      id: record.id,
+      manifestNumber: record.manifestNumber,
+      customerName: String(p.customerName ?? p.umrahGroupName ?? ''),
+      umrahGroupName: String(p.umrahGroupName ?? p.customerName ?? ''),
+      originCity: String(p.originCity ?? ''),
+      destinationCity: String(p.destinationCity ?? ''),
+      checkpointName: String(p.checkpointName ?? p.borderCrossing ?? ''),
+      passengers,
+      mutamerCount: String(passengers.length || p.mutamerCount || ''),
+    });
+    setStatusMessage(
+      isRtl
+        ? `تم تحميل الرحلة ${record.manifestNumber} — اضغط إصدار الكشف.`
+        : `Loaded trip ${record.manifestNumber} — tap Generate & Send.`
+    );
   };
 
-  const handleResetNewManifest = () => {
-    const fresh = createEmptyWizardDraft(user?.driverId ?? user?.userId ?? '');
-    setDraft(fresh);
-    void saveActiveWizardDraft(fresh);
-    setStep(1);
+  const buildPdfInput = React.useCallback(
+    (gpsOverride?: { latitude: number; longitude: number; recordedAt: number } | null): KashafPdfInput => {
+      const gps = gpsOverride ?? draft.gpsStamp;
+      const groupTitle =
+        draft.customerName.trim() || draft.umrahGroupName.trim() || 'Umrah Group';
+      const paxCount = draft.passengers.length || Number(draft.mutamerCount) || 0;
+      return {
+        manifestNumber: draft.manifestNumber,
+        status: 'ISSUED',
+        issuedAt: new Date().toISOString(),
+        company: {
+          id: user?.companyId ?? 'ft-international',
+          nameAr: t('brand.company'),
+          nameEn: 'FT International Services',
+          crNumber: '7054629014',
+          tgaLicenseNumber: '35/00009662',
+        },
+        driver: {
+          id: draft.driverId || user?.driverId || user?.userId || 'driver',
+          fullNameAr: draft.driverNameAr || draft.driverNameEn || '-',
+          fullNameEn: draft.driverNameEn || '-',
+          identityType: draft.identityType,
+          identityNumber: draft.identityNumber || '-',
+          nationality: draft.nationality || 'Pakistan',
+          licenseNumber: draft.licenseNumber || '-',
+          licenseExpiryDate: '2028-12-31',
+          mobileNumber: driverProfile?.mobileNumber ?? null,
+          driverCardNumber: draft.driverCardNumber || null,
+        },
+        vehicle: {
+          id: draft.vehicleId || 'vehicle',
+          plateNumberAr: draft.plateNumberAr || draft.plateNumberEn || '-',
+          plateNumberEn: draft.plateNumberEn || '-',
+          plateType: draft.vehicleModel || 'Hyundai Staria',
+          vehicleModel: draft.vehicleModel || 'Hyundai Staria',
+          operatingCardNumber: draft.operatingCardNumber || null,
+          chassisNumber: draft.chassisNumber || '-',
+          sequenceNumber: draft.sequenceNumber || '-',
+        },
+        route: {
+          originCity: draft.originCity,
+          destinationCity: draft.destinationCity,
+          borderCrossing: draft.checkpointName || draft.borderCrossing || null,
+        },
+        cargo: {
+          descriptionAr: groupTitle,
+          descriptionEn: `${groupTitle} (${paxCount} Mutamers)`,
+          totalWeightKg: paxCount,
+          sealNumber: draft.nusukPermitNumber || draft.operatingCardNumber || null,
+        },
+        trip: {
+          tripDate: draft.tripDate,
+          tripTime: draft.tripTime,
+          customerName: groupTitle,
+          notes: draft.notes || null,
+        },
+        passengers: draft.passengers,
+        inspectionChecklist:
+          draft.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST,
+        signatureDataUrl: draft.signatureDataUrl,
+        gps: gps ?? null,
+      };
+    },
+    [draft, t, user]
+  );
+
+  const handleGenerateAndSend = async () => {
+    setFormError(null);
+    if (!draft.customerName.trim() && !draft.umrahGroupName.trim()) {
+      setFormError(
+        isRtl
+          ? 'يرجى إدخال اسم العميل أو المجموعة'
+          : 'Please enter Customer or Umrah Group Name'
+      );
+      return;
+    }
+    if (!draft.originCity || !draft.destinationCity) {
+      setFormError(
+        isRtl ? 'يرجى اختيار مسار الرحلة' : 'Please tap a Route chip above'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    setStatusMessage(null);
+    let capturedGps = draft.gpsStamp;
+
+    try {
+      // Silent background GPS capture if not yet captured
+      if (!capturedGps && (draft.driverId || user?.driverId)) {
+        try {
+          const sample = await captureSingleManifestPoint({
+            driverId: draft.driverId || user?.driverId || '',
+            vehicleId: draft.vehicleId || undefined,
+            manifestId: draft.id,
+          });
+          capturedGps = {
+            latitude: sample.latitude,
+            longitude: sample.longitude,
+            recordedAt: sample.recordedAt,
+          };
+          updateDraft({ gpsStamp: capturedGps });
+        } catch {
+          // Proceed even without GPS lock
+        }
+      }
+
+      const pdfInput = buildPdfInput(capturedGps);
+      const result = await generateAndSaveLocal(pdfInput);
+
+      if (result) {
+        const now = Date.now();
+        setIssuedHash(result.pdf.sha256Hash);
+        updateDraft({ status: 'ISSUED', sha256Hash: result.pdf.sha256Hash });
+
+        await saveOfflineManifest(
+          {
+            id: draft.id,
+            manifestNumber: draft.manifestNumber,
+            driverId: draft.driverId || user?.driverId || user?.userId || '',
+            vehicleId: draft.vehicleId,
+            status: 'ISSUED',
+            syncStatus: 'PENDING_SYNC',
+            payload: {
+              manifestId: draft.id,
+              manifestNumber: draft.manifestNumber,
+              driverId: draft.driverId || user?.driverId || user?.userId || '',
+              vehicleId: draft.vehicleId,
+              originCity: draft.originCity,
+              destinationCity: draft.destinationCity,
+              borderCrossing: draft.checkpointName || null,
+              checkpointName: draft.checkpointName || null,
+              tripType: draft.tripType,
+              tripDate: draft.tripDate,
+              tripTime: draft.tripTime,
+              customerName: draft.customerName || draft.umrahGroupName,
+              umrahGroupName: draft.customerName || draft.umrahGroupName,
+              mutamerCount:
+                draft.passengers.length || Number(draft.mutamerCount) || 0,
+              operatingCardNumber: draft.operatingCardNumber || null,
+              driverCardNumber: draft.driverCardNumber || null,
+              notes: draft.notes || null,
+              manifestRequest: 'REQUESTED',
+              manifestStatus: 'ISSUED',
+              inspectionChecklist:
+                draft.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST,
+              passengers: draft.passengers,
+              status: 'ISSUED',
+              sha256Hash: result.pdf.sha256Hash,
+            },
+            sha256Hash: result.pdf.sha256Hash,
+            updatedAt: now,
+            createdAt: now,
+          },
+          'MANIFEST_SIGN'
+        );
+
+        if (isOnline) {
+          void archiveToCloud(pdfInput, {
+            manifestId: draft.id,
+            driverId: draft.driverId || user?.driverId || user?.userId || '',
+          }).catch(() => {});
+          void runTwoWaySync().catch(() => {});
+        }
+
+        setStatusMessage(
+          isRtl
+            ? 'تم إصدار كشف العمرة بنجاح وحفظه ومزامنته!'
+            : 'Umrah Manifest issued, saved offline, and syncing to cloud!'
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const steps: Array<{ num: WizardStep; label: string }> = [
-    { num: 1, label: t('wizard.step1_driver_vehicle') },
-    { num: 2, label: t('wizard.step2_cargo_waybill') },
-    { num: 3, label: t('wizard.step3_route_border') },
-    { num: 4, label: t('wizard.step4_inspection_signature') },
-  ];
+  const handleNewTrip = () => {
+    const fresh = createEmptyWizardDraft(
+      driverProfile?.id ?? user?.driverId ?? user?.userId ?? ''
+    );
+    setDraft({
+      ...fresh,
+      driverNameEn: driverProfile?.fullNameEn ?? '',
+      driverNameAr: driverProfile?.fullNameAr ?? '',
+      identityNumber: driverProfile?.identityNumber ?? '',
+      nationality: driverProfile?.nationality ?? 'Pakistan',
+      licenseNumber: driverProfile?.licenseNumber ?? '',
+      driverCardNumber: driverProfile?.driverCardNumber ?? '',
+      operatingCardNumber:
+        driverProfile?.operatingCardNumber ??
+        assignedVehicle?.operatingCardNumber ??
+        '',
+      vehicleId: assignedVehicle?.id ?? '',
+      vehicleModel: assignedVehicle?.vehicleModel ?? 'Hyundai Staria',
+      plateNumberEn: assignedVehicle?.plateNumberEn ?? '',
+      plateNumberAr: assignedVehicle?.plateNumberAr ?? '',
+      chassisNumber: assignedVehicle?.chassisNumber ?? '',
+      sequenceNumber: assignedVehicle?.sequenceNumber ?? '',
+    });
+    setIssuedHash(null);
+    setStatusMessage(null);
+    setFormError(null);
+  };
 
   return (
-    <div dir={dir} className="min-h-screen bg-surface-pure text-slate-deep">
+    <div dir={dir} className="min-h-screen bg-surface-muted text-slate-deep">
       <AppHeader portalMode="DRIVER" />
 
-      <RoleGate allowedRoles={['DRIVER', 'ADMIN']}>
-        <main className="mx-auto max-w-3xl space-y-6 px-5 py-6">
-          {/* 4-Step Progress Bar */}
-          <nav
-            aria-label="Wizard progress"
-            className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-          >
-            {steps.map((s) => {
-              const active = step === s.num;
-              const completed = step > s.num;
-              return (
-                <button
-                  key={s.num}
-                  type="button"
-                  onClick={() => s.num <= step && setStep(s.num)}
-                  className={`min-h-[56px] rounded-xl border-2 px-3 py-2 text-start text-xs font-extrabold transition-colors ${
-                    active
-                      ? 'border-saudi-green bg-saudi-green text-surface-pure'
-                      : completed
-                        ? 'border-saudi-green bg-saudi-green-light text-saudi-green-dark'
-                        : 'border-slate-200 bg-surface-muted text-slate-500'
-                  }`}
-                >
-                  {s.label}
-                </button>
-              );
-            })}
-          </nav>
+      {isLoading ? (
+        <div className="p-10 text-center text-lg font-bold text-slate-600">
+          {isRtl ? 'جاري التحميل...' : 'Loading...'}
+        </div>
+      ) : !isAuthenticated ? (
+        <PinLoginScreen />
+      ) : (
+        <main className="mx-auto max-w-2xl space-y-4 px-4 py-5 pb-12">
+          {/* Top Auto-Filled Driver & Vehicle Banner */}
+          <section className="rounded-2xl border-2 border-saudi-green bg-surface-pure p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-saudi-green text-surface-pure">
+                  <Bus className="h-7 w-7" />
+                </div>
+                <div>
+                  <h1 className="text-lg font-black text-slate-deep">
+                    {isRtl
+                      ? draft.driverNameAr || draft.driverNameEn || user?.email
+                      : draft.driverNameEn || user?.email}
+                  </h1>
+                  <p className="text-sm font-extrabold text-saudi-green-dark">
+                    {draft.plateNumberEn || '6845-STA'} •{' '}
+                    {draft.vehicleModel || 'Hyundai Staria'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-slate-300 px-3 text-xs font-extrabold text-slate-700"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>{isRtl ? 'خروج' : 'Switch PIN'}</span>
+              </button>
+            </div>
 
-          {/* Live GPS Bar */}
-          <LiveGpsBar
-            manifestId={draft.id}
-            vehicleId={draft.vehicleId}
-            onGpsCaptured={(stamp) => updateDraft({ gpsStamp: stamp })}
+            {/* Silent Background Live GPS Pill */}
+            <div className="mt-3">
+              <LiveGpsBar
+                manifestId={draft.id}
+                vehicleId={draft.vehicleId}
+                onGpsCaptured={(stamp) => updateDraft({ gpsStamp: stamp })}
+              />
+            </div>
+          </section>
+
+          {/* 1-Tap Assigned / Dispatched Trips Bar */}
+          {assignedTrips.length > 0 && (
+            <section className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4">
+              <p className="flex items-center gap-2 text-sm font-black text-amber-900">
+                <Sparkles className="h-5 w-5" />
+                <span>
+                  {isRtl
+                    ? 'رحلات مرسلة من الإدارة (اضغط للاختيار الفوري)'
+                    : 'Assigned Trips (1-Tap to Load)'}
+                </span>
+              </p>
+              <div className="mt-2.5 flex gap-2 overflow-x-auto pb-1">
+                {assignedTrips.map((tr) => {
+                  const p = tr.payload as Record<string, unknown>;
+                  return (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      onClick={() => handlePickAssignedTrip(tr)}
+                      className="min-h-[56px] shrink-0 rounded-xl border-2 border-amber-500 bg-surface-pure px-4 py-2 text-start text-sm font-extrabold text-slate-deep"
+                    >
+                      <div>{String(p.customerName ?? p.umrahGroupName ?? tr.manifestNumber)}</div>
+                      <div className="text-xs font-bold text-slate-500">
+                        {String(p.originCity ?? '')} → {String(p.destinationCity ?? '')}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Input 1: Customer / Group Name */}
+          <section className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
+            <label className="block text-base font-extrabold text-slate-deep">
+              {isRtl ? '١. اسم العميل أو مجموعة العمرة' : '1. Customer / Umrah Group Name'}
+            </label>
+            <input
+              type="text"
+              value={draft.customerName}
+              onChange={(e) =>
+                updateDraft({
+                  customerName: e.target.value,
+                  umrahGroupName: e.target.value,
+                })
+              }
+              placeholder={
+                isRtl
+                  ? 'مثال: شركة الرحمة للعمرة / اسم العميل'
+                  : 'e.g. Al-Rahmah Umrah Group / Customer Name'
+              }
+              className="mt-2 min-h-[60px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-lg font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+            />
+          </section>
+
+          {/* Input 2: Route Quick-Tap Chips */}
+          <section className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-2 text-base font-extrabold text-slate-deep">
+                <MapPin className="h-5 w-5 text-saudi-green" />
+                <span>{isRtl ? '٢. اختر مسار العمرة' : '2. Tap Umrah Route'}</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowCustomRoute((v) => !v)}
+                className="text-xs font-extrabold text-saudi-green underline"
+              >
+                {showCustomRoute
+                  ? isRtl
+                    ? 'إخفاء المسار المخصص'
+                    : 'Hide Custom'
+                  : isRtl
+                    ? 'مسار مخصص'
+                    : 'Custom Route'}
+              </button>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {QUICK_ROUTES.map((r) => {
+                const active =
+                  draft.originCity === r.origin &&
+                  draft.destinationCity === r.destination;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() =>
+                      updateDraft({
+                        originCity: r.origin,
+                        destinationCity: r.destination,
+                        checkpointName: r.checkpoint,
+                        borderCrossing: r.checkpoint,
+                        tripType: r.tripType,
+                      })
+                    }
+                    className={`min-h-[58px] rounded-xl border-2 px-4 py-2 text-start text-base font-extrabold transition-colors ${
+                      active
+                        ? 'border-saudi-green bg-saudi-green text-surface-pure shadow-sm'
+                        : 'border-slate-300 bg-surface-muted text-slate-deep hover:border-saudi-green'
+                    }`}
+                  >
+                    {isRtl ? r.labelAr : r.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+
+            {showCustomRoute && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <input
+                  type="text"
+                  value={draft.originCity}
+                  onChange={(e) => updateDraft({ originCity: e.target.value })}
+                  placeholder={isRtl ? 'نقطة الانطلاق' : 'Custom Origin'}
+                  className="min-h-[56px] rounded-xl border-2 border-slate-300 px-4 text-base font-bold"
+                />
+                <input
+                  type="text"
+                  value={draft.destinationCity}
+                  onChange={(e) => updateDraft({ destinationCity: e.target.value })}
+                  placeholder={isRtl ? 'نقطة الوصول' : 'Custom Destination'}
+                  className="min-h-[56px] rounded-xl border-2 border-slate-300 px-4 text-base font-bold"
+                />
+              </div>
+            )}
+          </section>
+
+          {/* Input 3: Passengers Summary Badge & Expandable Drawer */}
+          <PassengersDrawer
+            passengers={draft.passengers}
+            onChange={(next) =>
+              updateDraft({
+                passengers: next,
+                mutamerCount: String(next.length),
+              })
+            }
           />
 
-          {draftSavedNotice && (
-            <div className="flex items-center gap-2 rounded-xl border-2 border-saudi-green bg-saudi-green-light px-4 py-3 text-sm font-bold text-saudi-green-dark">
-              <CheckCircle2 className="h-5 w-5 shrink-0" />
-              <span>
-                {isRtl
-                  ? 'تم حفظ المسودة محلياً في جهازك وجدولتها للمزامنة.'
-                  : 'Draft saved locally to IndexedDB and queued for sync.'}
-              </span>
+          {/* 16-Point Inspection ("All OK" Default) */}
+          <InspectionDrawer
+            checklist={draft.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST}
+            onChange={(next) => updateDraft({ inspectionChecklist: next })}
+          />
+
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-xl border-2 border-red-600 bg-red-50 p-4 text-base font-extrabold text-red-700"
+            >
+              {formError}
             </div>
           )}
 
-          {/* Active Step View */}
-          {step === 1 && (
-            <div className="space-y-4">
-              <DocumentScanCard
-                onCandidatesDetected={(c) => {
-                  if (c.iqamas[0]) {
-                    updateDraft({
-                      identityType: 'IQAMA',
-                      identityNumber: c.iqamas[0],
-                    });
-                  } else if (c.nationalIds[0]) {
-                    updateDraft({
-                      identityType: 'NATIONAL_ID',
-                      identityNumber: c.nationalIds[0],
-                    });
-                  } else if (c.borderNumbers[0]) {
-                    updateDraft({
-                      identityType: 'BORDER_NUMBER',
-                      identityNumber: c.borderNumbers[0],
-                    });
-                  }
-                }}
-              />
-              <WizardStep1
-                draft={draft}
-                onChange={updateDraft}
-                onNext={() => setStep(2)}
-              />
+          {pdfError && (
+            <div
+              role="alert"
+              className="rounded-xl border-2 border-red-600 bg-red-50 p-4 text-base font-extrabold text-red-700"
+            >
+              {pdfError}
             </div>
           )}
 
-          {step === 2 && (
-            <WizardStep2
-              draft={draft}
-              onChange={updateDraft}
-              onBack={() => setStep(1)}
-              onSaveDraft={handleSaveDraft}
-              onNext={() => setStep(3)}
-            />
-          )}
+          {/* 1 Huge Primary Action Button */}
+          <button
+            type="button"
+            disabled={submitting || isGenerating || isSaving}
+            onClick={() => void handleGenerateAndSend()}
+            className="flex min-h-[72px] w-full items-center justify-center gap-3 rounded-2xl bg-saudi-green px-6 text-xl font-black text-surface-pure shadow-lg transition-opacity hover:opacity-95 disabled:opacity-60"
+          >
+            {submitting || isGenerating ? (
+              <FileCheck2 className="h-7 w-7 animate-pulse" />
+            ) : (
+              <Send className="h-7 w-7" />
+            )}
+            <span>
+              {submitting || isGenerating
+                ? isRtl
+                  ? 'جاري إصدار الكشف...'
+                  : 'Generating Manifest...'
+                : isRtl
+                  ? 'إصدار وإرسال الكشف (PDF)'
+                  : 'Generate & Send Manifest (PDF)'}
+            </span>
+          </button>
 
-          {step === 3 && (
-            <WizardStep3
-              draft={draft}
-              onChange={updateDraft}
-              onBack={() => setStep(2)}
-              onNext={() => setStep(4)}
-            />
-          )}
+          {/* Post-Issue Success & One-Tap WhatsApp Share / View PDF */}
+          {statusMessage && (
+            <div className="space-y-3 rounded-2xl border-2 border-saudi-green bg-saudi-green-light p-4">
+              <div className="flex items-center gap-2 text-base font-black text-saudi-green-dark">
+                <CheckCircle2 className="h-6 w-6 shrink-0" />
+                <span>{statusMessage}</span>
+              </div>
 
-          {step === 4 && (
-            <WizardStep4
-              draft={draft}
-              onChange={updateDraft}
-              onBack={() => setStep(3)}
-              onResetNewManifest={handleResetNewManifest}
-            />
+              {issuedHash && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    disabled={isSharing}
+                    onClick={() => void generateAndShare(buildPdfInput())}
+                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-base font-black text-white shadow-sm"
+                  >
+                    <Share2 className="h-5 w-5" />
+                    <span>{isRtl ? 'مشاركة واتساب / PDF' : 'WhatsApp Share'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => void generateAndSaveLocal(buildPdfInput())}
+                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-saudi-green bg-surface-pure px-4 text-base font-black text-saudi-green-dark"
+                  >
+                    <Download className="h-5 w-5" />
+                    <span>{isRtl ? 'عرض / حفظ PDF' : 'View / Save PDF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleNewTrip}
+                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-slate-400 bg-surface-pure px-4 text-base font-black text-slate-800"
+                  >
+                    <RotateCcw className="h-5 w-5" />
+                    <span>{isRtl ? 'رحلة جديدة' : 'New Trip'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </main>
-      </RoleGate>
+      )}
     </div>
   );
 }

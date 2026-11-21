@@ -5,6 +5,7 @@ import {
   text,
   numeric,
   integer,
+  jsonb,
   date,
   timestamp,
   boolean,
@@ -41,6 +42,44 @@ export type AuditAction =
 export type TrackingStatus = 'MOVING' | 'IDLE' | 'OFFLINE';
 export type LocationSourceMode = 'REALTIME' | 'OFFLINE_SYNC';
 
+export interface InspectionChecklist {
+  inspFuelGauge: boolean;
+  inspTempGauge: boolean;
+  inspOilPressure: boolean;
+  inspEngineLight: boolean;
+  inspAbsLight: boolean;
+  inspWarningLights: boolean;
+  inspTires: boolean;
+  inspHeadlights: boolean;
+  inspSignals: boolean;
+  inspGlassMirrors: boolean;
+  inspNoLeaks: boolean;
+  inspFireExtinguisher: boolean;
+  inspWarningTriangle: boolean;
+  inspFirstAid: boolean;
+  inspHammer: boolean;
+  inspSeatbelts: boolean;
+}
+
+export const DEFAULT_INSPECTION_CHECKLIST: InspectionChecklist = {
+  inspFuelGauge: true,
+  inspTempGauge: true,
+  inspOilPressure: true,
+  inspEngineLight: true,
+  inspAbsLight: true,
+  inspWarningLights: true,
+  inspTires: true,
+  inspHeadlights: true,
+  inspSignals: true,
+  inspGlassMirrors: true,
+  inspNoLeaks: true,
+  inspFireExtinguisher: true,
+  inspWarningTriangle: true,
+  inspFirstAid: true,
+  inspHammer: true,
+  inspSeatbelts: true,
+};
+
 // 1. Companies
 export const companies = pgTable('companies', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -61,6 +100,8 @@ export const vehicles = pgTable('vehicles', {
   plateNumberEn: varchar('plate_number_en', { length: 20 }).notNull(),
   plateType: varchar('plate_type', { length: 30 }).notNull(),
   vehicleType: varchar('vehicle_type', { length: 30 }).default('BUS_49').notNull(),
+  vehicleModel: varchar('vehicle_model', { length: 100 }),
+  operatingCardNumber: varchar('operating_card_number', { length: 80 }),
   seatCapacity: integer('seat_capacity').default(49).notNull(),
   chassisNumber: varchar('chassis_number', { length: 50 }).notNull().unique(),
   sequenceNumber: varchar('sequence_number', { length: 20 }).notNull(),
@@ -82,6 +123,12 @@ export const drivers = pgTable('drivers', {
   licenseNumber: varchar('license_number', { length: 30 }).notNull(),
   licenseExpiryDate: date('license_expiry_date').notNull(),
   iqamaExpiryDate: date('iqama_expiry_date'),
+  driverPin: varchar('driver_pin', { length: 20 }),
+  driverCardNumber: varchar('driver_card_number', { length: 80 }),
+  operatingCardNumber: varchar('operating_card_number', { length: 80 }),
+  assignedVehicleId: uuid('assigned_vehicle_id').references(() => vehicles.id, {
+    onDelete: 'set null',
+  }),
   lastLat: numeric('last_lat', { precision: 10, scale: 7 }),
   lastLng: numeric('last_lng', { precision: 10, scale: 7 }),
   lastSpeedKmh: numeric('last_speed_kmh', { precision: 5, scale: 2 }),
@@ -117,6 +164,17 @@ export const manifests = pgTable('manifests', {
   nusukPermitNumber: varchar('nusuk_permit_number', { length: 80 }),
   luggageCount: integer('luggage_count').default(0).notNull(),
   checkpointName: varchar('checkpoint_name', { length: 120 }),
+  // Journey Manifest Database (Trips Sheet) Fields
+  tripDate: varchar('trip_date', { length: 30 }),
+  tripTime: varchar('trip_time', { length: 20 }),
+  customerName: varchar('customer_name', { length: 200 }),
+  operatingCardNumber: varchar('operating_card_number', { length: 80 }),
+  driverCardNumber: varchar('driver_card_number', { length: 80 }),
+  notes: text('notes'),
+  manifestRequest: varchar('manifest_request', { length: 50 }).default('PENDING'),
+  manifestStatus: varchar('manifest_status', { length: 50 }).default('PENDING'),
+  manifestUrl: text('manifest_url'),
+  inspectionChecklist: jsonb('inspection_checklist').$type<InspectionChecklist>(),
   // Legacy columns retained for backward compatibility
   cargoDescriptionAr: text('cargo_description_ar').default('').notNull(),
   cargoDescriptionEn: text('cargo_description_en'),
@@ -183,6 +241,20 @@ export const driverLocations = pgTable('driver_locations', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+// 8. Manifest Passengers (Passengers Sheet — up to 45 passengers per trip)
+export const manifestPassengers = pgTable('manifest_passengers', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  manifestId: uuid('manifest_id')
+    .notNull()
+    .references(() => manifests.id, { onDelete: 'cascade' }),
+  fullName: varchar('full_name', { length: 200 }).notNull(),
+  passportNo: varchar('passport_no', { length: 50 }).notNull(),
+  nationality: varchar('nationality', { length: 80 }).notNull(),
+  visaType: varchar('visa_type', { length: 60 }).default('UMRAH').notNull(),
+  sortOrder: integer('sort_order').default(1).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 // Drizzle Relations
 export const companiesRelations = relations(companies, ({ many }) => ({
   vehicles: many(vehicles),
@@ -221,7 +293,18 @@ export const manifestsRelations = relations(manifests, ({ one, many }) => ({
     references: [vehicles.id],
   }),
   auditLogs: many(auditLogs),
+  passengers: many(manifestPassengers),
 }));
+
+export const manifestPassengersRelations = relations(
+  manifestPassengers,
+  ({ one }) => ({
+    manifest: one(manifests, {
+      fields: [manifestPassengers.manifestId],
+      references: [manifests.id],
+    }),
+  })
+);
 
 export const auditLogsRelations = relations(auditLogs, ({ one }) => ({
   manifest: one(manifests, {
@@ -275,3 +358,6 @@ export type NewManifest = InferInsertModel<typeof manifests>;
 
 export type AuditLog = InferSelectModel<typeof auditLogs>;
 export type NewAuditLog = InferInsertModel<typeof auditLogs>;
+
+export type ManifestPassenger = InferSelectModel<typeof manifestPassengers>;
+export type NewManifestPassenger = InferInsertModel<typeof manifestPassengers>;

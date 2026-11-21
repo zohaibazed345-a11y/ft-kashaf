@@ -1,8 +1,39 @@
 import { NextResponse } from 'next/server';
-import { desc, eq } from 'drizzle-orm';
-import { db, drivers, manifests, vehicles } from '@/db';
+import { asc, desc, eq, inArray } from 'drizzle-orm';
+import { z } from 'zod';
+import {
+  db,
+  DEFAULT_INSPECTION_CHECKLIST,
+  drivers,
+  manifests,
+  manifestPassengers,
+  vehicles,
+} from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
+import { generateKashafManifestNumber } from '@/lib/compliance/ksa-corridors';
+
+const dispatchTripSchema = z.object({
+  driverId: z.string().uuid(),
+  vehicleId: z.string().uuid(),
+  customerName: z.string().trim().min(2),
+  originCity: z.string().trim().min(2),
+  destinationCity: z.string().trim().min(2),
+  tripDate: z.string().trim().optional(),
+  tripTime: z.string().trim().optional(),
+  notes: z.string().trim().optional(),
+  passengers: z
+    .array(
+      z.object({
+        fullName: z.string().trim().min(1).max(200),
+        passportNo: z.string().trim().min(1).max(50),
+        nationality: z.string().trim().min(1).max(80),
+        visaType: z.string().trim().max(60).default('UMRAH'),
+      })
+    )
+    .max(45)
+    .default([]),
+});
 
 function escapeCsvCell(value: string | number | null | undefined): string {
   const str = value === null || value === undefined ? '' : String(value);
@@ -39,6 +70,16 @@ export async function GET(request: Request) {
         nusukPermitNumber: manifests.nusukPermitNumber,
         luggageCount: manifests.luggageCount,
         checkpointName: manifests.checkpointName,
+        tripDate: manifests.tripDate,
+        tripTime: manifests.tripTime,
+        customerName: manifests.customerName,
+        operatingCardNumber: manifests.operatingCardNumber,
+        driverCardNumber: manifests.driverCardNumber,
+        notes: manifests.notes,
+        manifestRequest: manifests.manifestRequest,
+        manifestStatus: manifests.manifestStatus,
+        manifestUrl: manifests.manifestUrl,
+        inspectionChecklist: manifests.inspectionChecklist,
         cargoDescriptionAr: manifests.cargoDescriptionAr,
         cargoDescriptionEn: manifests.cargoDescriptionEn,
         totalWeightKg: manifests.totalWeightKg,
@@ -157,7 +198,29 @@ export async function GET(request: Request) {
       });
     }
 
-    return NextResponse.json({ manifests: filtered });
+    const manifestIds = filtered.map((m) => m.id);
+    const passengerRows =
+      manifestIds.length > 0
+        ? await db
+            .select()
+            .from(manifestPassengers)
+            .where(inArray(manifestPassengers.manifestId, manifestIds))
+            .orderBy(asc(manifestPassengers.sortOrder))
+        : [];
+
+    const passengersByManifest = new Map<string, typeof passengerRows>();
+    for (const p of passengerRows) {
+      const list = passengersByManifest.get(p.manifestId) ?? [];
+      list.push(p);
+      passengersByManifest.set(p.manifestId, list);
+    }
+
+    const enriched = filtered.map((row) => ({
+      ...row,
+      passengers: passengersByManifest.get(row.id) ?? [],
+    }));
+
+    return NextResponse.json({ manifests: enriched });
   } catch (err: unknown) {
     if (err instanceof AuthError) {
       return NextResponse.json(
@@ -167,6 +230,86 @@ export async function GET(request: Request) {
     }
     return NextResponse.json(
       { error: 'Failed to load manifests' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const session = assertRole(getSessionFromRequest(request), ['ADMIN']);
+
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+    }
+
+    const parsed = dispatchTripSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'Validation failed', details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const data = parsed.data;
+    const now = new Date();
+    const manifestNumber = generateKashafManifestNumber(now);
+
+    const [created] = await db
+      .insert(manifests)
+      .values({
+        manifestNumber,
+        companyId: session.companyId,
+        driverId: data.driverId,
+        vehicleId: data.vehicleId,
+        originCity: data.originCity,
+        destinationCity: data.destinationCity,
+        tripType: 'AIRPORT_PICKUP',
+        umrahGroupName: data.customerName,
+        customerName: data.customerName,
+        mutamerCount: data.passengers.length,
+        tripDate: data.tripDate || now.toISOString().slice(0, 10),
+        tripTime: data.tripTime || now.toTimeString().slice(0, 5),
+        notes: data.notes || null,
+        manifestRequest: 'DISPATCHED',
+        manifestStatus: 'DRAFT',
+        inspectionChecklist: DEFAULT_INSPECTION_CHECKLIST,
+        cargoDescriptionAr: data.customerName,
+        cargoDescriptionEn: data.customerName,
+        totalWeightKg: String(data.passengers.length),
+        status: 'DRAFT',
+      })
+      .returning();
+
+    if (created && data.passengers.length > 0) {
+      await db.insert(manifestPassengers).values(
+        data.passengers.slice(0, 45).map((p, idx) => ({
+          manifestId: created.id,
+          fullName: p.fullName,
+          passportNo: p.passportNo,
+          nationality: p.nationality,
+          visaType: p.visaType || 'UMRAH',
+          sortOrder: idx + 1,
+        }))
+      );
+    }
+
+    return NextResponse.json(
+      { manifest: created, passengerCount: data.passengers.length },
+      { status: 201 }
+    );
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return NextResponse.json(
+        { error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    return NextResponse.json(
+      { error: 'Failed to dispatch trip' },
       { status: 500 }
     );
   }

@@ -24,6 +24,8 @@ import {
 } from '@/lib/i18n/formatters';
 import { generateKashafPdfBlob } from '@/lib/pdf/kashaf-pdf';
 import { saveKashafPdfLocally } from '@/lib/native/file-share-bridge';
+import { AdminDispatchCard } from '@/components/admin/admin-dispatch-card';
+import type { InspectionChecklist } from '@/db/schema';
 
 interface AdminManifestItem {
   id: string;
@@ -39,6 +41,17 @@ interface AdminManifestItem {
   sha256Hash: string | null;
   pdfBlobUrl: string | null;
   createdAt: string;
+  customerName?: string | null;
+  tripDate?: string | null;
+  tripTime?: string | null;
+  notes?: string | null;
+  inspectionChecklist?: InspectionChecklist | null;
+  passengers?: Array<{
+    fullName: string;
+    passportNo: string;
+    nationality: string;
+    visaType: string;
+  }>;
   driver: {
     id: string;
     fullNameAr: string;
@@ -168,6 +181,14 @@ export default function AdminManifestsPage() {
         totalWeightKg: mf.totalWeightKg,
         sealNumber: mf.sealNumber,
       },
+      trip: {
+        tripDate: mf.tripDate,
+        tripTime: mf.tripTime,
+        customerName: mf.customerName ?? mf.cargoDescriptionEn ?? mf.cargoDescriptionAr,
+        notes: mf.notes,
+      },
+      passengers: mf.passengers ?? [],
+      inspectionChecklist: mf.inspectionChecklist ?? null,
     });
 
     await saveKashafPdfLocally({
@@ -230,6 +251,9 @@ export default function AdminManifestsPage() {
               {error}
             </div>
           )}
+
+          {/* Admin Dispatch & Bulk Passenger Upload */}
+          <AdminDispatchCard onDispatched={loadManifests} />
 
           {/* Filters */}
           <div className="grid gap-3 md:grid-cols-3">

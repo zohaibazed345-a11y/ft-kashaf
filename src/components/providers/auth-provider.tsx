@@ -11,6 +11,35 @@ import {
   type StoredAuthSession,
 } from '@/lib/offline/auth-session';
 
+export interface CachedDriverProfile {
+  id: string;
+  fullNameEn: string;
+  fullNameAr: string;
+  mobileNumber: string;
+  identityNumber: string;
+  identityType: string;
+  nationality: string;
+  licenseNumber: string;
+  driverPin: string | null;
+  driverCardNumber: string | null;
+  operatingCardNumber: string | null;
+  assignedVehicleId: string | null;
+}
+
+export interface CachedAssignedVehicle {
+  id: string;
+  plateNumberEn: string;
+  plateNumberAr: string;
+  vehicleModel: string | null;
+  vehicleType: string;
+  seatCapacity: number;
+  operatingCardNumber: string | null;
+  chassisNumber: string;
+  sequenceNumber: string;
+}
+
+const DRIVER_PROFILE_STORAGE_KEY = 'ft_kashaf_driver_profile_v1';
+
 interface LoginResult {
   ok: boolean;
   error?: string;
@@ -19,11 +48,14 @@ interface LoginResult {
 interface AuthContextValue {
   user: AuthUser | null;
   role: UserRole | null;
+  driverProfile: CachedDriverProfile | null;
+  assignedVehicle: CachedAssignedVehicle | null;
   isAuthenticated: boolean;
   isOfflineSessionValid: boolean;
   offlineExpiresAt: string | null;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<LoginResult>;
+  pinLogin: (pin: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   hasRole: (allowed: readonly UserRole[]) => boolean;
 }
@@ -32,11 +64,28 @@ const AuthContext = React.createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = React.useState<StoredAuthSession | null>(null);
+  const [driverProfile, setDriverProfile] =
+    React.useState<CachedDriverProfile | null>(null);
+  const [assignedVehicle, setAssignedVehicle] =
+    React.useState<CachedAssignedVehicle | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
 
   React.useEffect(() => {
     const cached = loadOfflineAuthSession();
     setSession(cached);
+    try {
+      const rawProfile = window.localStorage.getItem(DRIVER_PROFILE_STORAGE_KEY);
+      if (rawProfile) {
+        const parsed = JSON.parse(rawProfile) as {
+          driverProfile?: CachedDriverProfile | null;
+          assignedVehicle?: CachedAssignedVehicle | null;
+        };
+        setDriverProfile(parsed.driverProfile ?? null);
+        setAssignedVehicle(parsed.assignedVehicle ?? null);
+      }
+    } catch {
+      // ignore corrupted storage
+    }
     setIsLoading(false);
   }, []);
 
@@ -88,9 +137,76 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const pinLogin = React.useCallback(async (pin: string): Promise<LoginResult> => {
+    try {
+      const res = await fetch('/api/v1/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pin_login', pin: pin.trim() }),
+      });
+
+      const data = (await res.json()) as {
+        error?: string;
+        user?: AuthUser;
+        accessToken?: string;
+        refreshToken?: string;
+        offlineExpiresAt?: string;
+        driverProfile?: CachedDriverProfile | null;
+        assignedVehicle?: CachedAssignedVehicle | null;
+      };
+
+      if (
+        !res.ok ||
+        !data.user ||
+        !data.accessToken ||
+        !data.refreshToken ||
+        !data.offlineExpiresAt
+      ) {
+        return { ok: false, error: data.error ?? 'Invalid PIN' };
+      }
+
+      const stored: StoredAuthSession = {
+        user: data.user,
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+        offlineExpiresAt: data.offlineExpiresAt,
+        savedAt: new Date().toISOString(),
+      };
+
+      saveOfflineAuthSession(stored);
+      setSession(stored);
+      setDriverProfile(data.driverProfile ?? null);
+      setAssignedVehicle(data.assignedVehicle ?? null);
+      try {
+        window.localStorage.setItem(
+          DRIVER_PROFILE_STORAGE_KEY,
+          JSON.stringify({
+            driverProfile: data.driverProfile ?? null,
+            assignedVehicle: data.assignedVehicle ?? null,
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: 'Network unavailable. Connect once to sign in for 7-day offline access.',
+      };
+    }
+  }, []);
+
   const logout = React.useCallback(async () => {
     clearOfflineAuthSession();
     setSession(null);
+    setDriverProfile(null);
+    setAssignedVehicle(null);
+    try {
+      window.localStorage.removeItem(DRIVER_PROFILE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     try {
       await fetch('/api/v1/auth', {
         method: 'POST',
@@ -118,15 +234,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     () => ({
       user,
       role,
+      driverProfile,
+      assignedVehicle,
       isAuthenticated: user !== null,
       isOfflineSessionValid,
       offlineExpiresAt: session?.offlineExpiresAt ?? null,
       isLoading,
       login,
+      pinLogin,
       logout,
       hasRole,
     }),
-    [user, role, isOfflineSessionValid, session, isLoading, login, logout, hasRole]
+    [
+      user,
+      role,
+      driverProfile,
+      assignedVehicle,
+      isOfflineSessionValid,
+      session,
+      isLoading,
+      login,
+      pinLogin,
+      logout,
+      hasRole,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

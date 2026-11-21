@@ -1,0 +1,190 @@
+'use client';
+
+import * as React from 'react';
+import { ChevronDown, ChevronUp, Plus, Trash2, Users } from 'lucide-react';
+import { useLanguage } from '@/components/providers/language-provider';
+import type { PassengerDraftRow } from '@/lib/driver/wizard-draft';
+
+export interface PassengersDrawerProps {
+  passengers: PassengerDraftRow[];
+  onChange: (next: PassengerDraftRow[]) => void;
+}
+
+export function parsePassengersBulkText(raw: string): PassengerDraftRow[] {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const parsed: PassengerDraftRow[] = [];
+  for (const line of lines) {
+    const parts = line.split(/[,\t|]+/).map((p) => p.trim());
+    if (!parts[0]) continue;
+    parsed.push({
+      fullName: parts[0],
+      passportNo: parts[1] || '-',
+      nationality: parts[2] || 'Pakistan',
+      visaType: parts[3] || 'UMRAH',
+    });
+  }
+  return parsed;
+}
+
+export function PassengersDrawer({ passengers, onChange }: PassengersDrawerProps) {
+  const { isRtl } = useLanguage();
+  const [open, setOpen] = React.useState(false);
+  const [bulkText, setBulkText] = React.useState('');
+  const [fullName, setFullName] = React.useState('');
+  const [passportNo, setPassportNo] = React.useState('');
+  const [nationality, setNationality] = React.useState('');
+
+  const handleBulkImport = () => {
+    const imported = parsePassengersBulkText(bulkText);
+    if (imported.length === 0) return;
+    onChange([...passengers, ...imported].slice(0, 45));
+    setBulkText('');
+  };
+
+  const handleAddSingle = () => {
+    if (!fullName.trim()) return;
+    onChange(
+      [
+        ...passengers,
+        {
+          fullName: fullName.trim(),
+          passportNo: passportNo.trim() || '-',
+          nationality: nationality.trim() || 'Pakistan',
+          visaType: 'UMRAH',
+        },
+      ].slice(0, 45)
+    );
+    setFullName('');
+    setPassportNo('');
+    setNationality('');
+  };
+
+  const handleRemove = (index: number) => {
+    onChange(passengers.filter((_, i) => i !== index));
+  };
+
+  return (
+    <section className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex min-h-[56px] w-full items-center justify-between gap-3 text-start"
+      >
+        <div className="flex items-center gap-3">
+          <Users className="h-7 w-7 shrink-0 text-saudi-green" />
+          <div>
+            <p className="text-base font-extrabold text-slate-deep">
+              {passengers.length > 0
+                ? isRtl
+                  ? `${passengers.length} معتمرين جاهزين`
+                  : `${passengers.length} Passengers Ready`
+                : isRtl
+                  ? 'الركاب / المعتمرون (اضغط للإضافة)'
+                  : 'Passengers (Tap to Add / Paste)'}
+            </p>
+            <p className="text-xs font-bold text-slate-500">
+              {isRtl ? 'حتى ٤٥ راكباً في الرحلة' : 'Up to 45 passengers per trip'}
+            </p>
+          </div>
+        </div>
+        <span className="flex items-center gap-1 rounded-xl border border-slate-300 bg-surface-muted px-3 py-2 text-xs font-extrabold text-slate-deep">
+          <span>{isRtl ? 'إضافة / لصق' : 'Add / Paste'}</span>
+          {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </span>
+      </button>
+
+      {open && (
+        <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
+          {/* Quick Paste Box */}
+          <div>
+            <label className="block text-sm font-bold text-slate-deep">
+              {isRtl
+                ? 'لصق قائمة الركاب (الاسم، الجواز، الجنسية، التأشيرة)'
+                : 'Paste Passengers (Name, Passport, Nationality, Visa)'}
+            </label>
+            <textarea
+              rows={3}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder="Ahmed Ali, AB123456, Pakistan, UMRAH"
+              className="mt-1.5 w-full rounded-xl border-2 border-slate-300 bg-surface-pure p-3 text-sm font-semibold text-slate-deep focus:border-saudi-green focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleBulkImport}
+              className="mt-2 min-h-[48px] w-full rounded-xl bg-slate-800 px-4 text-sm font-extrabold text-white"
+            >
+              {isRtl ? 'استيراد القائمة' : 'Import Pasted Lines'}
+            </button>
+          </div>
+
+          {/* Quick Single Add */}
+          <div className="grid gap-2 sm:grid-cols-4">
+            <input
+              type="text"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder={isRtl ? 'اسم الراكب' : 'Full Name'}
+              className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
+            />
+            <input
+              type="text"
+              value={passportNo}
+              onChange={(e) => setPassportNo(e.target.value)}
+              placeholder={isRtl ? 'رقم الجواز' : 'Passport No.'}
+              className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
+            />
+            <input
+              type="text"
+              value={nationality}
+              onChange={(e) => setNationality(e.target.value)}
+              placeholder={isRtl ? 'الجنسية' : 'Nationality'}
+              className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
+            />
+            <button
+              type="button"
+              onClick={handleAddSingle}
+              className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl bg-saudi-green px-3 text-sm font-extrabold text-white"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{isRtl ? 'إضافة' : 'Add'}</span>
+            </button>
+          </div>
+
+          {/* Passenger List */}
+          {passengers.length > 0 && (
+            <ul className="max-h-56 space-y-2 overflow-y-auto">
+              {passengers.map((p, idx) => (
+                <li
+                  key={`${p.fullName}-${idx}`}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-surface-muted px-3 py-2 text-sm"
+                >
+                  <div>
+                    <p className="font-extrabold text-slate-deep">
+                      {idx + 1}. {p.fullName}
+                    </p>
+                    <p className="text-xs font-semibold text-slate-600">
+                      {p.passportNo} • {p.nationality} • {p.visaType}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemove(idx)}
+                    className="rounded-lg p-2 text-red-600 hover:bg-red-50"
+                    aria-label="Remove passenger"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
