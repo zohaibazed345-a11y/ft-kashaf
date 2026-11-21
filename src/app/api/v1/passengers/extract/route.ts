@@ -3,7 +3,6 @@ import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
 import {
   extractTextFromPdfBuffer,
-  isValidHumanName,
   parsePassengersAndTripFromText,
   sanitizeCleanText,
   type ExtractedPassenger,
@@ -20,8 +19,16 @@ const ALLOWED_MIME_TYPES = new Set([
   'text/csv',
 ]);
 
-const AI_EXTRACTION_PROMPT = `You are an Umrah transport manifest parser for FT International Services (Saudi Arabia).
-Extract all passengers (up to 45) and any trip metadata from this image or PDF (which may be a WhatsApp screenshot, Nusuk/Umrah manifest PDF, or passport list).
+const GEMINI_CANDIDATE_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-1.5-flash',
+] as const;
+
+const AI_EXTRACTION_PROMPT = `You are an expert Umrah & Saudi Visa / Passport transport manifest parser for FT International Services (Saudi Arabia).
+Extract all passengers (up to 45) and any trip metadata from this image or PDF (which may be a Saudi Umrah/Visit e-Visa, passport bio page, WhatsApp screenshot, or Nusuk manifest).
+If this is a single visa or single passport, return an array with exactly 1 passenger. Never invent or pad extra rows.
 Return strictly valid JSON with this exact shape:
 {
   "passengers": [
@@ -36,24 +43,64 @@ Return strictly valid JSON with this exact shape:
   }
 }`;
 
+function extractJsonText(rawText: string): string {
+  const trimmed = rawText.trim();
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch && fenceMatch[1]) {
+    return fenceMatch[1].trim();
+  }
+  return trimmed;
+}
+
 function sanitizeAiResult(raw: unknown): {
   passengers: ExtractedPassenger[];
   extractedTrip: ExtractedTripMetadata;
 } {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const rawPassengers = Array.isArray(obj.passengers) ? obj.passengers : [];
+  let rawPassengers: unknown[] = [];
+
+  if (Array.isArray(obj.passengers)) {
+    rawPassengers = obj.passengers;
+  } else if (Array.isArray(obj.data)) {
+    rawPassengers = obj.data;
+  } else if (Array.isArray(raw)) {
+    rawPassengers = raw;
+  } else if (obj.fullName || obj.name || obj.passportNo || obj.passportNumber) {
+    rawPassengers = [obj];
+  }
+
   const passengers: ExtractedPassenger[] = rawPassengers
     .slice(0, 45)
     .map((p) => {
       const item = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
+      const rawName =
+        item.fullName ??
+        item.name ??
+        item.passengerName ??
+        item.passenger_name ??
+        item.full_name ??
+        '';
+      const rawPassport =
+        item.passportNo ??
+        item.passportNumber ??
+        item.passport_no ??
+        item.passport_number ??
+        item.passport ??
+        item.documentNo ??
+        '-';
+      const rawNationality =
+        item.nationality ?? item.country ?? 'Pakistan';
+      const rawVisa =
+        item.visaType ?? item.visa_type ?? item.visa ?? 'UMRAH';
+
       return {
-        fullName: sanitizeCleanText(String(item.fullName ?? '')),
-        passportNo: sanitizeCleanText(String(item.passportNo ?? '-')).toUpperCase(),
-        nationality: sanitizeCleanText(String(item.nationality ?? 'Pakistan')) || 'Pakistan',
-        visaType: sanitizeCleanText(String(item.visaType ?? 'UMRAH')).toUpperCase() || 'UMRAH',
+        fullName: sanitizeCleanText(String(rawName)),
+        passportNo: sanitizeCleanText(String(rawPassport)).toUpperCase() || '-',
+        nationality: sanitizeCleanText(String(rawNationality)) || 'Pakistan',
+        visaType: sanitizeCleanText(String(rawVisa)).toUpperCase() || 'UMRAH',
       };
     })
-    .filter((p) => isValidHumanName(p.fullName));
+    .filter((p) => p.fullName.length >= 2);
 
   const rawTrip = (
     obj.extractedTrip && typeof obj.extractedTrip === 'object'
@@ -77,43 +124,79 @@ function sanitizeAiResult(raw: unknown): {
 async function tryGeminiExtraction(
   base64Data: string,
   mimeType: string
-): Promise<{ passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null> {
+): Promise<{
+  result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
+  modelUsed?: string;
+  diagnostic?: string;
+}> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
+  if (!apiKey) return { result: null };
 
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: AI_EXTRACTION_PROMPT },
-                { inlineData: { mimeType, data: base64Data } },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.1,
+  const errors: string[] = [];
+
+  for (const model of GEMINI_CANDIDATE_MODELS) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
           },
-        }),
-      }
-    );
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: AI_EXTRACTION_PROMPT },
+                  { inlineData: { mimeType, data: base64Data } },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.1,
+            },
+          }),
+        }
+      );
 
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) return null;
-    return sanitizeAiResult(JSON.parse(text));
-  } catch {
-    return null;
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string; status?: string };
+        };
+        const msg = errBody.error?.message ?? errBody.error?.status ?? `HTTP ${res.status}`;
+        errors.push(`${model}: ${res.status} ${msg}`);
+        // If API key itself is invalid/unauthorized, no need to retry other models
+        if (res.status === 401 || res.status === 403) {
+          break;
+        }
+        continue;
+      }
+
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) {
+        errors.push(`${model}: empty response`);
+        continue;
+      }
+
+      const parsedJson = JSON.parse(extractJsonText(text));
+      const sanitized = sanitizeAiResult(parsedJson);
+      return { result: sanitized, modelUsed: model };
+    } catch (err: unknown) {
+      errors.push(
+        `${model}: ${err instanceof Error ? err.message : 'parse/network error'}`
+      );
+    }
   }
+
+  return {
+    result: null,
+    diagnostic: errors.length > 0 ? `Gemini error: ${errors[0]}` : undefined,
+  };
 }
 
 async function tryOpenAiExtraction(
@@ -154,7 +237,7 @@ async function tryOpenAiExtraction(
     };
     const content = json.choices?.[0]?.message?.content;
     if (!content) return null;
-    return sanitizeAiResult(JSON.parse(content));
+    return sanitizeAiResult(JSON.parse(extractJsonText(content)));
   } catch {
     return null;
   }
@@ -207,14 +290,14 @@ export async function POST(request: Request) {
     const buffer = Buffer.from(arrayBuffer);
     const base64Data = buffer.toString('base64');
 
-    // 1. Try Gemini Vision / Multimodal PDF extraction if configured
-    const geminiResult = await tryGeminiExtraction(base64Data, mimeType);
-    if (geminiResult && geminiResult.passengers.length > 0) {
+    // 1. Try Gemini Vision / Multimodal PDF extraction if GEMINI_API_KEY is configured
+    const geminiAttempt = await tryGeminiExtraction(base64Data, mimeType);
+    if (geminiAttempt.result && geminiAttempt.result.passengers.length > 0) {
       return NextResponse.json({
         ok: true,
-        passengers: geminiResult.passengers,
-        extractedTrip: geminiResult.extractedTrip,
-        method: 'gemini_vision',
+        passengers: geminiAttempt.result.passengers,
+        extractedTrip: geminiAttempt.result.extractedTrip,
+        method: `gemini:${geminiAttempt.modelUsed ?? 'flash'}`,
       });
     }
 
@@ -248,7 +331,9 @@ export async function POST(request: Request) {
         passengers: [],
         extractedTrip: {},
         method: 'no_ai_key_for_image',
-        hint: 'Configure GEMINI_API_KEY or OPENAI_API_KEY for direct image OCR, or upload a PDF/CSV/TXT file.',
+        diagnostic:
+          geminiAttempt.diagnostic ??
+          'No GEMINI_API_KEY configured on server for direct image extraction.',
       });
     }
 
@@ -260,6 +345,7 @@ export async function POST(request: Request) {
         extractedTrip: parsed.extractedTrip,
         method: 'pdf_needs_ocr',
         needsClientOcr: true,
+        diagnostic: geminiAttempt.diagnostic,
       });
     }
 
@@ -268,6 +354,7 @@ export async function POST(request: Request) {
       passengers: parsed.passengers,
       extractedTrip: parsed.extractedTrip,
       method,
+      diagnostic: geminiAttempt.diagnostic,
     });
   } catch (err: unknown) {
     if (err instanceof AuthError) {

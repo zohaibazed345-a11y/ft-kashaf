@@ -67,9 +67,11 @@ export function PassengersDrawer({
       );
     } else {
       setExtractStatus(
-        isRtl
-          ? 'لم يتم العثور على أسماء ركاب واضحة — يمكنك اللصق يدوياً.'
-          : 'No clear passenger rows detected — you can paste manually.'
+        res.diagnostic
+          ? res.diagnostic
+          : isRtl
+            ? 'لم يتم العثور على أسماء ركاب واضحة — يمكنك اللصق يدوياً.'
+            : 'No clear passenger rows detected — you can paste manually.'
       );
     }
     if (onTripMetadataDetected && Object.keys(res.extractedTrip).length > 0) {

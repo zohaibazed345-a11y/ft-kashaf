@@ -10,6 +10,7 @@ export interface ClientExtractResult {
   passengers: ExtractedPassenger[];
   extractedTrip: ExtractedTripMetadata;
   method: string;
+  diagnostic?: string;
   error?: string;
 }
 
@@ -127,6 +128,7 @@ export async function extractPassengersFromFile(
       extractedTrip?: ExtractedTripMetadata;
       method?: string;
       needsClientOcr?: boolean;
+      diagnostic?: string;
       error?: string;
     };
 
@@ -176,6 +178,7 @@ export async function extractPassengersFromFile(
       passengers: data.passengers ?? [],
       extractedTrip: data.extractedTrip ?? {},
       method: data.method ?? 'pdf_text_parser',
+      diagnostic: data.diagnostic,
     };
   } catch (err: unknown) {
     return {
