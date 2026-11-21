@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { IdentityType } from '@/db/schema';
+import type { IdentityType, UmrahTripType } from '@/db/schema';
 import { generateKashafManifestNumber } from '@/lib/compliance/ksa-corridors';
 import {
   cacheMasterData,
@@ -19,7 +19,7 @@ export interface KashafWizardDraft {
   id: string;
   manifestNumber: string;
   status: string;
-  // Step 1: Driver & Vehicle
+  // Step 1: Driver & Bus
   driverId: string;
   driverNameAr: string;
   driverNameEn: string;
@@ -34,16 +34,26 @@ export interface KashafWizardDraft {
   plateNumberAr: string;
   chassisNumber: string;
   sequenceNumber: string;
-  // Step 2: Cargo & Waybill
+  // Step 2: Pilgrims & Umrah Group
+  tripType: UmrahTripType;
+  umrahGroupName: string;
+  mutamerCount: string;
+  groupNationality: string;
+  nusukPermitNumber: string;
+  flightNumber: string;
+  luggageCount: string;
+  // Legacy fields kept for backward compatibility
   cargoDescriptionAr: string;
   cargoDescriptionEn: string;
   totalWeightKg: string;
   sealNumber: string;
   packageCount: string;
-  // Step 3 & 4: Route, Border, Signature & Verification
+  // Step 3 & 4: Umrah Route, Hotel, Checkpoint, Signature & Verification
   originCity: string;
   destinationCity: string;
+  hotelName: string;
   borderCrossing: string;
+  checkpointName: string;
   signatureDataUrl: string | null;
   gpsStamp: GpsStamp | null;
   sha256Hash: string | null;
@@ -74,6 +84,13 @@ export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft
     plateNumberAr: '',
     chassisNumber: '',
     sequenceNumber: '',
+    tripType: 'AIRPORT_PICKUP',
+    umrahGroupName: '',
+    mutamerCount: '',
+    groupNationality: '',
+    nusukPermitNumber: '',
+    flightNumber: '',
+    luggageCount: '',
     cargoDescriptionAr: '',
     cargoDescriptionEn: '',
     totalWeightKg: '',
@@ -81,7 +98,9 @@ export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft
     packageCount: '',
     originCity: '',
     destinationCity: '',
+    hotelName: '',
     borderCrossing: '',
+    checkpointName: '',
     signatureDataUrl: null,
     gpsStamp: null,
     sha256Hash: null,
@@ -127,14 +146,22 @@ export async function saveDraftToManifestStore(
         plateNumberAr: draft.plateNumberAr,
         chassisNumber: draft.chassisNumber,
         sequenceNumber: draft.sequenceNumber,
-        cargoDescriptionAr: draft.cargoDescriptionAr,
-        cargoDescriptionEn: draft.cargoDescriptionEn,
-        totalWeightKg: Number(draft.totalWeightKg) || 0,
-        sealNumber: draft.sealNumber || null,
-        packageCount: Number(draft.packageCount) || 0,
+        tripType: draft.tripType,
+        umrahGroupName: draft.umrahGroupName,
+        mutamerCount: Number(draft.mutamerCount) || 0,
+        groupNationality: draft.groupNationality,
+        hotelName: draft.hotelName || null,
+        flightNumber: draft.flightNumber || null,
+        nusukPermitNumber: draft.nusukPermitNumber || null,
+        luggageCount: Number(draft.luggageCount) || 0,
+        checkpointName: draft.checkpointName || draft.borderCrossing || null,
+        cargoDescriptionAr: draft.umrahGroupName || draft.cargoDescriptionAr,
+        cargoDescriptionEn: draft.umrahGroupName || draft.cargoDescriptionEn,
+        totalWeightKg: Number(draft.luggageCount) || 0,
+        sealNumber: draft.nusukPermitNumber || null,
         originCity: draft.originCity,
         destinationCity: draft.destinationCity,
-        borderCrossing: draft.borderCrossing || null,
+        borderCrossing: draft.checkpointName || draft.borderCrossing || null,
       },
       sha256Hash: draft.sha256Hash ?? undefined,
       updatedAt: now,

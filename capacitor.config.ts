@@ -5,7 +5,10 @@ const config: CapacitorConfig = {
   appName: 'FT Kashaf',
   webDir: 'out',
   server: {
+    url: 'https://ft-kashaf-app.vercel.app',
+    cleartext: false,
     androidScheme: 'https',
+    allowNavigation: ['ft-kashaf-app.vercel.app', '*.ft-kashaf-app.vercel.app'],
   },
   android: {
     allowMixedContent: false,

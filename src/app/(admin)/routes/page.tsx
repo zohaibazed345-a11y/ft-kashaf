@@ -26,8 +26,8 @@ export default function AdminRoutesPage() {
             </h1>
             <p className="mt-1 text-sm font-semibold text-slate-600">
               {isRtl
-                ? 'مرجع المسارات اللوجستية المعتمدة والمدن والمنافذ الحدودية في المملكة العربية السعودية'
-                : 'Approved KSA transport corridors, logistics hubs, and international border crossings'}
+                ? 'مرجع مسارات نقل المعتمرين المعتمدة والفنادق والمطارات ونقاط التفتيش والمواقيت'
+                : 'Approved Umrah transport corridors, Makkah & Madinah hubs, airports, and TGA/Miqat checkpoints'}
             </p>
           </div>
 
@@ -36,7 +36,7 @@ export default function AdminRoutesPage() {
             <h2 className="flex items-center gap-2 text-lg font-extrabold text-slate-deep">
               <Route className="h-5 w-5 text-saudi-green" />
               <span>
-                {isRtl ? 'المسارات القياسية المعتمدة' : 'Standard KSA Corridors'}
+                {isRtl ? 'مسارات العمرة المعتمدة' : 'Standard Umrah Corridors'}
               </span>
             </h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -52,8 +52,8 @@ export default function AdminRoutesPage() {
                     {c.borderCrossing
                       ? `${t('ksa.border_crossing')}: ${c.borderCrossing}`
                       : isRtl
-                        ? 'مسار داخلي'
-                        : 'Domestic Corridor'}{' '}
+                        ? 'نقل مباشر'
+                        : 'Direct Transfer'}{' '}
                     • {c.distanceKm} km
                   </p>
                 </div>
@@ -61,12 +61,12 @@ export default function AdminRoutesPage() {
             </div>
           </section>
 
-          {/* Border Crossings */}
+          {/* Umrah Checkpoints & Miqats */}
           <section className="space-y-3">
             <h2 className="flex items-center gap-2 text-lg font-extrabold text-slate-deep">
               <ShieldCheck className="h-5 w-5 text-saudi-green" />
               <span>
-                {isRtl ? 'المنافذ الحدودية البرية' : 'KSA Land Border Crossings'}
+                {isRtl ? 'نقاط التفتيش والمواقيت' : 'Umrah Checkpoints & Miqats'}
               </span>
             </h2>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -91,7 +91,7 @@ export default function AdminRoutesPage() {
             <h2 className="flex items-center gap-2 text-lg font-extrabold text-slate-deep">
               <MapPin className="h-5 w-5 text-saudi-green" />
               <span>
-                {isRtl ? 'المدن اللوجستية الرئيسية' : 'Major KSA Logistics Cities'}
+                {isRtl ? 'محطات ومطارات العمرة الرئيسية' : 'Major Umrah Hubs & Airports'}
               </span>
             </h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

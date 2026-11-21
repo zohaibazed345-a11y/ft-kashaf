@@ -1,21 +1,21 @@
 {
   "brand": {
     "company": "FT International Services",
-    "platform": "Transport Manifest (Kashaf)",
-    "subtitle": "Unified Cloud Core & Native Android Offline Platform",
-    "kashaf": "Kashaf (Transport Manifest)",
+    "platform": "FT Kashaf — Umrah Transport",
+    "subtitle": "Unified Cloud Core & Native Android Offline Umrah Fleet Platform",
+    "kashaf": "Umrah Kashaf (Pilgrim Manifest)",
     "sajil": "Sajil (Commercial Registration)",
-    "bayan": "Bayan (Customs Declaration)",
-    "istimara": "Istimara (Vehicle Registration)",
-    "tgaCheckpoint": "TGA Checkpoint Compliant",
-    "phaseBadge": "Phase 3 — Bilingual RTL/LTR Engine Active"
+    "bayan": "Nusuk / Umrah Permit",
+    "istimara": "Istimara (Bus Registration)",
+    "tgaCheckpoint": "TGA & Nusuk Checkpoint Compliant",
+    "phaseBadge": "Umrah Transport Services — AR/EN Offline Ready"
   },
   "status": {
     "systemReady": "System Operational",
     "cloudCore": "Vercel Cloud Core",
     "nativeApk": "Capacitor Android APK",
     "offlineEngine": "Dexie IndexedDB Ready",
-    "compliance": "KSA TGA / Kashaf Standards",
+    "compliance": "KSA TGA / Nusuk Umrah Standards",
     "online": "Online",
     "offlineMode": "Offline Mode",
     "queuedForSync": "Queued for Sync",
@@ -25,14 +25,14 @@
     "sharePdf": "Share PDF"
   },
   "wizard": {
-    "title": "Driver Manifest Wizard",
-    "step1_driver_vehicle": "Step 1: Driver & Vehicle",
-    "step2_cargo_waybill": "Step 2: Cargo & Waybill",
-    "step3_route_border": "Step 3: Route & Border",
-    "step4_inspection_signature": "Step 4: Inspection & Signature",
+    "title": "Umrah Driver Kashaf Wizard",
+    "step1_driver_vehicle": "Step 1: Driver & Bus",
+    "step2_cargo_waybill": "Step 2: Pilgrims & Umrah Group",
+    "step3_route_border": "Step 3: Umrah Route & Hotel",
+    "step4_inspection_signature": "Step 4: Verification & Signature",
     "nextStep": "Next",
     "prevStep": "Back",
-    "issueManifest": "Issue Kashaf Manifest",
+    "issueManifest": "Issue Umrah Kashaf",
     "tapToSign": "Tap to Sign"
   },
   "ksa": {
@@ -43,20 +43,24 @@
     "plate_ar": "Plate Number (Arabic)",
     "plate_en": "Plate Number (English)",
     "chassis_number": "Chassis Number (VIN)",
-    "sequence_number": "Vehicle Sequence Number",
-    "origin_city": "Origin City",
-    "destination_city": "Destination City",
-    "border_crossing": "Border Crossing",
-    "total_weight_kg": "Total Weight (kg)",
-    "seal_number": "Customs Seal Number"
+    "sequence_number": "Bus Sequence Number",
+    "origin_city": "Pickup Hub / City",
+    "destination_city": "Drop-off Hub / City",
+    "border_crossing": "Umrah Checkpoint / Miqat",
+    "total_weight_kg": "Luggage Count",
+    "seal_number": "Nusuk / Umrah Permit #",
+    "mutamer_count": "Mutamer (Pilgrim) Count",
+    "umrah_group": "Umrah Group / Agency Name",
+    "hotel_name": "Hotel Name (Makkah / Madinah)",
+    "flight_number": "Flight Number (Optional)"
   },
   "admin": {
-    "portalTitle": "Web Admin Portal",
+    "portalTitle": "Umrah Operations Portal",
     "dashboard": "Dashboard",
-    "fleet": "Fleet Registry",
+    "fleet": "Umrah Bus Fleet",
     "drivers": "Drivers",
-    "manifests": "Manifests (Kashaf)",
-    "routes": "Routes",
+    "manifests": "Umrah Manifests (Kashaf)",
+    "routes": "Umrah Routes & Checkpoints",
     "settings": "Settings",
     "expiry_alerts": "Expiry Alerts",
     "audit_logs": "Audit Logs",
@@ -75,17 +79,18 @@
     "invalidVin": "Chassis number (VIN) must be 17 valid characters (excluding I, O, Q)",
     "invalidSequenceNumber": "Vehicle sequence number must be 7 to 12 numeric digits",
     "invalidManifestNumber": "Manifest number must follow format KSH-YYYYMMDD-XXXXX",
-    "invalidWeight": "Enter a valid cargo weight in kilograms"
+    "invalidWeight": "Enter a valid count",
+    "invalidMutamerCount": "Enter a valid Mutamer (pilgrim) count between 1 and 70"
   },
   "nav": {
-    "adminPortal": "Web Admin Portal",
-    "driverWizard": "Driver Manifest Wizard",
+    "adminPortal": "Umrah Operations Portal",
+    "driverWizard": "Umrah Driver Kashaf",
     "signIn": "Sign In",
     "switchLanguage": "Switch language"
   },
   "auth": {
     "title": "Secure Sign In",
-    "subtitle": "Authenticate with your FT International Services operator account. Sessions remain valid offline for up to 7 days.",
+    "subtitle": "Authenticate with your FT International Services Umrah Transport account. Sessions remain valid offline for up to 7 days.",
     "emailLabel": "Email Address",
     "emailPlaceholder": "name@company.sa",
     "passwordLabel": "Password",

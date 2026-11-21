@@ -7,89 +7,113 @@ export interface KsaLocation {
   neighborCountry?: string;
 }
 
-export const KSA_CITIES: readonly KsaLocation[] = [
-  { code: 'RUH', nameEn: 'Riyadh', nameAr: 'الرياض', region: 'Riyadh', isBorderCrossing: false },
-  { code: 'JED', nameEn: 'Jeddah', nameAr: 'جدة', region: 'Makkah', isBorderCrossing: false },
-  { code: 'MKH', nameEn: 'Makkah', nameAr: 'مكة المكرمة', region: 'Makkah', isBorderCrossing: false },
-  { code: 'MED', nameEn: 'Madinah', nameAr: 'المدينة المنورة', region: 'Madinah', isBorderCrossing: false },
-  { code: 'DMM', nameEn: 'Dammam', nameAr: 'الدمام', region: 'Eastern Province', isBorderCrossing: false },
-  { code: 'KHB', nameEn: 'Khobar', nameAr: 'الخبر', region: 'Eastern Province', isBorderCrossing: false },
-  { code: 'JUB', nameEn: 'Jubail', nameAr: 'الجبيل', region: 'Eastern Province', isBorderCrossing: false },
-  { code: 'YNB', nameEn: 'Yanbu', nameAr: 'ينبع', region: 'Madinah', isBorderCrossing: false },
-  { code: 'TUU', nameEn: 'Tabuk', nameAr: 'تبوك', region: 'Tabuk', isBorderCrossing: false },
-  { code: 'ELQ', nameEn: 'Buraidah', nameAr: 'بريدة', region: 'Al-Qassim', isBorderCrossing: false },
-  { code: 'AHB', nameEn: 'Abha', nameAr: 'أبها', region: 'Asir', isBorderCrossing: false },
-  { code: 'KMX', nameEn: 'Khamis Mushait', nameAr: 'خميس مشيط', region: 'Asir', isBorderCrossing: false },
-  { code: 'GIZ', nameEn: 'Jazan', nameAr: 'جازان', region: 'Jazan', isBorderCrossing: false },
-  { code: 'EAM', nameEn: 'Najran', nameAr: 'نجران', region: 'Najran', isBorderCrossing: false },
-  { code: 'HAS', nameEn: 'Hail', nameAr: 'حائل', region: 'Hail', isBorderCrossing: false },
-  { code: 'AJF', nameEn: 'Sakaka', nameAr: 'سكاكا', region: 'Al-Jouf', isBorderCrossing: false },
+export const UMRAH_HUBS: readonly KsaLocation[] = [
+  {
+    code: 'KAIA-JED',
+    nameEn: 'Jeddah — KAIA Airport',
+    nameAr: 'جدة — مطار الملك عبدالعزيز الدولي',
+    region: 'Makkah',
+    isBorderCrossing: false,
+  },
+  {
+    code: 'MKH-HRM',
+    nameEn: 'Makkah — Haram & Hotels',
+    nameAr: 'مكة المكرمة — الحرم والفنادق',
+    region: 'Makkah',
+    isBorderCrossing: false,
+  },
+  {
+    code: 'MED-HRM',
+    nameEn: 'Madinah — Prophet Mosque & Hotels',
+    nameAr: 'المدينة المنورة — المسجد النبوي والفنادق',
+    region: 'Madinah',
+    isBorderCrossing: false,
+  },
+  {
+    code: 'MED-APT',
+    nameEn: 'Madinah — Prince Mohammad Airport',
+    nameAr: 'المدينة — مطار الأمير محمد بن عبدالعزيز',
+    region: 'Madinah',
+    isBorderCrossing: false,
+  },
+  {
+    code: 'MKH-ZRY',
+    nameEn: 'Makkah — Ziyarah Sites',
+    nameAr: 'مكة المكرمة — مزارات ومشاعر العمرة',
+    region: 'Makkah',
+    isBorderCrossing: false,
+  },
+  {
+    code: 'MED-ZRY',
+    nameEn: 'Madinah — Ziyarah Sites (Quba / Uhud)',
+    nameAr: 'المدينة المنورة — مزارات قباء وأحد',
+    region: 'Madinah',
+    isBorderCrossing: false,
+  },
+  {
+    code: 'JED-CTY',
+    nameEn: 'Jeddah — City & Hotels',
+    nameAr: 'جدة — المدينة والفنادق',
+    region: 'Makkah',
+    isBorderCrossing: false,
+  },
+  {
+    code: 'TIF-MQT',
+    nameEn: 'Taif — Miqat Qarn Al-Manazil',
+    nameAr: 'الطائف — ميقات قرن المنازل',
+    region: 'Makkah',
+    isBorderCrossing: false,
+  },
 ] as const;
 
-export const KSA_BORDER_CROSSINGS: readonly KsaLocation[] = [
+export const UMRAH_CHECKPOINTS: readonly KsaLocation[] = [
   {
-    code: 'BRD-BTH',
-    nameEn: 'Al Batha',
-    nameAr: 'منفذ البطحاء',
-    region: 'Eastern Province',
+    code: 'CHK-SHM',
+    nameEn: 'Al-Shumaysi Checkpoint (Makkah Entry)',
+    nameAr: 'نقطة تفتيش الشميسي (مدخل مكة)',
+    region: 'Makkah',
     isBorderCrossing: true,
-    neighborCountry: 'UAE',
+    neighborCountry: 'Makkah',
   },
   {
-    code: 'BRD-KFC',
-    nameEn: 'King Fahd Causeway',
-    nameAr: 'جسر الملك فهد',
-    region: 'Eastern Province',
+    code: 'CHK-NWR',
+    nameEn: 'Al-Nawarriyah Checkpoint (Makkah–Madinah)',
+    nameAr: 'نقطة تفتيش النوارية (طريق مكة المدينة)',
+    region: 'Makkah',
     isBorderCrossing: true,
-    neighborCountry: 'Bahrain',
+    neighborCountry: 'Al-Hijrah Hwy',
   },
   {
-    code: 'BRD-SLW',
-    nameEn: 'Salwa',
-    nameAr: 'منفذ سلوى',
-    region: 'Eastern Province',
+    code: 'MQT-DHU',
+    nameEn: 'Miqat Dhul Hulayfah (Abyar Ali)',
+    nameAr: 'ميقات ذي الحليفة (أبيار علي)',
+    region: 'Madinah',
     isBorderCrossing: true,
-    neighborCountry: 'Qatar',
+    neighborCountry: 'Madinah',
   },
   {
-    code: 'BRD-HDT',
-    nameEn: 'Al Haditha',
-    nameAr: 'منفذ الحديثة',
-    region: 'Al-Jouf',
+    code: 'MQT-JHF',
+    nameEn: 'Miqat Al-Juhfah (Rabigh)',
+    nameAr: 'ميقات الجحفة (رابغ)',
+    region: 'Makkah',
     isBorderCrossing: true,
-    neighborCountry: 'Jordan',
+    neighborCountry: 'Rabigh',
   },
   {
-    code: 'BRD-HLM',
-    nameEn: 'Halat Ammar',
-    nameAr: 'منفذ حالة عمار',
-    region: 'Tabuk',
+    code: 'CHK-HJR',
+    nameEn: 'Al-Hijrah Highway TGA Checkpoint',
+    nameAr: 'نقطة تفتيش الهيئة العامة للنقل (طريق الهجرة)',
+    region: 'Madinah',
     isBorderCrossing: true,
-    neighborCountry: 'Jordan',
+    neighborCountry: 'TGA',
   },
   {
-    code: 'BRD-KHF',
-    nameEn: 'Al Khafji / Al Nuwaiseeb',
-    nameAr: 'منفذ الخفجي',
-    region: 'Eastern Province',
+    code: 'CHK-KAIA',
+    nameEn: 'KAIA Hajj & Umrah Terminal Gate',
+    nameAr: 'بوابة صالة الحج والعمرة (مطار جدة)',
+    region: 'Makkah',
     isBorderCrossing: true,
-    neighborCountry: 'Kuwait',
-  },
-  {
-    code: 'BRD-WDA',
-    nameEn: 'Al Wadeeah',
-    nameAr: 'منفذ الوديعة',
-    region: 'Najran',
-    isBorderCrossing: true,
-    neighborCountry: 'Yemen',
-  },
-  {
-    code: 'BRD-ARR',
-    nameEn: 'Jadidat Arar',
-    nameAr: 'منفذ جديدة عرعر',
-    region: 'Northern Borders',
-    isBorderCrossing: true,
-    neighborCountry: 'Iraq',
+    neighborCountry: 'KAIA',
   },
 ] as const;
 
@@ -99,48 +123,67 @@ export interface StandardCorridor {
   destinationCity: string;
   borderCrossing: string | null;
   distanceKm: number;
+  tripType?: string;
 }
 
-export const KSA_STANDARD_CORRIDORS: readonly StandardCorridor[] = [
+export const UMRAH_STANDARD_CORRIDORS: readonly StandardCorridor[] = [
   {
-    id: 'COR-RUH-DMM',
-    originCity: 'Riyadh',
-    destinationCity: 'Dammam',
+    id: 'UMR-JED-MKH',
+    originCity: 'Jeddah — KAIA Airport',
+    destinationCity: 'Makkah — Haram & Hotels',
+    borderCrossing: 'Al-Shumaysi Checkpoint (Makkah Entry)',
+    distanceKm: 95,
+    tripType: 'AIRPORT_PICKUP',
+  },
+  {
+    id: 'UMR-MKH-MED',
+    originCity: 'Makkah — Haram & Hotels',
+    destinationCity: 'Madinah — Prophet Mosque & Hotels',
+    borderCrossing: 'Al-Nawarriyah Checkpoint (Makkah–Madinah)',
+    distanceKm: 450,
+    tripType: 'MAKKAH_MADINAH',
+  },
+  {
+    id: 'UMR-MED-MKH',
+    originCity: 'Madinah — Prophet Mosque & Hotels',
+    destinationCity: 'Makkah — Haram & Hotels',
+    borderCrossing: 'Miqat Dhul Hulayfah (Abyar Ali)',
+    distanceKm: 450,
+    tripType: 'MAKKAH_MADINAH',
+  },
+  {
+    id: 'UMR-MED-APT',
+    originCity: 'Madinah — Prince Mohammad Airport',
+    destinationCity: 'Madinah — Prophet Mosque & Hotels',
     borderCrossing: null,
-    distanceKm: 410,
+    distanceKm: 25,
+    tripType: 'AIRPORT_PICKUP',
   },
   {
-    id: 'COR-RUH-JED',
-    originCity: 'Riyadh',
-    destinationCity: 'Jeddah',
+    id: 'UMR-MKH-JED',
+    originCity: 'Makkah — Haram & Hotels',
+    destinationCity: 'Jeddah — KAIA Airport',
+    borderCrossing: 'Al-Shumaysi Checkpoint (Makkah Entry)',
+    distanceKm: 95,
+    tripType: 'AIRPORT_DROPOFF',
+  },
+  {
+    id: 'UMR-MKH-ZRY',
+    originCity: 'Makkah — Haram & Hotels',
+    destinationCity: 'Makkah — Ziyarah Sites',
     borderCrossing: null,
-    distanceKm: 950,
-  },
-  {
-    id: 'COR-DMM-BTH',
-    originCity: 'Dammam',
-    destinationCity: 'Al Batha',
-    borderCrossing: 'Al Batha',
-    distanceKm: 430,
-  },
-  {
-    id: 'COR-JED-HDT',
-    originCity: 'Jeddah',
-    destinationCity: 'Al Haditha',
-    borderCrossing: 'Al Haditha',
-    distanceKm: 1380,
-  },
-  {
-    id: 'COR-RUH-SLW',
-    originCity: 'Riyadh',
-    destinationCity: 'Salwa',
-    borderCrossing: 'Salwa',
-    distanceKm: 465,
+    distanceKm: 45,
+    tripType: 'ZIYARAH',
   },
 ] as const;
 
+// Backward-compatible aliases
+export const KSA_CITIES = UMRAH_HUBS;
+export const KSA_BORDER_CROSSINGS = UMRAH_CHECKPOINTS;
+export const KSA_STANDARD_CORRIDORS = UMRAH_STANDARD_CORRIDORS;
+
 /**
- * Generates a TGA-compliant Kashaf manifest number: KSH-YYYYMMDD-XXXXX
+ * Generates a TGA/Nusuk-compliant Umrah Kashaf manifest number: KSH-YYYYMMDD-XXXXX
  */
 export function generateKashafManifestNumber(
   date: Date = new Date(),

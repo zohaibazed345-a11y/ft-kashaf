@@ -18,7 +18,6 @@ import { Button } from '@/components/ui/button';
 import { captureSingleManifestPoint } from '@/lib/telemetry/gps-tracker';
 import { getCachedMasterData, saveOfflineManifest } from '@/lib/offline/offline-store';
 import { runTwoWaySync } from '@/lib/offline/sync-engine';
-import { formatWeightKg } from '@/lib/i18n/formatters';
 import type { KashafPdfInput } from '@/lib/pdf/kashaf-pdf';
 import type { KashafWizardDraft } from '@/lib/driver/wizard-draft';
 
@@ -109,13 +108,17 @@ export function WizardStep4({
         route: {
           originCity: draft.originCity,
           destinationCity: draft.destinationCity,
-          borderCrossing: draft.borderCrossing || null,
+          borderCrossing: draft.checkpointName || draft.borderCrossing || null,
         },
         cargo: {
-          descriptionAr: draft.cargoDescriptionAr,
-          descriptionEn: draft.cargoDescriptionEn || null,
-          totalWeightKg: Number(draft.totalWeightKg) || 0,
-          sealNumber: draft.sealNumber || null,
+          descriptionAr:
+            draft.umrahGroupName ||
+            draft.cargoDescriptionAr ||
+            'Umrah Pilgrim Group',
+          descriptionEn:
+            `${draft.umrahGroupName || 'Umrah Group'} (${draft.mutamerCount || 0} Mutamers${draft.hotelName ? ` — ${draft.hotelName}` : ''})`,
+          totalWeightKg: Number(draft.mutamerCount) || 0,
+          sealNumber: draft.nusukPermitNumber || draft.sealNumber || null,
         },
         signatureDataUrl: draft.signatureDataUrl,
         gps: gps
@@ -176,6 +179,15 @@ export function WizardStep4({
             syncStatus: 'PENDING_SYNC',
             payload: {
               ...pdfInput.route,
+              tripType: draft.tripType,
+              umrahGroupName: draft.umrahGroupName,
+              mutamerCount: Number(draft.mutamerCount) || 0,
+              groupNationality: draft.groupNationality,
+              hotelName: draft.hotelName || null,
+              flightNumber: draft.flightNumber || null,
+              nusukPermitNumber: draft.nusukPermitNumber || null,
+              luggageCount: Number(draft.luggageCount) || 0,
+              checkpointName: draft.checkpointName || draft.borderCrossing || null,
               cargoDescriptionAr: pdfInput.cargo.descriptionAr,
               cargoDescriptionEn: pdfInput.cargo.descriptionEn,
               totalWeightKg: pdfInput.cargo.totalWeightKg,
@@ -260,20 +272,24 @@ export function WizardStep4({
           </div>
           <div>
             <dt className="font-bold text-slate-500">
-              {isRtl ? 'الوزن والختم' : 'Weight & Seal'}
+              {isRtl ? 'المجموعة وعدد المعتمرين' : 'Umrah Group & Mutamers'}
             </dt>
             <dd className="font-bold text-slate-deep">
-              {formatWeightKg(draft.totalWeightKg, locale)}
-              {draft.sealNumber ? ` • ${draft.sealNumber}` : ''}
+              {draft.umrahGroupName || '-'} ({draft.mutamerCount || 0}{' '}
+              {isRtl ? 'معتمر' : 'Mutamers'})
+              {draft.nusukPermitNumber ? ` • ${draft.nusukPermitNumber}` : ''}
             </dd>
           </div>
           <div className="sm:col-span-2">
             <dt className="font-bold text-slate-500">
-              {isRtl ? 'المسار والمنفذ' : 'Route & Border'}
+              {isRtl ? 'مسار العمرة والفندق' : 'Umrah Route & Hotel'}
             </dt>
             <dd className="font-bold text-slate-deep">
               {draft.originCity} → {draft.destinationCity}
-              {draft.borderCrossing ? ` (${draft.borderCrossing})` : ''}
+              {draft.hotelName ? ` • ${draft.hotelName}` : ''}
+              {draft.checkpointName || draft.borderCrossing
+                ? ` (${draft.checkpointName || draft.borderCrossing})`
+                : ''}
             </dd>
           </div>
         </dl>

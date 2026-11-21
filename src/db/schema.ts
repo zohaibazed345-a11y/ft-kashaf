@@ -4,6 +4,7 @@ import {
   varchar,
   text,
   numeric,
+  integer,
   date,
   timestamp,
   boolean,
@@ -17,6 +18,13 @@ import {
 // Domain union types for strict TypeScript ergonomics
 export type UserRole = 'ADMIN' | 'DRIVER';
 export type VehicleStatus = 'ACTIVE' | 'MAINTENANCE' | 'INACTIVE';
+export type VehicleCategory = 'BUS_49' | 'COASTER_28' | 'H1_VAN' | 'GMC_VIP';
+export type UmrahTripType =
+  | 'AIRPORT_PICKUP'
+  | 'MAKKAH_MADINAH'
+  | 'ZIYARAH'
+  | 'HARAM_SHUTTLE'
+  | 'AIRPORT_DROPOFF';
 export type IdentityType = 'IQAMA' | 'NATIONAL_ID' | 'BORDER_NUMBER' | 'PASSPORT';
 export type ManifestStatus =
   | 'DRAFT'
@@ -43,7 +51,7 @@ export const companies = pgTable('companies', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-// 2. Vehicles
+// 2. Vehicles (Umrah Buses, Coasters & VIP Fleet)
 export const vehicles = pgTable('vehicles', {
   id: uuid('id').defaultRandom().primaryKey(),
   companyId: uuid('company_id')
@@ -52,6 +60,8 @@ export const vehicles = pgTable('vehicles', {
   plateNumberAr: varchar('plate_number_ar', { length: 20 }).notNull(),
   plateNumberEn: varchar('plate_number_en', { length: 20 }).notNull(),
   plateType: varchar('plate_type', { length: 30 }).notNull(),
+  vehicleType: varchar('vehicle_type', { length: 30 }).default('BUS_49').notNull(),
+  seatCapacity: integer('seat_capacity').default(49).notNull(),
   chassisNumber: varchar('chassis_number', { length: 50 }).notNull().unique(),
   sequenceNumber: varchar('sequence_number', { length: 20 }).notNull(),
   status: varchar('status', { length: 20 }).default('ACTIVE').notNull(),
@@ -81,7 +91,7 @@ export const drivers = pgTable('drivers', {
     .notNull(),
 });
 
-// 4. Manifests (Kashaf)
+// 4. Manifests (Umrah Transport Kashaf)
 export const manifests = pgTable('manifests', {
   id: uuid('id').defaultRandom().primaryKey(),
   manifestNumber: varchar('manifest_number', { length: 50 }).notNull().unique(),
@@ -97,9 +107,20 @@ export const manifests = pgTable('manifests', {
   originCity: varchar('origin_city', { length: 100 }).notNull(),
   destinationCity: varchar('destination_city', { length: 100 }).notNull(),
   borderCrossing: varchar('border_crossing', { length: 100 }),
-  cargoDescriptionAr: text('cargo_description_ar').notNull(),
+  // Umrah Transport & Pilgrim Group Fields
+  tripType: varchar('trip_type', { length: 30 }).default('AIRPORT_PICKUP').notNull(),
+  umrahGroupName: varchar('umrah_group_name', { length: 200 }),
+  mutamerCount: integer('mutamer_count').default(0).notNull(),
+  groupNationality: varchar('group_nationality', { length: 80 }),
+  hotelName: varchar('hotel_name', { length: 200 }),
+  flightNumber: varchar('flight_number', { length: 40 }),
+  nusukPermitNumber: varchar('nusuk_permit_number', { length: 80 }),
+  luggageCount: integer('luggage_count').default(0).notNull(),
+  checkpointName: varchar('checkpoint_name', { length: 120 }),
+  // Legacy columns retained for backward compatibility
+  cargoDescriptionAr: text('cargo_description_ar').default('').notNull(),
   cargoDescriptionEn: text('cargo_description_en'),
-  totalWeightKg: numeric('total_weight_kg', { precision: 10, scale: 2 }).notNull(),
+  totalWeightKg: numeric('total_weight_kg', { precision: 10, scale: 2 }).default('0').notNull(),
   sealNumber: varchar('seal_number', { length: 50 }),
   status: varchar('status', { length: 30 }).default('DRAFT').notNull(),
   sha256Hash: varchar('sha256_hash', { length: 64 }),

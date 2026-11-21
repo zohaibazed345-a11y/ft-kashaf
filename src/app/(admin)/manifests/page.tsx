@@ -128,7 +128,7 @@ export default function AdminManifestsPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'kashaf-manifests.csv';
+      a.download = 'ft-kashaf-umrah-manifests.csv';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -207,8 +207,8 @@ export default function AdminManifestsPage() {
               </h1>
               <p className="mt-1 text-sm font-semibold text-slate-600">
                 {isRtl
-                  ? 'أرشيف كشوف النقل، التحقق من بصمة SHA-256، وتصدير CSV / PDF'
-                  : 'Kashaf manifest archive, SHA-256 verification, and CSV / PDF export'}
+                  ? 'أرشيف كشوف نقل المعتمرين، التحقق من بصمة SHA-256، وتصدير CSV / PDF'
+                  : 'Umrah Kashaf manifest archive, SHA-256 verification, and CSV / PDF export'}
               </p>
             </div>
 

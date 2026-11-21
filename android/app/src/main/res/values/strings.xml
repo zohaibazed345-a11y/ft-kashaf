@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FT Kashaf</string>
+    <string name="title_activity_main">FT Kashaf</string>
+    <string name="package_name">com.ftinternational.kashaf</string>
+    <string name="custom_url_scheme">com.ftinternational.kashaf</string>
+</resources>

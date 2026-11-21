@@ -36,3 +36,9 @@ next-env.d.ts
 # capacitor android build artifacts
 android/app/build/
 android/.gradle/
+*.jks
+*.apk
+android/keystore.properties
+
+.vercel
+.env*

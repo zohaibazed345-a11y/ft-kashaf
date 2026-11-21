@@ -43,6 +43,7 @@ export function WizardStep3({
       originCity: corridor.originCity,
       destinationCity: corridor.destinationCity,
       borderCrossing: corridor.borderCrossing ?? '',
+      checkpointName: corridor.borderCrossing ?? '',
     });
   };
 
@@ -74,7 +75,7 @@ export function WizardStep3({
         <div className="flex items-center gap-3 border-b border-slate-200 pb-3">
           <Route className="h-6 w-6 text-saudi-green" />
           <h2 className="text-lg font-extrabold text-slate-deep">
-            {isRtl ? 'المسارات السعودية المعتمدة' : 'Standard KSA Logistics Corridors'}
+            {isRtl ? 'مسارات العمرة المعتمدة' : 'Standard Umrah Transport Corridors'}
           </h2>
         </div>
 
@@ -160,22 +161,44 @@ export function WizardStep3({
           </div>
         </div>
 
+        <div className="mt-4">
+          <label className="block text-sm font-bold text-slate-deep">
+            {t('ksa.hotel_name')}
+          </label>
+          <input
+            type="text"
+            value={draft.hotelName}
+            onChange={(e) => onChange({ hotelName: e.target.value })}
+            placeholder={
+              isRtl
+                ? 'مثال: فندق سويس أوتيل مكة / بولمان زمزم المدينة'
+                : 'e.g. Swissotel Makkah / Pullman Zamzam Madinah'
+            }
+            className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-semibold text-slate-deep focus:border-saudi-green focus:outline-none"
+          />
+        </div>
+
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
             <label className="block text-sm font-bold text-slate-deep">
               {t('ksa.border_crossing')} ({isRtl ? 'اختياري' : 'Optional'})
             </label>
             <select
-              value={draft.borderCrossing}
-              onChange={(e) => onChange({ borderCrossing: e.target.value })}
+              value={draft.checkpointName || draft.borderCrossing}
+              onChange={(e) =>
+                onChange({
+                  borderCrossing: e.target.value,
+                  checkpointName: e.target.value,
+                })
+              }
               className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
             >
               <option value="">
-                {isRtl ? 'نقل داخلي (بدون منفذ حدودي)' : 'Domestic KSA (No Border)'}
+                {isRtl ? 'بدون نقطة تفتيش محددة' : 'Direct Transfer (No Checkpoint)'}
               </option>
               {KSA_BORDER_CROSSINGS.map((brd) => (
                 <option key={brd.code} value={brd.nameEn}>
-                  {getLocalizedLabel(brd.nameAr, brd.nameEn, locale)} ({brd.neighborCountry})
+                  {getLocalizedLabel(brd.nameAr, brd.nameEn, locale)}
                 </option>
               ))}
             </select>

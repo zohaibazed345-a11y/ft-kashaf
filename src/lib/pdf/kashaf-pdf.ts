@@ -109,9 +109,9 @@ export async function generateKashafPdfBytes(
   const qrDataUrl = await generateQrDataUrl(verificationUrl);
 
   const pdfDoc = await PDFDocument.create();
-  pdfDoc.setTitle(`Kashaf Manifest ${input.manifestNumber}`);
+  pdfDoc.setTitle(`FT Kashaf Umrah Manifest ${input.manifestNumber}`);
   pdfDoc.setAuthor(input.company.nameEn);
-  pdfDoc.setSubject('Saudi TGA Transport Manifest (Kashaf)');
+  pdfDoc.setSubject('Saudi TGA & Nusuk Umrah Transport Manifest (Kashaf)');
 
   let regularFont: PDFFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const boldFont: PDFFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
@@ -211,21 +211,21 @@ export async function generateKashafPdfBytes(
     });
   };
 
-  // Section 1: Manifest & Route Metadata
-  drawSectionHeader('1. MANIFEST & ROUTE METADATA');
+  // Section 1: Umrah Manifest & Route Metadata
+  drawSectionHeader('1. UMRAH MANIFEST & ROUTE METADATA');
   drawRow('Manifest Serial', input.manifestNumber);
   drawRow('Status', input.status, 270);
   cursorY -= 18;
-  drawRow('Origin City', input.route.originCity);
-  drawRow('Destination City', input.route.destinationCity, 270);
+  drawRow('Pickup Hub', input.route.originCity);
+  drawRow('Drop-off Hub', input.route.destinationCity, 270);
   cursorY -= 18;
-  drawRow('Border Crossing', input.route.borderCrossing || 'Domestic KSA');
-  drawRow('Total Weight (kg)', `${input.cargo.totalWeightKg} kg`, 270);
+  drawRow('Checkpoint / Miqat', input.route.borderCrossing || 'Direct Transfer');
+  drawRow('Mutamer Count', `${input.cargo.totalWeightKg} Mutamers`, 270);
   cursorY -= 18;
-  drawRow('Customs Seal No.', input.cargo.sealNumber || 'N/A');
+  drawRow('Nusuk Permit No.', input.cargo.sealNumber || 'N/A');
   cursorY -= 18;
   drawRow(
-    'Cargo Description',
+    'Umrah Group / Hotel',
     input.cargo.descriptionEn || input.cargo.descriptionAr
   );
   cursorY -= 26;

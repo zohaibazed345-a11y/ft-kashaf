@@ -48,6 +48,10 @@ export const vehicleComplianceSchema = z
     plateNumberAr: z.string().trim().min(3, 'validation.invalidPlate'),
     plateNumberEn: z.string().trim().min(3, 'validation.invalidPlate'),
     plateType: z.string().trim().min(2, 'validation.required'),
+    vehicleType: z
+      .enum(['BUS_49', 'COASTER_28', 'H1_VAN', 'GMC_VIP'])
+      .default('BUS_49'),
+    seatCapacity: z.coerce.number().int().min(4).max(70).default(49),
     chassisNumber: z
       .string()
       .trim()
@@ -83,12 +87,31 @@ export const manifestComplianceSchema = z.object({
   originCity: z.string().trim().min(2, 'validation.required'),
   destinationCity: z.string().trim().min(2, 'validation.required'),
   borderCrossing: z.string().trim().nullable().optional(),
-  cargoDescriptionAr: z.string().trim().min(3, 'validation.required'),
-  cargoDescriptionEn: z.string().trim().nullable().optional(),
-  totalWeightKg: z
+  tripType: z
+    .enum([
+      'AIRPORT_PICKUP',
+      'MAKKAH_MADINAH',
+      'ZIYARAH',
+      'HARAM_SHUTTLE',
+      'AIRPORT_DROPOFF',
+    ])
+    .default('AIRPORT_PICKUP'),
+  umrahGroupName: z.string().trim().min(2, 'validation.required'),
+  mutamerCount: z.coerce
     .number()
-    .positive('validation.invalidWeight')
-    .max(120000, 'validation.invalidWeight'),
+    .int()
+    .min(1, 'validation.invalidMutamerCount')
+    .max(70, 'validation.invalidMutamerCount'),
+  groupNationality: z.string().trim().min(2, 'validation.nationalityRequired'),
+  hotelName: z.string().trim().nullable().optional(),
+  flightNumber: z.string().trim().nullable().optional(),
+  nusukPermitNumber: z.string().trim().nullable().optional(),
+  luggageCount: z.coerce.number().int().min(0).max(500).default(0),
+  checkpointName: z.string().trim().nullable().optional(),
+  // Legacy optional fields
+  cargoDescriptionAr: z.string().trim().optional().default(''),
+  cargoDescriptionEn: z.string().trim().nullable().optional(),
+  totalWeightKg: z.coerce.number().min(0).max(120000).optional().default(0),
   sealNumber: z.string().trim().nullable().optional(),
 });
 

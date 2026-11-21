@@ -11,6 +11,8 @@ const patchVehicleSchema = z.object({
   plateNumberAr: z.string().trim().min(3).optional(),
   plateNumberEn: z.string().trim().min(3).optional(),
   plateType: z.string().trim().min(2).optional(),
+  vehicleType: z.enum(['BUS_49', 'COASTER_28', 'H1_VAN', 'GMC_VIP']).optional(),
+  seatCapacity: z.coerce.number().int().min(4).max(70).optional(),
   chassisNumber: z.string().trim().length(17).optional(),
   sequenceNumber: z.string().trim().min(7).max(12).optional(),
   status: z.enum(['ACTIVE', 'MAINTENANCE', 'INACTIVE']).optional(),
@@ -83,6 +85,8 @@ export async function POST(request: Request) {
         plateNumberAr: data.plateNumberAr.trim(),
         plateNumberEn: data.plateNumberEn.trim().toUpperCase(),
         plateType: data.plateType,
+        vehicleType: data.vehicleType,
+        seatCapacity: data.seatCapacity,
         chassisNumber: normalizedVin,
         sequenceNumber: data.sequenceNumber.trim(),
         status: data.status,
@@ -133,6 +137,8 @@ export async function PATCH(request: Request) {
           ? { plateNumberEn: updates.plateNumberEn.toUpperCase() }
           : {}),
         ...(updates.plateType ? { plateType: updates.plateType } : {}),
+        ...(updates.vehicleType ? { vehicleType: updates.vehicleType } : {}),
+        ...(updates.seatCapacity ? { seatCapacity: updates.seatCapacity } : {}),
         ...(updates.chassisNumber
           ? { chassisNumber: updates.chassisNumber.toUpperCase() }
           : {}),
