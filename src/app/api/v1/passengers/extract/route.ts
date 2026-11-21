@@ -20,11 +20,47 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 const GEMINI_CANDIDATE_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.0-flash',
   'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
-  'gemini-1.5-flash',
+  'gemini-flash-latest',
 ] as const;
+
+async function discoverAvailableGeminiFlashModels(
+  apiKey: string
+): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'GET',
+        headers: { 'x-goog-api-key': apiKey },
+      }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+    };
+    const valid = (data.models ?? [])
+      .filter(
+        (m) =>
+          typeof m.name === 'string' &&
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent')
+      )
+      .map((m) => (m.name as string).replace(/^models\//, ''));
+
+    // Prefer flash models first, then any other gemini models
+    const flashModels = valid.filter((name) => name.toLowerCase().includes('flash'));
+    const otherGemini = valid.filter(
+      (name) =>
+        !name.toLowerCase().includes('flash') && name.toLowerCase().includes('gemini')
+    );
+    return [...flashModels, ...otherGemini].slice(0, 6);
+  } catch {
+    return [];
+  }
+}
 
 const AI_EXTRACTION_PROMPT = `You are an expert Umrah & Saudi Visa / Passport transport manifest parser for FT International Services (Saudi Arabia).
 Extract all passengers (up to 45) and any trip metadata from this image or PDF (which may be a Saudi Umrah/Visit e-Visa, passport bio page, WhatsApp screenshot, or Nusuk manifest).
@@ -133,63 +169,98 @@ async function tryGeminiExtraction(
   if (!apiKey) return { result: null };
 
   const errors: string[] = [];
+  const tried = new Set<string>();
+  const modelsToTry: string[] = [...GEMINI_CANDIDATE_MODELS];
 
-  for (const model of GEMINI_CANDIDATE_MODELS) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: AI_EXTRACTION_PROMPT },
-                  { inlineData: { mimeType, data: base64Data } },
-                ],
-              },
-            ],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.1,
+  const attemptModel = async (model: string) => {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: AI_EXTRACTION_PROMPT },
+                { inlineData: { mimeType, data: base64Data } },
+              ],
             },
-          }),
-        }
-      );
-
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as {
-          error?: { message?: string; status?: string };
-        };
-        const msg = errBody.error?.message ?? errBody.error?.status ?? `HTTP ${res.status}`;
-        errors.push(`${model}: ${res.status} ${msg}`);
-        // If API key itself is invalid/unauthorized, no need to retry other models
-        if (res.status === 401 || res.status === 403) {
-          break;
-        }
-        continue;
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+          },
+        }),
       }
+    );
 
-      const json = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string; status?: string };
       };
-      const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) {
-        errors.push(`${model}: empty response`);
-        continue;
-      }
+      const msg = errBody.error?.message ?? errBody.error?.status ?? `HTTP ${res.status}`;
+      errors.push(`${model}: ${res.status} ${msg}`);
+      return { status: res.status, result: null };
+    }
 
-      const parsedJson = JSON.parse(extractJsonText(text));
-      const sanitized = sanitizeAiResult(parsedJson);
-      return { result: sanitized, modelUsed: model };
+    const json = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) {
+      errors.push(`${model}: empty response`);
+      return { status: 200, result: null };
+    }
+
+    const parsedJson = JSON.parse(extractJsonText(text));
+    return { status: 200, result: sanitizeAiResult(parsedJson) };
+  };
+
+  let saw404 = false;
+  for (const model of modelsToTry) {
+    if (tried.has(model)) continue;
+    tried.add(model);
+    try {
+      const attempt = await attemptModel(model);
+      if (attempt.result) {
+        return { result: attempt.result, modelUsed: model };
+      }
+      if (attempt.status === 401 || attempt.status === 403) {
+        break;
+      }
+      if (attempt.status === 404) {
+        saw404 = true;
+      }
     } catch (err: unknown) {
       errors.push(
         `${model}: ${err instanceof Error ? err.message : 'parse/network error'}`
       );
+    }
+  }
+
+  // Dynamic model discovery fallback if hardcoded models returned 404
+  if (saw404) {
+    const discovered = await discoverAvailableGeminiFlashModels(apiKey);
+    for (const model of discovered) {
+      if (tried.has(model)) continue;
+      tried.add(model);
+      try {
+        const attempt = await attemptModel(model);
+        if (attempt.result) {
+          return { result: attempt.result, modelUsed: model };
+        }
+        if (attempt.status === 401 || attempt.status === 403) {
+          break;
+        }
+      } catch (err: unknown) {
+        errors.push(
+          `${model}: ${err instanceof Error ? err.message : 'parse/network error'}`
+        );
+      }
     }
   }
 

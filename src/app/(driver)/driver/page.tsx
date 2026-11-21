@@ -106,8 +106,9 @@ export default function DriverMinimalPage() {
     archiveToCloud,
   } = useKashafPdfActions();
 
+  const [mounted, setMounted] = React.useState(false);
   const [draft, setDraft] = React.useState<KashafWizardDraft>(() =>
-    createEmptyWizardDraft(user?.driverId ?? user?.userId ?? '')
+    createEmptyWizardDraft('')
   );
   const [assignedTrips, setAssignedTrips] = React.useState<OfflineManifestRecord[]>([]);
   const [showCustomRoute, setShowCustomRoute] = React.useState(false);
@@ -118,6 +119,7 @@ export default function DriverMinimalPage() {
 
   // Initialize client-only date, time, and manifestNumber after mount (avoids SSR hydration #418)
   React.useEffect(() => {
+    setMounted(true);
     const now = new Date();
     setDraft((prev) => ({
       ...prev,
@@ -408,9 +410,9 @@ export default function DriverMinimalPage() {
     <div dir={dir} className="min-h-screen bg-surface-muted text-slate-deep">
       <AppHeader portalMode="DRIVER" />
 
-      {isLoading ? (
+      {!mounted || isLoading ? (
         <div className="p-10 text-center text-lg font-bold text-slate-600">
-          {isRtl ? 'جاري التحميل...' : 'Loading...'}
+          Loading...
         </div>
       ) : !isAuthenticated ? (
         <PinLoginScreen />
