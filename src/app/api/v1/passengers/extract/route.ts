@@ -79,6 +79,21 @@ Return strictly valid JSON with this exact shape:
   }
 }`;
 
+function inferMimeType(file: File): string {
+  const rawType = (file.type || '').trim().toLowerCase();
+  if (rawType && rawType !== 'application/octet-stream') {
+    return rawType;
+  }
+  const lowerName = (file.name || '').toLowerCase();
+  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
+  if (lowerName.endsWith('.png')) return 'image/png';
+  if (lowerName.endsWith('.webp')) return 'image/webp';
+  if (lowerName.endsWith('.pdf')) return 'application/pdf';
+  if (lowerName.endsWith('.csv')) return 'text/csv';
+  if (lowerName.endsWith('.txt')) return 'text/plain';
+  return rawType || 'application/octet-stream';
+}
+
 function extractJsonText(rawText: string): string {
   const trimmed = rawText.trim();
   const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -86,6 +101,25 @@ function extractJsonText(rawText: string): string {
     return fenceMatch[1].trim();
   }
   return trimmed;
+}
+
+function parseJsonSafely(rawText: string): unknown {
+  const cleaned = extractJsonText(rawText);
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const objStart = cleaned.indexOf('{');
+    const objEnd = cleaned.lastIndexOf('}');
+    if (objStart !== -1 && objEnd > objStart) {
+      return JSON.parse(cleaned.slice(objStart, objEnd + 1));
+    }
+    const arrStart = cleaned.indexOf('[');
+    const arrEnd = cleaned.lastIndexOf(']');
+    if (arrStart !== -1 && arrEnd > arrStart) {
+      return JSON.parse(cleaned.slice(arrStart, arrEnd + 1));
+    }
+    throw new Error('Could not parse JSON block from model response');
+  }
 }
 
 function sanitizeAiResult(raw: unknown): {
@@ -172,7 +206,10 @@ async function tryGeminiExtraction(
   const tried = new Set<string>();
   const modelsToTry: string[] = [...GEMINI_CANDIDATE_MODELS];
 
-  const attemptModel = async (model: string) => {
+  const attemptModel = async (model: string, useJsonMode = true): Promise<{
+    status: number;
+    result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
+  }> => {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
@@ -190,15 +227,17 @@ async function tryGeminiExtraction(
               ],
             },
           ],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.1,
-          },
+          generationConfig: useJsonMode
+            ? { responseMimeType: 'application/json', temperature: 0.1 }
+            : { temperature: 0.1 },
         }),
       }
     );
 
     if (!res.ok) {
+      if (useJsonMode && (res.status === 400 || res.status === 404)) {
+        return attemptModel(model, false);
+      }
       const errBody = (await res.json().catch(() => ({}))) as {
         error?: { message?: string; status?: string };
       };
@@ -216,8 +255,12 @@ async function tryGeminiExtraction(
       return { status: 200, result: null };
     }
 
-    const parsedJson = JSON.parse(extractJsonText(text));
-    return { status: 200, result: sanitizeAiResult(parsedJson) };
+    const parsedJson = parseJsonSafely(text);
+    const sanitized = sanitizeAiResult(parsedJson);
+    if (sanitized.passengers.length === 0) {
+      errors.push(`${model}: returned 200 with 0 passengers`);
+    }
+    return { status: 200, result: sanitized };
   };
 
   let saw404 = false;
@@ -352,7 +395,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const mimeType = file.type || 'application/octet-stream';
+    const mimeType = inferMimeType(file);
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
       return NextResponse.json(
         {
