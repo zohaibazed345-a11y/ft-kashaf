@@ -1,0 +1,107 @@
+{
+  "brand": {
+    "company": "FT International Services",
+    "platform": "Transport Manifest (Kashaf)",
+    "subtitle": "Unified Cloud Core & Native Android Offline Platform",
+    "kashaf": "Kashaf (Transport Manifest)",
+    "sajil": "Sajil (Commercial Registration)",
+    "bayan": "Bayan (Customs Declaration)",
+    "istimara": "Istimara (Vehicle Registration)",
+    "tgaCheckpoint": "TGA Checkpoint Compliant",
+    "phaseBadge": "Phase 3 — Bilingual RTL/LTR Engine Active"
+  },
+  "status": {
+    "systemReady": "System Operational",
+    "cloudCore": "Vercel Cloud Core",
+    "nativeApk": "Capacitor Android APK",
+    "offlineEngine": "Dexie IndexedDB Ready",
+    "compliance": "KSA TGA / Kashaf Standards",
+    "online": "Online",
+    "offlineMode": "Offline Mode",
+    "queuedForSync": "Queued for Sync",
+    "synced": "Synced",
+    "syncNow": "Sync Now",
+    "savePdf": "Save PDF",
+    "sharePdf": "Share PDF"
+  },
+  "wizard": {
+    "title": "Driver Manifest Wizard",
+    "step1_driver_vehicle": "Step 1: Driver & Vehicle",
+    "step2_cargo_waybill": "Step 2: Cargo & Waybill",
+    "step3_route_border": "Step 3: Route & Border",
+    "step4_inspection_signature": "Step 4: Inspection & Signature",
+    "nextStep": "Next",
+    "prevStep": "Back",
+    "issueManifest": "Issue Kashaf Manifest",
+    "tapToSign": "Tap to Sign"
+  },
+  "ksa": {
+    "iqama": "Iqama (Resident ID)",
+    "national_id": "Saudi National ID",
+    "border_number": "Border Number",
+    "passport": "Passport Number",
+    "plate_ar": "Plate Number (Arabic)",
+    "plate_en": "Plate Number (English)",
+    "chassis_number": "Chassis Number (VIN)",
+    "sequence_number": "Vehicle Sequence Number",
+    "origin_city": "Origin City",
+    "destination_city": "Destination City",
+    "border_crossing": "Border Crossing",
+    "total_weight_kg": "Total Weight (kg)",
+    "seal_number": "Customs Seal Number"
+  },
+  "admin": {
+    "portalTitle": "Web Admin Portal",
+    "dashboard": "Dashboard",
+    "fleet": "Fleet Registry",
+    "drivers": "Drivers",
+    "manifests": "Manifests (Kashaf)",
+    "routes": "Routes",
+    "settings": "Settings",
+    "expiry_alerts": "Expiry Alerts",
+    "audit_logs": "Audit Logs",
+    "export_csv": "Export CSV",
+    "export_pdf": "Export PDF"
+  },
+  "validation": {
+    "required": "This field is required",
+    "invalidNationalId": "Saudi National ID must be 10 digits starting with 1 and pass checksum validation",
+    "invalidIqama": "Iqama number must be 10 digits starting with 2 and pass checksum validation",
+    "invalidBorderNumber": "Border number must be 10 digits starting with 3 or 4",
+    "invalidPassport": "Passport number must be 6 to 12 alphanumeric characters",
+    "nationalityRequired": "Nationality is required",
+    "invalidMobile": "Enter a valid mobile number (e.g. +9665XXXXXXXX)",
+    "invalidPlate": "Enter valid Saudi dual-language plate details",
+    "invalidVin": "Chassis number (VIN) must be 17 valid characters (excluding I, O, Q)",
+    "invalidSequenceNumber": "Vehicle sequence number must be 7 to 12 numeric digits",
+    "invalidManifestNumber": "Manifest number must follow format KSH-YYYYMMDD-XXXXX",
+    "invalidWeight": "Enter a valid cargo weight in kilograms"
+  },
+  "nav": {
+    "adminPortal": "Web Admin Portal",
+    "driverWizard": "Driver Manifest Wizard",
+    "signIn": "Sign In",
+    "switchLanguage": "Switch language"
+  },
+  "auth": {
+    "title": "Secure Sign In",
+    "subtitle": "Authenticate with your FT International Services operator account. Sessions remain valid offline for up to 7 days.",
+    "emailLabel": "Email Address",
+    "emailPlaceholder": "name@company.sa",
+    "passwordLabel": "Password",
+    "passwordPlaceholder": "Enter your password",
+    "signInButton": "Sign In (7-Day Offline Session)",
+    "signingIn": "Signing In...",
+    "signOut": "Sign Out",
+    "signedInAs": "Signed In",
+    "offlineValidUntil": "Offline Session Valid Until",
+    "signInFailed": "Invalid credentials or service unavailable"
+  },
+  "gps": {
+    "MOVING": "Moving",
+    "IDLE": "Idle",
+    "OFFLINE": "Offline",
+    "acquiring": "Acquiring GPS...",
+    "permissionDenied": "GPS Permission Denied"
+  }
+}

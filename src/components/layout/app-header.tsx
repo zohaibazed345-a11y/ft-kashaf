@@ -1,0 +1,77 @@
+'use client';
+
+import Link from 'next/link';
+import { LogOut, ShieldCheck, Truck } from 'lucide-react';
+import { useAuth } from '@/components/providers/auth-provider';
+import { useLanguage } from '@/components/providers/language-provider';
+import { LanguageSwitcher } from '@/components/ui/language-switcher';
+import { SyncStatusBadge } from '@/components/ui/sync-status-badge';
+import { clearOfflineWorkspaceForLogout } from '@/lib/offline/offline-store';
+
+export interface AppHeaderProps {
+  portalMode?: 'HOME' | 'ADMIN' | 'DRIVER';
+}
+
+export function AppHeader({ portalMode = 'HOME' }: AppHeaderProps) {
+  const { t } = useLanguage();
+  const { isAuthenticated, user, logout } = useAuth();
+
+  const handleLogout = async () => {
+    await clearOfflineWorkspaceForLogout();
+    await logout();
+  };
+
+  return (
+    <header className="border-b-2 border-slate-200 bg-surface-pure">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-saudi-green text-surface-pure"
+          >
+            {portalMode === 'DRIVER' ? (
+              <Truck className="h-6 w-6" />
+            ) : (
+              <ShieldCheck className="h-6 w-6" />
+            )}
+          </Link>
+          <div>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-saudi-green">
+              {t('brand.company')}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/"
+                className="text-lg font-extrabold text-slate-deep hover:underline"
+              >
+                {t('brand.platform')}
+              </Link>
+              {portalMode !== 'HOME' && (
+                <span className="rounded-md bg-slate-deep px-2 py-0.5 text-xs font-bold text-surface-pure">
+                  {portalMode === 'ADMIN'
+                    ? t('admin.portalTitle')
+                    : t('wizard.title')}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <SyncStatusBadge />
+          <LanguageSwitcher />
+          {isAuthenticated && user && (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="inline-flex min-h-[56px] items-center gap-2 rounded-xl border-2 border-slate-300 bg-surface-pure px-4 py-2 text-sm font-bold text-slate-deep hover:bg-surface-muted"
+            >
+              <LogOut className="h-5 w-5 text-red-600" />
+              <span className="hidden md:inline">{t('auth.signOut')}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
