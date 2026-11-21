@@ -1,13 +1,16 @@
 'use client';
 
 import * as React from 'react';
-import { ChevronDown, ChevronUp, Plus, Trash2, Users } from 'lucide-react';
+import { Camera, ChevronDown, ChevronUp, Plus, Trash2, Users } from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
 import type { PassengerDraftRow } from '@/lib/driver/wizard-draft';
+import { extractPassengersFromFile } from '@/lib/passengers/client-ocr';
+import type { ExtractedTripMetadata } from '@/lib/passengers/extractor';
 
 export interface PassengersDrawerProps {
   passengers: PassengerDraftRow[];
   onChange: (next: PassengerDraftRow[]) => void;
+  onTripMetadataDetected?: (meta: ExtractedTripMetadata) => void;
 }
 
 export function parsePassengersBulkText(raw: string): PassengerDraftRow[] {
@@ -30,13 +33,50 @@ export function parsePassengersBulkText(raw: string): PassengerDraftRow[] {
   return parsed;
 }
 
-export function PassengersDrawer({ passengers, onChange }: PassengersDrawerProps) {
+export function PassengersDrawer({
+  passengers,
+  onChange,
+  onTripMetadataDetected,
+}: PassengersDrawerProps) {
   const { isRtl } = useLanguage();
   const [open, setOpen] = React.useState(false);
   const [bulkText, setBulkText] = React.useState('');
   const [fullName, setFullName] = React.useState('');
   const [passportNo, setPassportNo] = React.useState('');
   const [nationality, setNationality] = React.useState('');
+  const [extracting, setExtracting] = React.useState(false);
+  const [extractStatus, setExtractStatus] = React.useState<string | null>(null);
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setExtracting(true);
+    setExtractStatus(isRtl ? 'جاري استخراج الركاب...' : 'Extracting passengers...');
+    const res = await extractPassengersFromFile(file, (msg) => setExtractStatus(msg));
+    setExtracting(false);
+    if (res.error) {
+      setExtractStatus(res.error);
+      return;
+    }
+    if (res.passengers.length > 0) {
+      onChange([...passengers, ...res.passengers].slice(0, 45));
+      setExtractStatus(
+        isRtl
+          ? `تم استخراج ${res.passengers.length} راكب بنجاح!`
+          : `Extracted ${res.passengers.length} passengers!`
+      );
+    } else {
+      setExtractStatus(
+        isRtl
+          ? 'لم يتم العثور على أسماء ركاب واضحة — يمكنك اللصق يدوياً.'
+          : 'No clear passenger rows detected — you can paste manually.'
+      );
+    }
+    if (onTripMetadataDetected && Object.keys(res.extractedTrip).length > 0) {
+      onTripMetadataDetected(res.extractedTrip);
+    }
+    e.target.value = '';
+  };
 
   const handleBulkImport = () => {
     const imported = parsePassengersBulkText(bulkText);
@@ -99,6 +139,32 @@ export function PassengersDrawer({ passengers, onChange }: PassengersDrawerProps
 
       {open && (
         <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
+          {/* Smart Upload Screenshot / Image / PDF (Zero API Key OCR) */}
+          <div className="rounded-xl border-2 border-dashed border-saudi-green bg-saudi-green-light/40 p-3">
+            <label className="flex min-h-[54px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-saudi-green px-4 text-sm font-black text-white">
+              <Camera className="h-5 w-5" />
+              <span>
+                {extracting
+                  ? extractStatus || (isRtl ? 'جاري الاستخراج...' : 'Extracting...')
+                  : isRtl
+                    ? 'رفع صورة / لقطة شاشة / PDF للركاب'
+                    : 'Upload Screenshot / Image / PDF'}
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf,.csv,.txt"
+                disabled={extracting}
+                onChange={(e) => void handleFileUpload(e)}
+                className="hidden"
+              />
+            </label>
+            {extractStatus && !extracting && (
+              <p className="mt-2 text-center text-xs font-extrabold text-saudi-green-dark">
+                {extractStatus}
+              </p>
+            )}
+          </div>
+
           {/* Quick Paste Box */}
           <div>
             <label className="block text-sm font-bold text-slate-deep">

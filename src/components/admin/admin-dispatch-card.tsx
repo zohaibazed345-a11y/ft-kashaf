@@ -6,6 +6,7 @@ import { useLanguage } from '@/components/providers/language-provider';
 import { loadOfflineAuthSession } from '@/lib/offline/auth-session';
 import { parsePassengersBulkText } from '@/components/driver/passengers-drawer';
 import { UMRAH_STANDARD_CORRIDORS } from '@/lib/compliance/ksa-corridors';
+import { extractPassengersFromFile } from '@/lib/passengers/client-ocr';
 
 interface DriverOption {
   id: string;
@@ -79,16 +80,38 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
     }
   };
 
-  const handleCsvUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setBulkPassengers(reader.result);
-      }
-    };
-    reader.readAsText(file);
+    setError(null);
+    setMessage(isRtl ? 'جاري استخراج الركاب من الملف...' : 'Extracting passengers from file...');
+    const res = await extractPassengersFromFile(file, (s) => setMessage(s));
+    if (res.error) {
+      setError(res.error);
+      setMessage(null);
+      return;
+    }
+    if (res.passengers.length > 0) {
+      const lines = res.passengers
+        .map((p) => `${p.fullName}, ${p.passportNo}, ${p.nationality}, ${p.visaType}`)
+        .join('\n');
+      setBulkPassengers((prev) => (prev.trim() ? `${prev.trim()}\n${lines}` : lines));
+      setMessage(
+        isRtl
+          ? `تم استخراج ${res.passengers.length} راكب (${res.method}).`
+          : `Extracted ${res.passengers.length} passengers (${res.method}).`
+      );
+    } else {
+      setMessage(null);
+    }
+    if (res.extractedTrip.customerName && !customerName) {
+      setCustomerName(res.extractedTrip.customerName);
+    }
+    if (res.extractedTrip.originCity) setOriginCity(res.extractedTrip.originCity);
+    if (res.extractedTrip.destinationCity) setDestinationCity(res.extractedTrip.destinationCity);
+    if (res.extractedTrip.tripDate) setTripDate(res.extractedTrip.tripDate);
+    if (res.extractedTrip.tripTime) setTripTime(res.extractedTrip.tripTime);
+    e.target.value = '';
   };
 
   const handleDispatch = async (e: React.FormEvent) => {
@@ -278,8 +301,13 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
               </label>
               <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-surface-muted px-3 py-1.5 text-xs font-bold text-slate-700">
                 <Upload className="h-3.5 w-3.5" />
-                <span>{isRtl ? 'رفع CSV / TXT' : 'Upload CSV / TXT'}</span>
-                <input type="file" accept=".csv,.txt" onChange={handleCsvUpload} className="hidden" />
+                <span>{isRtl ? 'رفع صورة / PDF / CSV' : 'Upload Image / PDF / CSV'}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,application/pdf,.csv,.txt"
+                  onChange={(e) => void handleCsvUpload(e)}
+                  className="hidden"
+                />
               </label>
             </div>
             <textarea

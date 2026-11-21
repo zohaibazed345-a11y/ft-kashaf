@@ -474,27 +474,69 @@ export default function DriverMinimalPage() {
             </section>
           )}
 
-          {/* Input 1: Customer / Group Name */}
-          <section className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
-            <label className="block text-base font-extrabold text-slate-deep">
-              {isRtl ? '١. اسم العميل أو مجموعة العمرة' : '1. Customer / Umrah Group Name'}
-            </label>
-            <input
-              type="text"
-              value={draft.customerName}
-              onChange={(e) =>
-                updateDraft({
-                  customerName: e.target.value,
-                  umrahGroupName: e.target.value,
-                })
-              }
-              placeholder={
-                isRtl
-                  ? 'مثال: شركة الرحمة للعمرة / اسم العميل'
-                  : 'e.g. Al-Rahmah Umrah Group / Customer Name'
-              }
-              className="mt-2 min-h-[60px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-lg font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
-            />
+          {/* Input 1: Customer / Group Name + Auto Journey Date & Editable Time */}
+          <section className="space-y-3 rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
+            <div>
+              <label className="block text-base font-extrabold text-slate-deep">
+                {isRtl ? '١. اسم العميل أو مجموعة العمرة' : '1. Customer / Umrah Group Name'}
+              </label>
+              <input
+                type="text"
+                value={draft.customerName}
+                onChange={(e) =>
+                  updateDraft({
+                    customerName: e.target.value,
+                    umrahGroupName: e.target.value,
+                  })
+                }
+                placeholder={
+                  isRtl
+                    ? 'مثال: شركة الرحمة للعمرة / اسم العميل'
+                    : 'e.g. Al-Rahmah Umrah Group / Customer Name'
+                }
+                className="mt-2 min-h-[60px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-lg font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-extrabold text-slate-600">
+                  {isRtl ? 'تاريخ الرحلة' : 'Journey Date'}
+                </label>
+                <input
+                  type="date"
+                  value={draft.tripDate}
+                  onChange={(e) => updateDraft({ tripDate: e.target.value })}
+                  className="mt-1 min-h-[52px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3 text-sm font-extrabold text-slate-deep"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-extrabold text-slate-600">
+                  {isRtl ? 'وقت الرحلة' : 'Journey Time'}
+                </label>
+                <input
+                  type="time"
+                  value={draft.tripTime}
+                  onChange={(e) => updateDraft({ tripTime: e.target.value })}
+                  className="mt-1 min-h-[52px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3 text-sm font-extrabold text-slate-deep"
+                />
+              </div>
+              <div className="col-span-2 flex items-end sm:col-span-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    updateDraft({
+                      tripDate: now.toISOString().slice(0, 10),
+                      tripTime: now.toTimeString().slice(0, 5),
+                    });
+                  }}
+                  className="min-h-[52px] w-full rounded-xl border-2 border-saudi-green bg-saudi-green-light px-3 text-sm font-black text-saudi-green-dark"
+                >
+                  {isRtl ? 'الآن / Now' : 'Now / الآن'}
+                </button>
+              </div>
+            </div>
           </section>
 
           {/* Input 2: Route Quick-Tap Chips */}
@@ -578,6 +620,24 @@ export default function DriverMinimalPage() {
                 mutamerCount: String(next.length),
               })
             }
+            onTripMetadataDetected={(meta) => {
+              updateDraft({
+                ...(meta.customerName && !draft.customerName
+                  ? {
+                      customerName: meta.customerName,
+                      umrahGroupName: meta.customerName,
+                    }
+                  : {}),
+                ...(meta.originCity && !draft.originCity
+                  ? { originCity: meta.originCity }
+                  : {}),
+                ...(meta.destinationCity && !draft.destinationCity
+                  ? { destinationCity: meta.destinationCity }
+                  : {}),
+                ...(meta.tripDate ? { tripDate: meta.tripDate } : {}),
+                ...(meta.tripTime ? { tripTime: meta.tripTime } : {}),
+              });
+            }}
           />
 
           {/* 16-Point Inspection ("All OK" Default) */}
