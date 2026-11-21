@@ -110,25 +110,9 @@ export async function extractPassengersFromFile(
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
   try {
-    if (isImage) {
-      onProgress?.('Running on-device OCR...');
-      let ocrText = '';
-      try {
-        const Tesseract = await import('tesseract.js');
-        const result = await Tesseract.recognize(file, 'eng');
-        ocrText = result.data.text ?? '';
-      } catch {
-        // Fallback below
-      }
-
-      if (ocrText.trim().length > 0) {
-        onProgress?.('Parsing passenger list...');
-        return await parseOcrTextViaApi(ocrText);
-      }
-    }
-
-    // PDF, CSV, TXT, or image fallback
-    onProgress?.('Extracting from document...');
+    // 1. Try server-side extraction first (uses Gemini Multimodal when GEMINI_API_KEY is set,
+    //    or deterministic PDF/CSV/TXT parser)
+    onProgress?.('Extracting passengers...');
     const formData = new FormData();
     formData.append('file', file);
 
@@ -155,7 +139,31 @@ export async function extractPassengersFromFile(
       };
     }
 
-    // Scanned PDF fallback: render PDF pages to canvas and run Tesseract OCR
+    if ((data.passengers ?? []).length > 0) {
+      return {
+        passengers: data.passengers ?? [],
+        extractedTrip: data.extractedTrip ?? {},
+        method: data.method ?? 'gemini_vision',
+      };
+    }
+
+    // 2. Fallback: client-side Tesseract OCR for images when no AI key is configured
+    if (isImage) {
+      onProgress?.('Running on-device OCR...');
+      try {
+        const Tesseract = await import('tesseract.js');
+        const result = await Tesseract.recognize(file, 'eng');
+        const ocrText = result.data.text ?? '';
+        if (ocrText.trim().length > 0) {
+          onProgress?.('Parsing passenger list...');
+          return await parseOcrTextViaApi(ocrText);
+        }
+      } catch {
+        // Ignore OCR error
+      }
+    }
+
+    // 3. Fallback: scanned PDF canvas OCR when server PDF text extraction returned 0 passengers
     if (isPdf && (data.needsClientOcr || (data.passengers ?? []).length === 0)) {
       const pdfOcrText = await runScannedPdfOcr(file, onProgress);
       if (pdfOcrText.trim().length > 0) {

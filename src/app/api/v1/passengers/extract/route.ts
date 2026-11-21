@@ -3,7 +3,9 @@ import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
 import {
   extractTextFromPdfBuffer,
+  isValidHumanName,
   parsePassengersAndTripFromText,
+  sanitizeCleanText,
   type ExtractedPassenger,
   type ExtractedTripMetadata,
 } from '@/lib/passengers/extractor';
@@ -45,13 +47,13 @@ function sanitizeAiResult(raw: unknown): {
     .map((p) => {
       const item = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
       return {
-        fullName: String(item.fullName ?? '').trim(),
-        passportNo: String(item.passportNo ?? '-').trim().toUpperCase(),
-        nationality: String(item.nationality ?? 'Pakistan').trim(),
-        visaType: String(item.visaType ?? 'UMRAH').trim().toUpperCase(),
+        fullName: sanitizeCleanText(String(item.fullName ?? '')),
+        passportNo: sanitizeCleanText(String(item.passportNo ?? '-')).toUpperCase(),
+        nationality: sanitizeCleanText(String(item.nationality ?? 'Pakistan')) || 'Pakistan',
+        visaType: sanitizeCleanText(String(item.visaType ?? 'UMRAH')).toUpperCase() || 'UMRAH',
       };
     })
-    .filter((p) => p.fullName.length > 0);
+    .filter((p) => isValidHumanName(p.fullName));
 
   const rawTrip = (
     obj.extractedTrip && typeof obj.extractedTrip === 'object'
@@ -60,13 +62,13 @@ function sanitizeAiResult(raw: unknown): {
   ) as Record<string, unknown>;
 
   const extractedTrip: ExtractedTripMetadata = {
-    ...(rawTrip.customerName ? { customerName: String(rawTrip.customerName) } : {}),
-    ...(rawTrip.originCity ? { originCity: String(rawTrip.originCity) } : {}),
+    ...(rawTrip.customerName ? { customerName: sanitizeCleanText(String(rawTrip.customerName)) } : {}),
+    ...(rawTrip.originCity ? { originCity: sanitizeCleanText(String(rawTrip.originCity)) } : {}),
     ...(rawTrip.destinationCity
-      ? { destinationCity: String(rawTrip.destinationCity) }
+      ? { destinationCity: sanitizeCleanText(String(rawTrip.destinationCity)) }
       : {}),
-    ...(rawTrip.tripDate ? { tripDate: String(rawTrip.tripDate) } : {}),
-    ...(rawTrip.tripTime ? { tripTime: String(rawTrip.tripTime) } : {}),
+    ...(rawTrip.tripDate ? { tripDate: sanitizeCleanText(String(rawTrip.tripDate)) } : {}),
+    ...(rawTrip.tripTime ? { tripTime: sanitizeCleanText(String(rawTrip.tripTime)) } : {}),
   };
 
   return { passengers, extractedTrip };
