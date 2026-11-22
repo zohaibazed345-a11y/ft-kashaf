@@ -430,7 +430,7 @@ export async function generateKashafPdfBytes(
       size,
       font: bold ? enBold : enRegular,
       color,
-      ...(maxWidth ? { maxWidth, lineHeight: size + 4 } : {}),
+      ...(maxWidth ? { maxWidth, lineHeight: size + 2.5 } : {}),
     });
   };
 
@@ -501,9 +501,9 @@ export async function generateKashafPdfBytes(
     titleAr: string
   ): number => {
     const { width, height } = page.getSize();
-    const headerHeight = 78;
-    const qrLeft = width - margin - 56;
-    const arRightEdge = qrLeft - 10;
+    const headerHeight = 90;
+    const qrLeft = width - margin - 58;
+    const arRightEdge = qrLeft - 12;
 
     page.drawRectangle({
       x: 0,
@@ -521,30 +521,31 @@ export async function generateKashafPdfBytes(
       color: brandOrange,
     });
 
-    // Row 1: English Company Name (left) + Arabic Company Name (right)
-    drawEn(page, 'FT INTERNATIONAL SERVICES', margin, height - 21, 11, white, true);
-    drawArRight(page, 'شركة إف تي إنترناشونال سيرفيسز', arRightEdge, height - 21, 10.5, white, true);
+    // Row 1: Prominent Bold Company Name (EN 14pt left + AR 13.5pt right)
+    drawEn(page, 'FT INTERNATIONAL SERVICES', margin, height - 24, 14, white, true);
+    drawArRight(page, 'شركة إف تي إنترناشونال سيرفيسز', arRightEdge, height - 24, 13.5, white, true);
 
     // Row 2: Page EN + Title EN (left) + Title AR + Page AR (right)
-    drawEn(page, `PAGE ${pageNum}/4 - ${titleEn}`, margin, height - 40, 8.8, rgb(1, 0.88, 0.76), true);
-    drawArRight(page, `${titleAr} - صفحة ${pageNum} من 4`, arRightEdge, height - 40, 8.8, rgb(1, 0.88, 0.76), true);
+    drawEn(page, `PAGE ${pageNum}/4 - ${titleEn}`, margin, height - 44, 9, rgb(1, 0.88, 0.76), true);
+    drawArRight(page, `${titleAr} - صفحة ${pageNum} من 4`, arRightEdge, height - 44, 9, rgb(1, 0.88, 0.76), true);
 
-    // Row 3: Metadata EN (left) + Arabic LLC / Unified No (right)
+    // Row 3: Metadata EN (left) — dedicated line
     drawEn(
       page,
       `Unified No: 7054629014 | TGA: ${input.company.tgaLicenseNumber} | Trip: ${input.manifestNumber} | Date: ${tripDate}`,
       margin,
-      height - 60,
-      7.2,
+      height - 62,
+      7.5,
       rgb(0.88, 0.92, 0.98),
       false
     );
+    // Row 4: Arabic LLC / Unified No (right) — distinct line so zero collision
     drawArRight(
       page,
       'شركة ذات مسؤولية محدودة | الرقم الوطني الموحد: 7054629014',
       arRightEdge,
-      height - 60,
-      7.2,
+      height - 76,
+      7.5,
       rgb(0.88, 0.92, 0.98),
       false
     );
@@ -552,14 +553,14 @@ export async function generateKashafPdfBytes(
     // Top-right QR verification code (white backing for crisp scan)
     page.drawRectangle({
       x: qrLeft,
-      y: height - 68,
+      y: height - 74,
       width: 58,
       height: 58,
       color: white,
     });
     page.drawImage(qrImage, {
       x: qrLeft + 2,
-      y: height - 66,
+      y: height - 72,
       width: 54,
       height: 54,
     });
@@ -676,7 +677,7 @@ export async function generateKashafPdfBytes(
     false,
     w1 - margin * 2 - 8
   );
-  y1 -= 30;
+  y1 -= 24;
   drawArRight(
     page1,
     'استنادا إلى المادتين 39 و 40 من لائحة الهيئة العامة للنقل تم إبرام عقد النقل البري هذا بين الناقل والعميل',
@@ -686,7 +687,7 @@ export async function generateKashafPdfBytes(
     saudiGreen,
     true
   );
-  y1 -= 20;
+  y1 -= 16;
 
   y1 = drawBilingualSection(page1, y1, 'JOURNEY DETAILS', 'بيانات الرحلة');
   drawBilingualField(page1, y1, 'Customer Name', 'اسم العميل', customerName);
@@ -723,12 +724,12 @@ export async function generateKashafPdfBytes(
   ];
   for (const c of clauses) {
     drawEn(page1, c.en, margin + 6, y1, 8, deepSlate, false, w1 - margin * 2 - 12);
-    y1 -= 28;
+    y1 -= 24;
     drawArRight(page1, c.ar, w1 - margin - 6, y1, 8, mutedGray, false);
-    y1 -= 20;
+    y1 -= 16;
   }
 
-  y1 -= 8;
+  y1 -= 6;
   y1 = drawBilingualSection(page1, y1, 'ACKNOWLEDGEMENT & APPROVAL', 'اعتمادات الأطراف والتوقيع');
   const sigBoxes = [
     { en: 'CUSTOMER', ar: 'اعتماد العميل' },
@@ -1000,11 +1001,11 @@ export async function generateKashafPdfBytes(
     'DRIVER DECLARATION & COMPANY APPROVAL',
     'إقرار السائق واعتماد الفحص'
   );
-  // Left box: Driver Declaration
+  // Left box: Driver Declaration (295pt wide)
   page4.drawRectangle({
     x: margin,
     y: y4 - 64,
-    width: 310,
+    width: 295,
     height: 62,
     borderColor: borderGray,
     borderWidth: 0.85,
@@ -1013,7 +1014,7 @@ export async function generateKashafPdfBytes(
   drawArRight(
     page4,
     'أقر بأنني قمت بفحص المركبة وأنها صالحة للتشغيل',
-    margin + 302,
+    margin + 287,
     y4 - 30,
     7.5,
     mutedGray,
@@ -1027,8 +1028,8 @@ export async function generateKashafPdfBytes(
       height: 28,
     });
   }
-  // Right box: Company Approval + Circular Blue Stamp
-  const compBoxX = margin + 322;
+  // Right box: Company Approval (224pt wide) + Circular Blue Stamp (52x52)
+  const compBoxX = margin + 307;
   const compBoxW = w4 - margin - compBoxX;
   page4.drawRectangle({
     x: compBoxX,
@@ -1039,15 +1040,15 @@ export async function generateKashafPdfBytes(
     borderWidth: 0.85,
   });
   drawEn(page4, 'COMPANY APPROVAL', compBoxX + 8, y4 - 16, 7.5, brandNavy, true);
-  drawArRight(page4, 'اعتماد الشركة', compBoxX + compBoxW - 68, y4 - 16, 7.5, brandNavy, true);
+  drawArRight(page4, 'اعتماد الشركة', compBoxX + compBoxW - 64, y4 - 16, 7.5, brandNavy, true);
   drawEn(page4, 'FT International Services', compBoxX + 8, y4 - 32, 7, mutedGray, false);
   drawEn(page4, 'Unified No: 7054629014', compBoxX + 8, y4 - 44, 7, mutedGray, false);
   if (stampImage) {
     page4.drawImage(stampImage, {
-      x: compBoxX + compBoxW - 60,
-      y: y4 - 60,
-      width: 54,
-      height: 54,
+      x: compBoxX + compBoxW - 58,
+      y: y4 - 59,
+      width: 52,
+      height: 52,
     });
   }
 
