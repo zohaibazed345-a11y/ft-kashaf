@@ -8,6 +8,7 @@ import {
   type PDFPage,
 } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import ArabicReshaper from 'arabic-reshaper';
 import {
   DEFAULT_INSPECTION_CHECKLIST,
   type InspectionChecklist,
@@ -210,15 +211,53 @@ function sanitizeAscii(input: string | null | undefined): string {
   return cleaned || '-';
 }
 
+function reshapeArabicSafe(text: string): string {
+  try {
+    const mod = ArabicReshaper as unknown as {
+      convertArabic?: (s: string) => string;
+      reshape?: (s: string) => string;
+      default?: { convertArabic?: (s: string) => string; reshape?: (s: string) => string };
+    };
+    const fn =
+      mod?.convertArabic ??
+      mod?.reshape ??
+      mod?.default?.convertArabic ??
+      mod?.default?.reshape;
+    return typeof fn === 'function' ? fn(text) : text;
+  } catch {
+    return text;
+  }
+}
+
 /**
- * Cleans pure Arabic text for pdf-lib + fontkit (IBM Plex Sans Arabic OpenType GSUB).
- * Keeps logical Unicode order (no manual letter/word reversal) so PDF viewers and fontkit
- * render Arabic words naturally connected right-to-left without double-reversing.
+ * Reshapes pure Arabic text with arabic-reshaper and reverses word tokens
+ * (without reversing characters inside words) for clean RTL rendering in pdf-lib.
  */
 function preparePureArabic(text: string): string {
-  return stripUnsafeUnicode(text).replace(/[\u0660-\u0669]/g, (d) =>
+  const cleaned = stripUnsafeUnicode(text).replace(/[\u0660-\u0669]/g, (d) =>
     String(d.charCodeAt(0) - 0x0660)
   );
+  if (!cleaned) return '';
+  const reshaped = reshapeArabicSafe(cleaned);
+  return reshaped.split(/\s+/).filter(Boolean).reverse().join(' ');
+}
+
+function filterValidGlyphs(text: string, font: PDFFont, size: number): string {
+  try {
+    font.widthOfTextAtSize(text, size);
+    return text;
+  } catch {
+    const safeChars: string[] = [];
+    for (const ch of Array.from(text)) {
+      try {
+        font.widthOfTextAtSize(ch, size);
+        safeChars.push(ch);
+      } catch {
+        // Drop glyph that triggers fontkit GPOS null xCoordinate
+      }
+    }
+    return safeChars.join('').trim();
+  }
 }
 
 function safeMeasureWidth(text: string, font: PDFFont, size: number): number {
@@ -357,9 +396,11 @@ export async function generateKashafPdfBytes(
     const prepared = preparePureArabic(arabicText);
     if (!prepared) return;
     const font = bold ? arBold : arRegular;
+    const safeStr = filterValidGlyphs(prepared, font, size);
+    if (!safeStr) return;
     try {
-      const w = safeMeasureWidth(prepared, font, size);
-      page.drawText(prepared, {
+      const w = safeMeasureWidth(safeStr, font, size);
+      page.drawText(safeStr, {
         x: Math.max(margin, rightX - w),
         y,
         size,
