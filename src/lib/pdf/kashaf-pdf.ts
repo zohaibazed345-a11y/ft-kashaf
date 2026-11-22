@@ -193,6 +193,23 @@ const ARABIC_RUN_REGEX =
   /([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+)*)/g;
 
 /**
+ * Strips control chars, zero-width/bidi-override chars, replacement chars,
+ * and Arabic diacritics/tashkeel that can trigger fontkit GPOS null xCoordinate errors.
+ */
+function stripUnsafeUnicode(input: string | null | undefined): string {
+  return (input ?? '')
+    .toString()
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\uFFFD]/g, '')
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, '')
+    .replace(/[→➔➜]/g, '->')
+    .replace(/[←]/g, '<-')
+    .replace(/[—–]/g, '-')
+    .replace(/[•]/g, '|')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * Shapes Arabic contextual forms and converts Arabic runs to visual LTR order
  * for pdf-lib while keeping Latin words, numbers, dates (2026-11-22), and acronyms (TGA, OK)
  * in exact LTR order.
@@ -209,7 +226,6 @@ function shapeBidiForPdf(text: string): string {
     return seg;
   });
 
-  // If the line starts with Arabic (RTL paragraph), reverse segment order so RTL flows cleanly
   const firstNonSpace = text.trim()[0] ?? '';
   if (ARABIC_CHAR_REGEX.test(firstNonSpace)) {
     return shapedSegments.reverse().join('');
@@ -222,15 +238,28 @@ function sanitizeText(
   text: string | null | undefined,
   hasUnicodeFont: boolean
 ): string {
-  const raw = (text ?? '')
-    .toString()
-    .replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '')
-    .replace(/[—–]/g, '-')
-    .replace(/[•]/g, '|')
-    .trim();
+  const raw = stripUnsafeUnicode(text);
   if (!raw) return '-';
   if (hasUnicodeFont) return shapeBidiForPdf(raw);
   return raw.replace(/[^\x20-\x7E]/g, '').replace(/\s+/g, ' ').trim() || '-';
+}
+
+function filterValidGlyphs(text: string, font: PDFFont, size: number): string {
+  try {
+    font.widthOfTextAtSize(text, size);
+    return text;
+  } catch {
+    const safeChars: string[] = [];
+    for (const ch of Array.from(text)) {
+      try {
+        font.widthOfTextAtSize(ch, size);
+        safeChars.push(ch);
+      } catch {
+        // Drop glyph that triggers fontkit GPOS null xCoordinate
+      }
+    }
+    return safeChars.join('').trim() || '-';
+  }
 }
 
 export async function generateKashafPdfBytes(
@@ -263,8 +292,10 @@ export async function generateKashafPdfBytes(
   pdfDoc.setAuthor(input.company.nameEn);
   pdfDoc.setSubject('FT International Services — Official 4-Page Bilingual Umrah Journey Manifest');
 
-  let regularFont: PDFFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  let boldFont: PDFFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fallbackRegularFont: PDFFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fallbackBoldFont: PDFFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  let regularFont: PDFFont = fallbackRegularFont;
+  let boldFont: PDFFont = fallbackBoldFont;
   let hasUnicodeFont = false;
 
   const { semiBold: semiBoldBytes, bold: boldBytes } =
@@ -276,11 +307,37 @@ export async function generateKashafPdfBytes(
       boldFont = boldBytes
         ? await pdfDoc.embedFont(boldBytes)
         : regularFont;
+      // Smoke-test embedded font before enabling Unicode mode
+      regularFont.widthOfTextAtSize('A', 10);
+      boldFont.widthOfTextAtSize('A', 10);
       hasUnicodeFont = true;
     } catch {
+      regularFont = fallbackRegularFont;
+      boldFont = fallbackBoldFont;
       hasUnicodeFont = false;
     }
   }
+
+  const safeAddPage = (): PDFPage => {
+    const p = pdfDoc.addPage(PageSizes.A4);
+    const origDrawText = p.drawText.bind(p);
+    p.drawText = ((text: string, options?: Parameters<PDFPage['drawText']>[1]) => {
+      const font = options?.font ?? regularFont;
+      const size = options?.size ?? 10;
+      const safeStr = filterValidGlyphs(text, font, size);
+      try {
+        origDrawText(safeStr, options);
+      } catch {
+        const asciiFallback =
+          stripUnsafeUnicode(text).replace(/[^\x20-\x7E]/g, '').trim() || '-';
+        origDrawText(asciiFallback, {
+          ...options,
+          font: font === boldFont ? fallbackBoldFont : fallbackRegularFont,
+        });
+      }
+    }) as PDFPage['drawText'];
+    return p;
+  };
 
   const qrImage: PDFImage = await pdfDoc.embedPng(dataUrlToUint8Array(qrDataUrl));
 
@@ -451,7 +508,7 @@ export async function generateKashafPdfBytes(
   // =========================================================================
   // PAGE 1 — ROAD TRANSPORT CONTRACT / عقد نقل على الطرق البرية
   // =========================================================================
-  const page1 = pdfDoc.addPage(PageSizes.A4);
+  const page1 = safeAddPage();
   let y1 = drawBilingualChrome(
     page1,
     1,
@@ -576,7 +633,7 @@ export async function generateKashafPdfBytes(
   // =========================================================================
   // PAGE 2 — DRIVER & VEHICLE / بيانات السائق والمركبة والرحلة
   // =========================================================================
-  const page2 = pdfDoc.addPage(PageSizes.A4);
+  const page2 = safeAddPage();
   let y2 = drawBilingualChrome(
     page2,
     2,
@@ -680,7 +737,7 @@ export async function generateKashafPdfBytes(
   // =========================================================================
   // PAGE 3 — PASSENGER MANIFEST / قائمة الركاب المعتمدة (45-row bordered table)
   // =========================================================================
-  const page3 = pdfDoc.addPage(PageSizes.A4);
+  const page3 = safeAddPage();
   let y3 = drawBilingualChrome(
     page3,
     3,
@@ -771,7 +828,7 @@ export async function generateKashafPdfBytes(
   // =========================================================================
   // PAGE 4 — DAILY VEHICLE INSPECTION LOG / سجل الفحص اليومي للمركبة
   // =========================================================================
-  const page4 = pdfDoc.addPage(PageSizes.A4);
+  const page4 = safeAddPage();
   let y4 = drawBilingualChrome(
     page4,
     4,
