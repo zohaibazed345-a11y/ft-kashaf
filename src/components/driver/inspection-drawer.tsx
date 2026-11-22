@@ -8,24 +8,24 @@ import { useLanguage } from '@/components/providers/language-provider';
 const INSPECTION_ITEMS: Array<{
   key: keyof InspectionChecklist;
   en: string;
-  ar: string;
+  ur: string;
 }> = [
-  { key: 'inspFuelGauge', en: 'Fuel Gauge', ar: 'مؤشر الوقود' },
-  { key: 'inspTempGauge', en: 'Temperature Gauge', ar: 'مؤشر الحرارة' },
-  { key: 'inspOilPressure', en: 'Oil Pressure', ar: 'ضغط الزيت' },
-  { key: 'inspEngineLight', en: 'Engine Light OK', ar: 'لمبة المحرك سليمة' },
-  { key: 'inspAbsLight', en: 'ABS Light OK', ar: 'لمبة ABS سليمة' },
-  { key: 'inspWarningLights', en: 'No Warning Lights', ar: 'لا توجد تحذيرات' },
-  { key: 'inspTires', en: 'Tires & Pressure', ar: 'الإطارات والضغط' },
-  { key: 'inspHeadlights', en: 'Headlights', ar: 'الأنوار الأمامية' },
-  { key: 'inspSignals', en: 'Turn Signals', ar: 'إشارات الانعطاف' },
-  { key: 'inspGlassMirrors', en: 'Glass & Mirrors', ar: 'الزجاج والمرايا' },
-  { key: 'inspNoLeaks', en: 'No Fluid Leaks', ar: 'لا توجد تسريبات' },
-  { key: 'inspFireExtinguisher', en: 'Fire Extinguisher', ar: 'طفاية الحريق' },
-  { key: 'inspWarningTriangle', en: 'Warning Triangle', ar: 'مثلث التحذير' },
-  { key: 'inspFirstAid', en: 'First Aid Kit', ar: 'حقيبة الإسعافات' },
-  { key: 'inspHammer', en: 'Emergency Hammer', ar: 'مطرقة الطوارئ' },
-  { key: 'inspSeatbelts', en: 'Seatbelts', ar: 'أحزمة الأمان' },
+  { key: 'inspFuelGauge', en: 'Fuel Gauge', ur: 'فیول گیج' },
+  { key: 'inspTempGauge', en: 'Temperature Gauge', ur: 'درجہ حرارت گیج' },
+  { key: 'inspOilPressure', en: 'Oil Pressure', ur: 'آئل پریشر' },
+  { key: 'inspEngineLight', en: 'Engine Light OK', ur: 'انجن لائٹ درست' },
+  { key: 'inspAbsLight', en: 'ABS Light OK', ur: 'ABS لائٹ درست' },
+  { key: 'inspWarningLights', en: 'No Warning Lights', ur: 'کوئی وارننگ لائٹ نہیں' },
+  { key: 'inspTires', en: 'Tires & Pressure', ur: 'ٹائر اور ہوا کا دباؤ' },
+  { key: 'inspHeadlights', en: 'Headlights', ur: 'ہیڈ لائٹس' },
+  { key: 'inspSignals', en: 'Turn Signals', ur: 'اشارے (انڈیکیٹر)' },
+  { key: 'inspGlassMirrors', en: 'Glass & Mirrors', ur: 'شیشے اور آئینے' },
+  { key: 'inspNoLeaks', en: 'No Fluid Leaks', ur: 'کوئی لیکیج نہیں' },
+  { key: 'inspFireExtinguisher', en: 'Fire Extinguisher', ur: 'آگ بجھانے کا آلہ' },
+  { key: 'inspWarningTriangle', en: 'Warning Triangle', ur: 'وارننگ ٹرائینگل' },
+  { key: 'inspFirstAid', en: 'First Aid Kit', ur: 'فرسٹ ایڈ کٹ' },
+  { key: 'inspHammer', en: 'Emergency Hammer', ur: 'ایمرجنسی ہتھوڑا' },
+  { key: 'inspSeatbelts', en: 'Seatbelts', ur: 'سیٹ بیلٹ' },
 ];
 
 export interface InspectionDrawerProps {
@@ -70,19 +70,19 @@ export function InspectionDrawer({ checklist, onChange }: InspectionDrawerProps)
             <p className="text-base font-extrabold text-slate-deep">
               {allOk
                 ? isRtl
-                  ? 'جميع الـ ١٦ فحصاً للمركبة سليمة ✓'
+                  ? 'گاڑی کے تمام 16 معائنے درست ہیں ✓'
                   : 'All 16 Inspection Items OK ✓'
                 : isRtl
-                  ? `${okCount} / ١٦ سليم — توجد ملاحظات`
+                  ? `${okCount} / 16 درست — خرابی کی نشاندہی کی گئی`
                   : `${okCount} / 16 OK — Issues Flagged`}
             </p>
             <p className="text-xs font-bold text-slate-600">
-              {isRtl ? 'اضغط لتعديل الفحص فقط عند وجود عطل' : 'Tap "Edit Inspection" only if flagging an issue'}
+              {isRtl ? 'صرف خرابی کی صورت میں ترمیم کے لیے ٹیپ کریں' : 'Tap "Edit Inspection" only if flagging an issue'}
             </p>
           </div>
         </div>
         <span className="flex items-center gap-1 rounded-xl border border-slate-300 bg-surface-pure px-3 py-2 text-xs font-extrabold text-slate-deep">
-          <span>{isRtl ? 'تعديل الفحص' : 'Edit'}</span>
+          <span>{isRtl ? 'ترمیم کریں' : 'Edit'}</span>
           {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
         </span>
       </button>
@@ -103,7 +103,7 @@ export function InspectionDrawer({ checklist, onChange }: InspectionDrawerProps)
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span>{isRtl ? item.ar : item.en}</span>
+                  <span>{isRtl ? item.ur : item.en}</span>
                   <span>{ok ? '✓' : '✕'}</span>
                 </div>
               </button>

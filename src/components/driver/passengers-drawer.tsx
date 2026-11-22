@@ -176,7 +176,7 @@ export function PassengersDrawer({
     setExtracting(true);
     setExtractStatus(
       isRtl
-        ? `جاري استخراج ${files.length} ملف...`
+        ? `${files.length} فائل(ز) سے ڈیٹا نکالا جا رہا ہے...`
         : `Extracting ${files.length} file(s)...`
     );
     const prevCount = passengers.length;
@@ -193,7 +193,7 @@ export function PassengersDrawer({
       onChange(res.passengers);
       setExtractStatus(
         isRtl
-          ? `تمت إضافة ${addedCount} راكب بنجاح (الإجمالي: ${res.passengers.length})`
+          ? `${addedCount} مسافر کامیابی سے شامل کیے گئے (کل: ${res.passengers.length})`
           : `Added ${addedCount} passenger(s) (Total: ${res.passengers.length})`
       );
     } else {
@@ -201,7 +201,7 @@ export function PassengersDrawer({
         res.diagnostic
           ? res.diagnostic
           : isRtl
-            ? 'لم يتم العثور على ركاب جدد — يمكنك اللصق يدوياً.'
+            ? 'کوئی نیا مسافر نہیں ملا — آپ دستی طور پر پیسٹ کر سکتے ہیں۔'
             : 'No new passenger rows detected — you can paste manually.'
       );
     }
@@ -216,7 +216,7 @@ export function PassengersDrawer({
     if (!trimmed) return;
     setExtracting(true);
     setExtractStatus(
-      isRtl ? 'جاري استخراج النص عبر الذكاء الاصطناعي...' : 'Extracting WhatsApp text with Groq AI...'
+      isRtl ? 'واٹس ایپ ٹیکسٹ سے ڈیٹا نکالا جا رہا ہے (AI)...' : 'Extracting WhatsApp text with Groq AI...'
     );
     const aiRes = await extractPassengersFromText(trimmed);
     setExtracting(false);
@@ -228,7 +228,7 @@ export function PassengersDrawer({
       }
       setExtractStatus(
         isRtl
-          ? `تم استخراج ${aiRes.passengers.length} راكب من نص واتساب!`
+          ? `واٹس ایپ ٹیکسٹ سے ${aiRes.passengers.length} مسافر نکالے گئے!`
           : `Extracted ${aiRes.passengers.length} passenger(s) from WhatsApp text!`
       );
       setBulkText('');
@@ -239,13 +239,13 @@ export function PassengersDrawer({
     if (imported.length > 0) {
       onChange([...passengers, ...imported].slice(0, 45));
       setExtractStatus(
-        isRtl ? `تمت إضافة ${imported.length} راكب.` : `Added ${imported.length} passenger(s).`
+        isRtl ? `${imported.length} مسافر شامل کیے گئے۔` : `Added ${imported.length} passenger(s).`
       );
       setBulkText('');
     } else {
       setExtractStatus(
         aiRes.diagnostic ??
-          (isRtl ? 'لم يتم العثور على ركاب في النص.' : 'No passengers detected in text.')
+          (isRtl ? 'ٹیکسٹ میں کوئی مسافر نہیں ملا۔' : 'No passengers detected in text.')
       );
     }
   };
@@ -302,19 +302,19 @@ export function PassengersDrawer({
             <p className="text-base font-extrabold text-slate-deep">
               {passengers.length > 0
                 ? isRtl
-                  ? `${passengers.length} معتمرين جاهزين`
+                  ? `${passengers.length} مسافر تیار ہیں`
                   : `${passengers.length} Passengers Ready`
                 : isRtl
-                  ? 'الركاب / المعتمرون (اضغط للإضافة)'
+                  ? 'مسافر / معتمرین (شامل کرنے کے لیے ٹیپ کریں)'
                   : 'Passengers (Tap to Add / Paste)'}
             </p>
             <p className="text-xs font-bold text-slate-500">
-              {isRtl ? 'حتى ٤٥ راكباً في الرحلة' : 'Up to 45 passengers per trip'}
+              {isRtl ? 'فی سفر 45 مسافروں تک' : 'Up to 45 passengers per trip'}
             </p>
           </div>
         </div>
         <span className="flex items-center gap-1 rounded-xl border border-slate-300 bg-surface-muted px-3 py-2 text-xs font-extrabold text-slate-deep">
-          <span>{isRtl ? 'إضافة / لصق' : 'Add / Paste'}</span>
+          <span>{isRtl ? 'شامل / پیسٹ' : 'Add / Paste'}</span>
           {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
         </span>
       </button>
@@ -328,10 +328,10 @@ export function PassengersDrawer({
               <span>
                 {extracting
                   ? isRtl
-                    ? 'جاري الاستخراج...'
+                    ? 'ڈیٹا نکالا جا رہا ہے...'
                     : 'Extracting...'
                   : isRtl
-                    ? 'رفع صور / لقطات شاشة / PDF'
+                    ? 'تصاویر / اسکرین شاٹس / PDF اپ لوڈ کریں'
                     : 'Upload Images / Screenshots / PDFs'}
               </span>
               <input
@@ -351,7 +351,7 @@ export function PassengersDrawer({
           )}
           <p className="text-center text-[11px] font-semibold text-slate-500">
             {isRtl
-              ? 'تلميح واتساب: شارك ملف PDF واحد أو عدة صور مباشرة إلى FT Kashaf، أو اختر عدة ملفات PDF من هنا.'
+              ? 'واٹس ایپ ٹپ: 1 PDF یا متعدد تصاویر براہ راست FT Kashaf پر شیئر کریں، یا یہاں سے متعدد PDFs منتخب کریں۔'
               : 'WhatsApp tip: Share 1 PDF or multiple images directly to FT Kashaf, or tap Images / PDFs above to pick multiple PDFs at once.'}
           </p>
 
@@ -359,7 +359,7 @@ export function PassengersDrawer({
           <div>
             <label className="block text-sm font-bold text-slate-deep">
               {isRtl
-                ? 'لصق قائمة الركاب (الاسم، الجواز، الجنسية، التأشيرة)'
+                ? 'مسافروں کی فہرست پیسٹ کریں (نام، پاسپورٹ، قومیت، ویزا)'
                 : 'Paste Passengers (Name, Passport, Nationality, Visa)'}
             </label>
             <textarea
@@ -375,7 +375,7 @@ export function PassengersDrawer({
               onClick={() => void handleBulkImport()}
               className="mt-2 min-h-[48px] w-full rounded-xl bg-slate-800 px-4 text-sm font-extrabold text-white disabled:opacity-60"
             >
-              {isRtl ? 'استخراج من رسالة واتساب (AI)' : 'Extract WhatsApp Text (AI)'}
+              {isRtl ? 'واٹس ایپ میسج سے نکالیں (AI)' : 'Extract WhatsApp Text (AI)'}
             </button>
           </div>
 
@@ -385,21 +385,21 @@ export function PassengersDrawer({
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder={isRtl ? 'اسم الراكب' : 'Full Name'}
+              placeholder={isRtl ? 'مسافر کا نام' : 'Full Name'}
               className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
             />
             <input
               type="text"
               value={passportNo}
               onChange={(e) => setPassportNo(e.target.value)}
-              placeholder={isRtl ? 'رقم الجواز' : 'Passport No.'}
+              placeholder={isRtl ? 'پاسپورٹ نمبر' : 'Passport No.'}
               className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
             />
             <input
               type="text"
               value={nationality}
               onChange={(e) => setNationality(e.target.value)}
-              placeholder={isRtl ? 'الجنسية' : 'Nationality'}
+              placeholder={isRtl ? 'قومیت' : 'Nationality'}
               className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
             />
             <button
@@ -408,7 +408,7 @@ export function PassengersDrawer({
               className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl bg-saudi-green px-3 text-sm font-extrabold text-white"
             >
               <Plus className="h-4 w-4" />
-              <span>{isRtl ? 'إضافة' : 'Add'}</span>
+              <span>{isRtl ? 'شامل کریں' : 'Add'}</span>
             </button>
           </div>
 
@@ -417,14 +417,14 @@ export function PassengersDrawer({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold text-slate-600">
-                  {passengers.length} {isRtl ? 'راكب' : passengers.length === 1 ? 'Passenger' : 'Passengers'}
+                  {passengers.length} {isRtl ? 'مسافر' : passengers.length === 1 ? 'Passenger' : 'Passengers'}
                 </span>
                 <button
                   type="button"
                   onClick={() => onChange([])}
                   className="text-xs font-extrabold text-red-600 underline"
                 >
-                  {isRtl ? 'مسح القائمة' : 'Clear All'}
+                  {isRtl ? 'سب صاف کریں' : 'Clear All'}
                 </button>
               </div>
               <ul className="max-h-72 space-y-2 overflow-y-auto">
@@ -447,7 +447,7 @@ export function PassengersDrawer({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, fullName: e.target.value }))
                           }
-                          placeholder={isRtl ? 'الاسم الكامل' : 'Full Name'}
+                          placeholder={isRtl ? 'پورا نام' : 'Full Name'}
                           className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold"
                         />
                         <input
@@ -456,7 +456,7 @@ export function PassengersDrawer({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, passportNo: e.target.value }))
                           }
-                          placeholder={isRtl ? 'رقم الجواز' : 'Passport No.'}
+                          placeholder={isRtl ? 'پاسپورٹ نمبر' : 'Passport No.'}
                           className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold uppercase"
                         />
                         <input
@@ -465,7 +465,7 @@ export function PassengersDrawer({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, nationality: e.target.value }))
                           }
-                          placeholder={isRtl ? 'الجنسية' : 'Nationality'}
+                          placeholder={isRtl ? 'قومیت' : 'Nationality'}
                           className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold"
                         />
                         <input
@@ -474,7 +474,7 @@ export function PassengersDrawer({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, visaType: e.target.value }))
                           }
-                          placeholder={isRtl ? 'نوع التأشيرة' : 'Visa Type'}
+                          placeholder={isRtl ? 'ویزا کی قسم' : 'Visa Type'}
                           className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold uppercase"
                         />
                       </div>
@@ -485,7 +485,7 @@ export function PassengersDrawer({
                           className="flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-extrabold text-slate-700"
                         >
                           <X className="h-3.5 w-3.5" />
-                          <span>{isRtl ? 'إلغاء' : 'Cancel'}</span>
+                          <span>{isRtl ? 'منسوخ' : 'Cancel'}</span>
                         </button>
                         <button
                           type="button"
@@ -493,7 +493,7 @@ export function PassengersDrawer({
                           className="flex min-h-[40px] items-center gap-1 rounded-lg bg-saudi-green px-3 text-xs font-extrabold text-white"
                         >
                           <Check className="h-3.5 w-3.5" />
-                          <span>{isRtl ? 'حفظ' : 'Save'}</span>
+                          <span>{isRtl ? 'محفوظ کریں' : 'Save'}</span>
                         </button>
                       </div>
                     </li>
@@ -524,7 +524,7 @@ export function PassengersDrawer({
                           onClick={() => startEditing(idx)}
                           className="rounded-lg p-2 text-slate-700 hover:bg-slate-200"
                           aria-label="Edit passenger"
-                          title={isRtl ? 'تعديل' : 'Edit'}
+                          title={isRtl ? 'ترمیم' : 'Edit'}
                         >
                           <Pencil className="h-4 w-4" />
                         </button>
@@ -533,7 +533,7 @@ export function PassengersDrawer({
                           onClick={() => handleRemove(idx)}
                           className="rounded-lg p-2 text-red-600 hover:bg-red-50"
                           aria-label="Remove passenger"
-                          title={isRtl ? 'حذف' : 'Remove'}
+                          title={isRtl ? 'حذف کریں' : 'Remove'}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -555,10 +555,10 @@ export function PassengersDrawer({
                           <span>
                             {isCustomer
                               ? isRtl
-                                ? 'العميل المختار ✓'
+                                ? 'بطور کسٹمر منتخب ✓'
                                 : 'Selected as Customer ✓'
                               : isRtl
-                                ? 'تعيين كعميل'
+                                ? 'بطور کسٹمر منتخب کریں'
                                 : 'As a Customer'}
                           </span>
                         </button>

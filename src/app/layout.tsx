@@ -28,7 +28,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" dir="ltr" suppressHydrationWarning>
+    <html lang="ur" dir="rtl" suppressHydrationWarning>
       <body className="bg-surface-pure text-slate-deep antialiased">
         <LanguageProvider>
           <AuthProvider>{children}</AuthProvider>

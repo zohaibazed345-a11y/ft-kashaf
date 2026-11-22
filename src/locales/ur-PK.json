@@ -1,0 +1,112 @@
+{
+  "brand": {
+    "company": "ایف ٹی انٹرنیشنل سروسز",
+    "platform": "ایف ٹی کشف — عمرہ ٹرانسپورٹ",
+    "subtitle": "عمرہ ٹرانسپورٹ اور سفرنامہ (کشف) کا جدید نظام",
+    "kashaf": "عمرہ کشف (مسافروں کی فہرست)",
+    "sajil": "تجارتی رجسٹریشن (سجل)",
+    "bayan": "نسک / عمرہ پرمٹ",
+    "istimara": "استمارہ (گاڑی کی رجسٹریشن)",
+    "tgaCheckpoint": "سعودی ٹرانسپورٹ اتھارٹی اور نسک کے مطابق",
+    "phaseBadge": "عمرہ ٹرانسپورٹ سروسز — اردو اور انگریزی"
+  },
+  "status": {
+    "systemReady": "سسٹم فعال ہے",
+    "cloudCore": "کلاؤڈ سرور",
+    "nativeApk": "اینڈرائیڈ ایپ",
+    "offlineEngine": "آف لائن ڈیٹا بیس تیار",
+    "compliance": "سعودی ٹرانسپورٹ اتھارٹی معیار",
+    "online": "آن لائن",
+    "offlineMode": "آف لائن موڈ",
+    "queuedForSync": "سنک کے انتظار میں",
+    "synced": "سنک ہو گیا",
+    "syncNow": "ابھی سنک کریں",
+    "savePdf": "پی ڈی ایف محفوظ کریں",
+    "sharePdf": "پی ڈی ایف شیئر کریں"
+  },
+  "wizard": {
+    "title": "ڈرائیور عمرہ کشف",
+    "step1_driver_vehicle": "مرحلہ 1: ڈرائیور اور گاڑی",
+    "step2_cargo_waybill": "مرحلہ 2: معتمرین اور گروپ",
+    "step3_route_border": "مرحلہ 3: عمرہ روٹ اور ہوٹل",
+    "step4_inspection_signature": "مرحلہ 4: تصدیق اور دستخط",
+    "nextStep": "آگے",
+    "prevStep": "پیچھے",
+    "issueManifest": "کشف جاری کریں",
+    "tapToSign": "دستخط کے لیے کلک کریں"
+  },
+  "ksa": {
+    "iqama": "اقامہ نمبر",
+    "national_id": "سعودی شناختی کارڈ",
+    "border_number": "بارڈر نمبر",
+    "passport": "پاسپورٹ نمبر",
+    "plate_ar": "نمبر پلیٹ (عربی)",
+    "plate_en": "نمبر پلیٹ (انگریزی)",
+    "chassis_number": "چیسس نمبر",
+    "sequence_number": "گاڑی کا سیریل نمبر",
+    "origin_city": "روانگی کی جگہ",
+    "destination_city": "منزل مقصود",
+    "border_crossing": "چیک پوسٹ / میقات",
+    "total_weight_kg": "سامان کی تعداد",
+    "seal_number": "نسک / عمرہ پرمٹ نمبر",
+    "mutamer_count": "معتمرین کی تعداد",
+    "umrah_group": "عمرہ گروپ / کسٹمر",
+    "hotel_name": "ہوٹل کا نام (مکہ / مدینہ)",
+    "flight_number": "فلائٹ نمبر (اختیاری)"
+  },
+  "admin": {
+    "portalTitle": "عمرہ آپریشنز ایڈمن پینل",
+    "dashboard": "ڈیش بورڈ",
+    "fleet": "گاڑیوں کا بیڑا",
+    "drivers": "ڈرائیورز",
+    "manifests": "عمرہ کشف ریکارڈ",
+    "routes": "عمرہ روٹس اور چیک پوسٹس",
+    "settings": "سیٹنگز",
+    "expiry_alerts": "میعاد ختم ہونے کی الرٹس",
+    "audit_logs": "آڈٹ لاگز",
+    "export_csv": "CSV ڈاؤن لوڈ",
+    "export_pdf": "PDF ڈاؤن لوڈ"
+  },
+  "validation": {
+    "required": "یہ خانہ پر کرنا ضروری ہے",
+    "invalidNationalId": "سعودی شناختی کارڈ 10 ہندسوں کا ہونا چاہیے",
+    "invalidIqama": "اقامہ نمبر 10 ہندسوں کا ہونا چاہیے جو 2 سے شروع ہو",
+    "invalidBorderNumber": "بارڈر نمبر 10 ہندسوں کا ہونا چاہیے",
+    "invalidPassport": "پاسپورٹ نمبر 6 سے 12 حروف و ہندسوں کا ہونا چاہیے",
+    "nationalityRequired": "قومیت درج کرنا ضروری ہے",
+    "invalidMobile": "درست موبائل نمبر درج کریں (مثال: +9665XXXXXXXX)",
+    "invalidPlate": "درست سعودی نمبر پلیٹ درج کریں",
+    "invalidVin": "چیسس نمبر 17 حروف و ہندسوں کا ہونا چاہیے",
+    "invalidSequenceNumber": "سیریل نمبر 7 سے 12 ہندسوں کا ہونا چاہیے",
+    "invalidManifestNumber": "کشف نمبر کا فارمیٹ درست نہیں",
+    "invalidWeight": "درست تعداد درج کریں",
+    "invalidMutamerCount": "معتمرین کی تعداد 1 سے 70 کے درمیان ہونی چاہیے"
+  },
+  "nav": {
+    "adminPortal": "ایڈمن پینل",
+    "driverWizard": "ڈرائیور کشف",
+    "signIn": "لاگ ان",
+    "switchLanguage": "زبان تبدیل کریں"
+  },
+  "auth": {
+    "title": "محفوظ لاگ ان",
+    "subtitle": "اپنے ایف ٹی انٹرنیشنل سروسز اکاؤنٹ سے لاگ ان کریں۔",
+    "emailLabel": "ای میل ایڈریس",
+    "emailPlaceholder": "name@company.sa",
+    "passwordLabel": "پاس ورڈ",
+    "passwordPlaceholder": "پاس ورڈ درج کریں",
+    "signInButton": "لاگ ان کریں",
+    "signingIn": "لاگ ان ہو رہا ہے...",
+    "signOut": "لاگ آؤٹ",
+    "signedInAs": "لاگ ان شدہ",
+    "offlineValidUntil": "آف لائن سیشن کی میعاد",
+    "signInFailed": "غلط تفصیلات یا سروس دستیاب نہیں"
+  },
+  "gps": {
+    "MOVING": "حرکت میں",
+    "IDLE": "رکا ہوا",
+    "OFFLINE": "آف لائن",
+    "acquiring": "لوکیشن حاصل کی جا رہی ہے...",
+    "permissionDenied": "لوکیشن کی اجازت نہیں دی گئی"
+  }
+}

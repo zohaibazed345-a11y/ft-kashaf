@@ -27,7 +27,7 @@ export function formatWeightKg(
   const formatted = new Intl.NumberFormat(locale, {
     maximumFractionDigits: 2,
   }).format(numeric);
-  return locale === 'ar-SA' ? `${formatted} كجم` : `${formatted} kg`;
+  return locale === 'ur-PK' ? `${formatted} کلوگرام` : `${formatted} kg`;
 }
 
 export function formatSpeedKmh(
@@ -40,7 +40,7 @@ export function formatSpeedKmh(
   const formatted = new Intl.NumberFormat(locale, {
     maximumFractionDigits: 1,
   }).format(numeric);
-  return locale === 'ar-SA' ? `${formatted} كم/س` : `${formatted} km/h`;
+  return locale === 'ur-PK' ? `${formatted} کلومیٹر/گھنٹہ` : `${formatted} km/h`;
 }
 
 export function getLocalizedLabel(
@@ -48,7 +48,7 @@ export function getLocalizedLabel(
   enValue: string | null | undefined,
   locale: SupportedLocale
 ): string {
-  if (locale === 'ar-SA') {
+  if (locale === 'ur-PK') {
     return arValue?.trim() || enValue?.trim() || '-';
   }
   return enValue?.trim() || arValue?.trim() || '-';

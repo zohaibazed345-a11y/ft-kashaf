@@ -18,7 +18,7 @@ export function PinLoginScreen() {
     if (value.length < 6) {
       setError(
         isRtl
-          ? 'يرجى إدخال رقم الإقامة الصحيح'
+          ? 'براہ کرم درست اقامہ نمبر درج کریں'
           : 'Please enter your valid Iqama number'
       );
       return;
@@ -30,7 +30,7 @@ export function PinLoginScreen() {
     if (!result.ok) {
       setError(
         result.error ??
-          (isRtl ? 'رقم الإقامة غير مسجل في الأسطول' : 'Iqama number not found in fleet')
+          (isRtl ? 'اقامہ نمبر فلیٹ میں درج نہیں ہے' : 'Iqama number not found in fleet')
       );
     }
   };
@@ -45,11 +45,11 @@ export function PinLoginScreen() {
           <IdCard className="h-9 w-9" />
         </div>
         <h1 className="mt-4 text-2xl font-extrabold text-slate-deep">
-          {isRtl ? 'دخول السائق برقم الإقامة' : 'Driver Iqama Sign In'}
+          {isRtl ? 'ڈرائیور اقامہ لاگ ان' : 'Driver Iqama Sign In'}
         </h1>
         <p className="mt-1 text-sm font-semibold text-slate-600">
           {isRtl
-            ? 'أدخل رقم الإقامة مرة واحدة للبدء والبقاء متصلاً بشكل دائم'
+            ? 'شروع کرنے کے لیے ایک بار اپنا اقامہ نمبر درج کریں اور مستقل لاگ ان رہیں'
             : 'Enter your Iqama number once to sign in persistently'}
         </p>
 
@@ -87,11 +87,11 @@ export function PinLoginScreen() {
           <span>
             {loading
               ? isRtl
-                ? 'جاري الدخول...'
+                ? 'لاگ ان ہو رہا ہے...'
                 : 'Starting...'
               : isRtl
-                ? 'ابدأ / Start'
-                : 'Start / ابدأ'}
+                ? 'شروع کریں / Start'
+                : 'Start / شروع کریں'}
           </span>
         </button>
       </form>

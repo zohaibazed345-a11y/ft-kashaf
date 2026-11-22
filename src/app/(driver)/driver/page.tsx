@@ -43,7 +43,7 @@ const QUICK_ROUTES = [
   {
     id: 'jed-mkh',
     labelEn: 'Jeddah Airport → Makkah',
-    labelAr: 'مطار جدة ← مكة',
+    labelUr: 'جدہ ایئرپورٹ ← مکہ مکرمہ',
     origin: 'Jeddah — KAIA Airport',
     destination: 'Makkah — Haram & Hotels',
     checkpoint: 'Al-Shumaysi Checkpoint (Makkah Entry)',
@@ -52,7 +52,7 @@ const QUICK_ROUTES = [
   {
     id: 'mkh-med',
     labelEn: 'Makkah → Madinah',
-    labelAr: 'مكة ← المدينة',
+    labelUr: 'مکہ مکرمہ ← مدینہ منورہ',
     origin: 'Makkah — Haram & Hotels',
     destination: 'Madinah — Prophet Mosque & Hotels',
     checkpoint: 'Al-Nawarriyah Checkpoint (Makkah–Madinah)',
@@ -61,7 +61,7 @@ const QUICK_ROUTES = [
   {
     id: 'med-jed',
     labelEn: 'Madinah → Jeddah Airport',
-    labelAr: 'المدينة ← مطار جدة',
+    labelUr: 'مدینہ منورہ ← جدہ ایئرپورٹ',
     origin: 'Madinah — Prophet Mosque & Hotels',
     destination: 'Jeddah — KAIA Airport',
     checkpoint: 'Al-Hijrah Highway TGA Checkpoint',
@@ -70,7 +70,7 @@ const QUICK_ROUTES = [
   {
     id: 'mkh-zry',
     labelEn: 'Makkah Ziyarah',
-    labelAr: 'مزارات مكة',
+    labelUr: 'زیارات مکہ مکرمہ',
     origin: 'Makkah — Haram & Hotels',
     destination: 'Makkah — Ziyarah Sites',
     checkpoint: '',
@@ -79,7 +79,7 @@ const QUICK_ROUTES = [
   {
     id: 'med-zry',
     labelEn: 'Madinah Ziyarah',
-    labelAr: 'مزارات المدينة',
+    labelUr: 'زیارات مدینہ منورہ',
     origin: 'Madinah — Prophet Mosque & Hotels',
     destination: 'Madinah — Ziyarah Sites (Quba / Uhud)',
     checkpoint: '',
@@ -211,7 +211,7 @@ export default function DriverMinimalPage() {
     });
     setStatusMessage(
       isRtl
-        ? `تم تحميل الرحلة ${record.manifestNumber} — اضغط إصدار الكشف.`
+        ? `سفر ${record.manifestNumber} لوڈ ہو گیا — کَشَف جاری کریں پر ٹیپ کریں۔`
         : `Loaded trip ${record.manifestNumber} — tap Generate & Send.`
     );
   };
@@ -311,7 +311,7 @@ export default function DriverMinimalPage() {
     setFormError(null);
     if (!draft.originCity || !draft.destinationCity) {
       setFormError(
-        isRtl ? 'يرجى اختيار مسار الرحلة' : 'Please tap a Route chip above'
+        isRtl ? 'براہ کرم اوپر سے روٹ منتخب کریں' : 'Please tap a Route chip above'
       );
       return;
     }
@@ -400,7 +400,7 @@ export default function DriverMinimalPage() {
 
         setStatusMessage(
           isRtl
-            ? 'تم إصدار كشف العمرة بنجاح وحفظه ومزامنته!'
+            ? 'عمرہ کَشَف کامیابی سے جاری، محفوظ اور کلاؤڈ سے مطابقت پذیر ہو رہا ہے!'
             : 'Umrah Manifest issued, saved offline, and syncing to cloud!'
         );
       }
@@ -465,7 +465,7 @@ export default function DriverMinimalPage() {
       </header>
 
       {!mounted || isLoading ? (
-        <FtPreloader label={isRtl ? 'جاري التحميل...' : 'Loading FT Kashaf...'} />
+        <FtPreloader label={isRtl ? 'لوڈ ہو رہا ہے...' : 'Loading FT Kashaf...'} />
       ) : !isAuthenticated ? (
         <PinLoginScreen />
       ) : (
@@ -497,7 +497,7 @@ export default function DriverMinimalPage() {
                 <Sparkles className="h-5 w-5" />
                 <span>
                   {isRtl
-                    ? 'رحلات مرسلة من الإدارة (اضغط للاختيار الفوري)'
+                    ? 'تفویض کردہ سفر (فوری لوڈ کے لیے ٹیپ کریں)'
                     : 'Assigned Trips (1-Tap to Load)'}
                 </span>
               </p>
@@ -523,7 +523,7 @@ export default function DriverMinimalPage() {
                         type="button"
                         onClick={() => void handleDismissAssignedTrip(tr.id)}
                         className="rounded-lg px-2 py-1 text-xs font-black text-red-600 hover:bg-red-50"
-                        title={isRtl ? 'إزالة' : 'Dismiss'}
+                        title={isRtl ? 'ہٹائیں' : 'Dismiss'}
                       >
                         ✕
                       </button>
@@ -539,7 +539,7 @@ export default function DriverMinimalPage() {
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               <div>
                 <label className="block text-xs font-extrabold text-slate-600">
-                  {isRtl ? 'تاريخ الرحلة' : 'Journey Date'}
+                  {isRtl ? 'سفر کی تاریخ' : 'Journey Date'}
                 </label>
                 <input
                   type="date"
@@ -550,7 +550,7 @@ export default function DriverMinimalPage() {
               </div>
               <div>
                 <label className="block text-xs font-extrabold text-slate-600">
-                  {isRtl ? 'وقت الرحلة' : 'Journey Time'}
+                  {isRtl ? 'سفر کا وقت' : 'Journey Time'}
                 </label>
                 <input
                   type="time"
@@ -571,7 +571,7 @@ export default function DriverMinimalPage() {
                   }}
                   className="min-h-[52px] w-full rounded-xl border-2 border-saudi-green bg-saudi-green-light px-3 text-sm font-black text-saudi-green-dark"
                 >
-                  {isRtl ? 'الآن / Now' : 'Now / الآن'}
+                  {isRtl ? 'ابھی / Now' : 'Now / ابھی'}
                 </button>
               </div>
             </div>
@@ -582,7 +582,7 @@ export default function DriverMinimalPage() {
             <div className="flex items-center justify-between">
               <label className="flex items-center gap-2 text-base font-extrabold text-slate-deep">
                 <MapPin className="h-5 w-5 text-saudi-green" />
-                <span>{isRtl ? '٢. اختر مسار العمرة' : '2. Tap Umrah Route'}</span>
+                <span>{isRtl ? 'عمرہ روٹ منتخب کریں' : 'Select Umrah Route'}</span>
               </label>
               <button
                 type="button"
@@ -591,10 +591,10 @@ export default function DriverMinimalPage() {
               >
                 {showCustomRoute
                   ? isRtl
-                    ? 'إخفاء المسار المخصص'
+                    ? 'کسٹم روٹ چھپائیں'
                     : 'Hide Custom'
                   : isRtl
-                    ? 'مسار مخصص'
+                    ? 'کسٹم روٹ'
                     : 'Custom Route'}
               </button>
             </div>
@@ -623,7 +623,7 @@ export default function DriverMinimalPage() {
                         : 'border-slate-300 bg-surface-muted text-slate-deep hover:border-saudi-green'
                     }`}
                   >
-                    {isRtl ? r.labelAr : r.labelEn}
+                    {isRtl ? r.labelUr : r.labelEn}
                   </button>
                 );
               })}
@@ -635,7 +635,7 @@ export default function DriverMinimalPage() {
                 type="text"
                 value={draft.originCity}
                 onChange={(e) => updateDraft({ originCity: e.target.value })}
-                placeholder={isRtl ? 'نقطة الانطلاق' : 'Pick-up / Origin'}
+                placeholder={isRtl ? 'روانگی کا مقام (پک اپ)' : 'Pick-up / Origin'}
                 className="min-h-[54px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3.5 text-sm font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
               />
               <button
@@ -647,17 +647,17 @@ export default function DriverMinimalPage() {
                   })
                 }
                 className="flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-saudi-green bg-saudi-green-light px-3 text-xs font-black text-saudi-green-dark transition-transform active:scale-95"
-                title={isRtl ? 'تبديل الانطلاق والوصول' : 'Swap Origin & Destination'}
+                title={isRtl ? 'روانگی اور منزل تبدیل کریں' : 'Swap Origin & Destination'}
                 aria-label="Swap Origin and Destination"
               >
                 <ArrowLeftRight className="h-5 w-5" />
-                <span className="sm:hidden">{isRtl ? 'تبديل' : 'Swap'}</span>
+                <span className="sm:hidden">{isRtl ? 'تبدیل کریں' : 'Swap'}</span>
               </button>
               <input
                 type="text"
                 value={draft.destinationCity}
                 onChange={(e) => updateDraft({ destinationCity: e.target.value })}
-                placeholder={isRtl ? 'نقطة الوصول' : 'Drop-off / Destination'}
+                placeholder={isRtl ? 'منزل (ڈراپ آف)' : 'Drop-off / Destination'}
                 className="min-h-[54px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3.5 text-sm font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
               />
             </div>
@@ -678,7 +678,7 @@ export default function DriverMinimalPage() {
                         next[idx] = { ...leg, origin: e.target.value };
                         updateDraft({ extraRoutes: next });
                       }}
-                      placeholder={isRtl ? `انطلاق ${idx + 2}` : `Leg ${idx + 2} Origin`}
+                      placeholder={isRtl ? `روانگی ${idx + 2}` : `Leg ${idx + 2} Origin`}
                       className="min-h-[48px] w-full rounded-lg border-2 border-slate-300 bg-surface-pure px-3 text-sm font-bold"
                     />
                     <button
@@ -701,7 +701,7 @@ export default function DriverMinimalPage() {
                         next[idx] = { ...leg, destination: e.target.value };
                         updateDraft({ extraRoutes: next });
                       }}
-                      placeholder={isRtl ? `وصول ${idx + 2}` : `Leg ${idx + 2} Destination`}
+                      placeholder={isRtl ? `منزل ${idx + 2}` : `Leg ${idx + 2} Destination`}
                       className="min-h-[48px] w-full rounded-lg border-2 border-slate-300 bg-surface-pure px-3 text-sm font-bold"
                     />
                     <button
@@ -737,7 +737,7 @@ export default function DriverMinimalPage() {
               className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-saudi-green bg-saudi-green-light/30 px-4 text-sm font-extrabold text-saudi-green-dark hover:bg-saudi-green-light/60"
             >
               <Plus className="h-4 w-4" />
-              <span>{isRtl ? 'إضافة مسار إضافي' : 'Add Another Route'}</span>
+              <span>{isRtl ? 'مزید روٹ شامل کریں' : 'Add Another Route'}</span>
             </button>
           </section>
 
@@ -831,10 +831,10 @@ export default function DriverMinimalPage() {
             <span>
               {submitting || isGenerating
                 ? isRtl
-                  ? 'جاري إصدار الكشف...'
+                  ? 'کَشَف تیار ہو رہا ہے...'
                   : 'Generating Manifest...'
                 : isRtl
-                  ? 'إصدار وإرسال الكشف (PDF)'
+                  ? 'کَشَف جاری اور ارسال کریں (PDF)'
                   : 'Generate & Send Manifest (PDF)'}
             </span>
           </button>
@@ -856,7 +856,7 @@ export default function DriverMinimalPage() {
                     className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-base font-black text-white shadow-sm"
                   >
                     <Share2 className="h-5 w-5" />
-                    <span>{isRtl ? 'مشاركة واتساب / PDF' : 'WhatsApp Share'}</span>
+                    <span>{isRtl ? 'واٹس ایپ شیئر / PDF' : 'WhatsApp Share'}</span>
                   </button>
 
                   <button
@@ -866,7 +866,7 @@ export default function DriverMinimalPage() {
                     className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-saudi-green bg-surface-pure px-4 text-base font-black text-saudi-green-dark"
                   >
                     <Download className="h-5 w-5" />
-                    <span>{isRtl ? 'عرض / حفظ PDF' : 'View / Save PDF'}</span>
+                    <span>{isRtl ? 'PDF دیکھیں / محفوظ کریں' : 'View / Save PDF'}</span>
                   </button>
 
                   <button
@@ -875,7 +875,7 @@ export default function DriverMinimalPage() {
                     className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-slate-400 bg-surface-pure px-4 text-base font-black text-slate-800"
                   >
                     <RotateCcw className="h-5 w-5" />
-                    <span>{isRtl ? 'رحلة جديدة' : 'New Trip'}</span>
+                    <span>{isRtl ? 'نیا سفر' : 'New Trip'}</span>
                   </button>
                 </div>
               )}
