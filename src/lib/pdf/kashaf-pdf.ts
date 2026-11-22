@@ -249,16 +249,15 @@ function reshapeArabicSafe(text: string): string {
 }
 
 /**
- * Reshapes pure Arabic text with arabic-reshaper and reverses word tokens
- * (without reversing characters inside words) for clean RTL rendering in pdf-lib.
+ * Reshapes pure Arabic text with arabic-reshaper while preserving natural word order
+ * for clean RTL rendering with IBM Plex Sans Arabic (subset: false) in pdf-lib.
  */
 function preparePureArabic(text: string): string {
   const cleaned = stripUnsafeUnicode(text).replace(/[\u0660-\u0669]/g, (d) =>
     String(d.charCodeAt(0) - 0x0660)
   );
   if (!cleaned) return '';
-  const reshaped = reshapeArabicSafe(cleaned);
-  return reshaped.split(/\s+/).filter(Boolean).reverse().join(' ');
+  return reshapeArabicSafe(cleaned);
 }
 
 function filterValidGlyphs(text: string, font: PDFFont, size: number): string {
