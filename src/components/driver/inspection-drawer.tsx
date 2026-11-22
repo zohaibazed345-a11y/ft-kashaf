@@ -88,7 +88,7 @@ export function InspectionDrawer({ checklist, onChange }: InspectionDrawerProps)
       </button>
 
       {open && (
-        <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-slate-300 pt-4">
+        <div className="ft-pop-in mt-4 grid grid-cols-2 gap-2.5 border-t border-slate-300 pt-4">
           {INSPECTION_ITEMS.map((item) => {
             const ok = checklist[item.key];
             return (

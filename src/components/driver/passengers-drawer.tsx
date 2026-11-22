@@ -320,7 +320,7 @@ export function PassengersDrawer({
       </button>
 
       {open && (
-        <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
+        <div className="ft-pop-in mt-4 space-y-4 border-t border-slate-200 pt-4">
           {/* Smart Upload: Multi-File Images & PDFs */}
           <div>
             <label className="flex min-h-[54px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-saudi-green px-4 text-sm font-black text-white">

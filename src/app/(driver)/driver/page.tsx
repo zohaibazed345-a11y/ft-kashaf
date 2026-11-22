@@ -469,7 +469,7 @@ export default function DriverMinimalPage() {
       ) : !isAuthenticated ? (
         <PinLoginScreen />
       ) : (
-        <main className="mx-auto max-w-2xl space-y-4 px-4 py-5 pb-12">
+        <main className="ft-fade-up mx-auto max-w-2xl space-y-4 px-4 py-5 pb-12">
           {/* Top Auto-Filled Driver & Vehicle Banner (No Logout / No Visible GPS Bar) */}
           <section className="rounded-2xl border-2 border-saudi-green bg-surface-pure p-4 shadow-sm">
             <div className="flex items-center gap-3">
@@ -668,7 +668,7 @@ export default function DriverMinimalPage() {
                 {(draft.extraRoutes ?? []).map((leg, idx) => (
                   <div
                     key={`leg-${idx}`}
-                    className="grid grid-cols-1 items-center gap-2 rounded-xl border border-slate-200 bg-surface-muted p-2.5 sm:grid-cols-[1fr_auto_1fr_auto]"
+                    className="ft-pop-in grid grid-cols-1 items-center gap-2 rounded-xl border border-slate-200 bg-surface-muted p-2.5 sm:grid-cols-[1fr_auto_1fr_auto]"
                   >
                     <input
                       type="text"
@@ -821,7 +821,7 @@ export default function DriverMinimalPage() {
             type="button"
             disabled={submitting || isGenerating || isSaving}
             onClick={() => void handleGenerateAndSend()}
-            className="flex min-h-[72px] w-full items-center justify-center gap-3 rounded-2xl bg-saudi-green px-6 text-xl font-black text-surface-pure shadow-lg transition-opacity hover:opacity-95 disabled:opacity-60"
+            className="ft-press flex min-h-[72px] w-full items-center justify-center gap-3 rounded-2xl bg-saudi-green px-6 text-xl font-black text-surface-pure shadow-lg hover:opacity-95 disabled:opacity-60"
           >
             {submitting || isGenerating ? (
               <FileCheck2 className="h-7 w-7 animate-pulse" />

@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { LogOut, ShieldCheck, Truck } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useLanguage } from '@/components/providers/language-provider';
 import { LanguageSwitcher } from '@/components/ui/language-switcher';
@@ -28,7 +28,7 @@ export function AppHeader({ portalMode = 'HOME' }: AppHeaderProps) {
   };
 
   return (
-    <header className="border-b-2 border-slate-200 bg-surface-pure">
+    <header className="sticky top-0 z-20 border-b-2 border-slate-200 bg-surface-pure/95 backdrop-blur">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div className="flex items-center gap-3">
           <Link

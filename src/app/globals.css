@@ -12,5 +12,57 @@
     min-height: 100vh;
     font-feature-settings: "rlig" 1, "calt" 1;
     -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@keyframes ftFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ftPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ft-fade-up {
+  animation: ftFadeUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ft-pop-in {
+  animation: ftPopIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ft-press {
+  transition: transform 120ms ease, background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ft-press:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ft-fade-up,
+  .ft-pop-in {
+    animation: none;
+  }
+  .ft-press {
+    transition: none;
+  }
+  .ft-press:active {
+    transform: none;
   }
 }

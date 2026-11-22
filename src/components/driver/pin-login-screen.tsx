@@ -36,7 +36,7 @@ export function PinLoginScreen() {
   };
 
   return (
-    <div className="mx-auto max-w-md space-y-6 px-4 py-10">
+    <div className="ft-fade-up mx-auto max-w-md space-y-6 px-4 py-10">
       <form
         onSubmit={(e) => void handleSubmit(e)}
         className="rounded-3xl border-2 border-saudi-green bg-surface-pure p-6 text-center shadow-sm"
@@ -81,7 +81,7 @@ export function PinLoginScreen() {
         <button
           type="submit"
           disabled={loading}
-          className="mt-6 flex min-h-[68px] w-full items-center justify-center gap-3 rounded-2xl bg-saudi-green px-6 text-xl font-black text-surface-pure shadow-md transition-opacity hover:opacity-95 disabled:opacity-60"
+          className="ft-press mt-6 flex min-h-[68px] w-full items-center justify-center gap-3 rounded-2xl bg-saudi-green px-6 text-xl font-black text-surface-pure shadow-md hover:opacity-95 disabled:opacity-60"
         >
           <Play className="h-6 w-6 fill-current" />
           <span>
