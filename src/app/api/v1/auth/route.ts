@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { db, appUsers, drivers, vehicles, type UserRole } from '@/db';
+import { db, appUsers, drivers, driverSessions, vehicles, type UserRole } from '@/db';
 import {
   OFFLINE_SESSION_TTL_SECONDS,
   createSessionBundle,
@@ -25,6 +25,11 @@ const authRequestSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('iqama_login'),
     iqamaNumber: z.string().trim().min(6).max(20),
+    deviceInfo: z.string().trim().max(200).optional(),
+  }),
+  z.object({
+    action: z.literal('check_driver_session'),
+    sessionId: z.string().uuid(),
   }),
   z.object({
     action: z.literal('refresh'),
@@ -145,7 +150,126 @@ export async function POST(request: Request) {
     return response;
   }
 
-  // action === 'iqama_login' — persistent driver Iqama sign-in (365-day session)
+  // Helper to build full persistent driver session response once Admin-approved
+  const buildApprovedDriverResponse = async (
+    driverRecord: typeof drivers.$inferSelect,
+    sessionId: string
+  ) => {
+    const [userRecord] = await db
+      .select()
+      .from(appUsers)
+      .where(eq(appUsers.driverId, driverRecord.id))
+      .limit(1);
+
+    const [assignedVehicle] = driverRecord.assignedVehicleId
+      ? await db
+          .select()
+          .from(vehicles)
+          .where(eq(vehicles.id, driverRecord.assignedVehicleId))
+          .limit(1)
+      : [];
+
+    const bundle = createSessionBundle({
+      userId: userRecord?.id ?? driverRecord.id,
+      companyId: driverRecord.companyId,
+      driverId: driverRecord.id,
+      email:
+        userRecord?.email ??
+        `iqama-${driverRecord.identityNumber}@ftinternational.sa`,
+      role: 'DRIVER',
+    });
+
+    // Persistent 10-year expiry — only Admin Close Session terminates it
+    const persistentExpiry = new Date(
+      Date.now() + 10 * 365 * 24 * 60 * 60 * 1000
+    ).toISOString();
+
+    const response = NextResponse.json({
+      status: 'APPROVED',
+      driverSessionId: sessionId,
+      ...bundle,
+      offlineExpiresAt: persistentExpiry,
+      driverProfile: {
+        id: driverRecord.id,
+        fullNameEn: driverRecord.fullNameEn,
+        fullNameAr: driverRecord.fullNameAr,
+        mobileNumber: driverRecord.mobileNumber,
+        identityNumber: driverRecord.identityNumber,
+        identityType: driverRecord.identityType,
+        nationality: driverRecord.nationality,
+        licenseNumber: driverRecord.licenseNumber,
+        driverPin: driverRecord.driverPin,
+        driverCardNumber: driverRecord.driverCardNumber,
+        operatingCardNumber:
+          driverRecord.operatingCardNumber ??
+          assignedVehicle?.operatingCardNumber ??
+          null,
+        assignedVehicleId: driverRecord.assignedVehicleId,
+      },
+      assignedVehicle: assignedVehicle
+        ? {
+            id: assignedVehicle.id,
+            plateNumberEn: assignedVehicle.plateNumberEn,
+            plateNumberAr: assignedVehicle.plateNumberAr,
+            vehicleModel: assignedVehicle.vehicleModel,
+            vehicleType: assignedVehicle.vehicleType,
+            seatCapacity: assignedVehicle.seatCapacity,
+            operatingCardNumber: assignedVehicle.operatingCardNumber,
+            chassisNumber: assignedVehicle.chassisNumber,
+            sequenceNumber: assignedVehicle.sequenceNumber,
+          }
+        : null,
+    });
+
+    response.cookies.set(SESSION_COOKIE_NAME, bundle.refreshToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: 365 * 24 * 60 * 60,
+    });
+    return response;
+  };
+
+  // action === 'check_driver_session' — polls Admin approval or verifies active session
+  if (body.action === 'check_driver_session') {
+    if (!process.env.POSTGRES_URL) {
+      return NextResponse.json(
+        { error: 'Database is not configured.' },
+        { status: 503 }
+      );
+    }
+    try {
+      const [sess] = await db
+        .select()
+        .from(driverSessions)
+        .where(eq(driverSessions.id, body.sessionId))
+        .limit(1);
+
+      if (!sess || sess.status === 'CLOSED' || sess.status === 'REJECTED') {
+        return NextResponse.json({ status: sess?.status ?? 'CLOSED' });
+      }
+      if (sess.status === 'PENDING') {
+        return NextResponse.json({ status: 'PENDING', requestId: sess.id });
+      }
+      const [driverRecord] = await db
+        .select()
+        .from(drivers)
+        .where(eq(drivers.id, sess.driverId))
+        .limit(1);
+      if (!driverRecord) {
+        return NextResponse.json({ status: 'CLOSED' });
+      }
+      return await buildApprovedDriverResponse(driverRecord, sess.id);
+    } catch {
+      return NextResponse.json(
+        { error: 'Unable to check driver session status' },
+        { status: 500 }
+      );
+    }
+  }
+
+  // action === 'iqama_login' — requires Admin approval on first login; persistent once approved
   if (body.action === 'iqama_login') {
     if (!process.env.POSTGRES_URL) {
       return NextResponse.json(
@@ -169,77 +293,61 @@ export async function POST(request: Request) {
         );
       }
 
-      const [userRecord] = await db
+      // Check if driver already has an Admin-approved active session
+      const [approvedSession] = await db
         .select()
-        .from(appUsers)
-        .where(eq(appUsers.driverId, driverRecord.id))
+        .from(driverSessions)
+        .where(
+          and(
+            eq(driverSessions.driverId, driverRecord.id),
+            eq(driverSessions.status, 'APPROVED')
+          )
+        )
+        .orderBy(desc(driverSessions.approvedAt))
         .limit(1);
 
-      const [assignedVehicle] = driverRecord.assignedVehicleId
-        ? await db
-            .select()
-            .from(vehicles)
-            .where(eq(vehicles.id, driverRecord.assignedVehicleId))
-            .limit(1)
-        : [];
+      if (approvedSession) {
+        return await buildApprovedDriverResponse(driverRecord, approvedSession.id);
+      }
 
-      const bundle = createSessionBundle({
-        userId: userRecord?.id ?? driverRecord.id,
-        companyId: driverRecord.companyId,
-        driverId: driverRecord.id,
-        email:
-          userRecord?.email ?? `iqama-${normalizedIqama}@ftinternational.sa`,
-        role: 'DRIVER',
-      });
+      // Otherwise reuse existing PENDING request or create a new Approval Request for Admin
+      const [existingPending] = await db
+        .select()
+        .from(driverSessions)
+        .where(
+          and(
+            eq(driverSessions.driverId, driverRecord.id),
+            eq(driverSessions.status, 'PENDING')
+          )
+        )
+        .orderBy(desc(driverSessions.requestedAt))
+        .limit(1);
 
-      // Extend offline expiry to 365 days so drivers stay persistently logged in
-      const persistentExpiry = new Date(
-        Date.now() + 365 * 24 * 60 * 60 * 1000
-      ).toISOString();
+      const pendingRow =
+        existingPending ??
+        (
+          await db
+            .insert(driverSessions)
+            .values({
+              driverId: driverRecord.id,
+              companyId: driverRecord.companyId,
+              iqamaNumber: normalizedIqama,
+              status: 'PENDING',
+              deviceInfo: body.deviceInfo ?? 'Driver App',
+            })
+            .returning()
+        )[0];
 
-      const response = NextResponse.json({
-        ...bundle,
-        offlineExpiresAt: persistentExpiry,
-        driverProfile: {
-          id: driverRecord.id,
-          fullNameEn: driverRecord.fullNameEn,
-          fullNameAr: driverRecord.fullNameAr,
-          mobileNumber: driverRecord.mobileNumber,
-          identityNumber: driverRecord.identityNumber,
-          identityType: driverRecord.identityType,
-          nationality: driverRecord.nationality,
-          licenseNumber: driverRecord.licenseNumber,
-          driverPin: driverRecord.driverPin,
-          driverCardNumber: driverRecord.driverCardNumber,
-          operatingCardNumber:
-            driverRecord.operatingCardNumber ??
-            assignedVehicle?.operatingCardNumber ??
-            null,
-          assignedVehicleId: driverRecord.assignedVehicleId,
+      return NextResponse.json(
+        {
+          status: 'PENDING_APPROVAL',
+          requestId: pendingRow?.id,
+          driverNameEn: driverRecord.fullNameEn,
+          driverNameAr: driverRecord.fullNameAr,
+          iqamaNumber: normalizedIqama,
         },
-        assignedVehicle: assignedVehicle
-          ? {
-              id: assignedVehicle.id,
-              plateNumberEn: assignedVehicle.plateNumberEn,
-              plateNumberAr: assignedVehicle.plateNumberAr,
-              vehicleModel: assignedVehicle.vehicleModel,
-              vehicleType: assignedVehicle.vehicleType,
-              seatCapacity: assignedVehicle.seatCapacity,
-              operatingCardNumber: assignedVehicle.operatingCardNumber,
-              chassisNumber: assignedVehicle.chassisNumber,
-              sequenceNumber: assignedVehicle.sequenceNumber,
-            }
-          : null,
-      });
-
-      response.cookies.set(SESSION_COOKIE_NAME, bundle.refreshToken, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        path: '/',
-        maxAge: 365 * 24 * 60 * 60,
-      });
-      return response;
+        { status: 202 }
+      );
     } catch {
       return NextResponse.json(
         { error: 'Driver Iqama authentication unavailable' },

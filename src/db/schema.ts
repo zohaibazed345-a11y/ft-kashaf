@@ -241,6 +241,23 @@ export const driverLocations = pgTable('driver_locations', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+// 9. Driver Sessions & Admin Login Approvals
+export const driverSessions = pgTable('driver_sessions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  driverId: uuid('driver_id')
+    .notNull()
+    .references(() => drivers.id, { onDelete: 'cascade' }),
+  companyId: uuid('company_id')
+    .notNull()
+    .references(() => companies.id, { onDelete: 'cascade' }),
+  iqamaNumber: varchar('iqama_number', { length: 20 }).notNull(),
+  status: varchar('status', { length: 20 }).default('PENDING').notNull(), // PENDING | APPROVED | REJECTED | CLOSED
+  deviceInfo: text('device_info'),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).defaultNow().notNull(),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+});
+
 // 8. Manifest Passengers (Passengers Sheet — up to 45 passengers per trip)
 export const manifestPassengers = pgTable('manifest_passengers', {
   id: uuid('id').defaultRandom().primaryKey(),

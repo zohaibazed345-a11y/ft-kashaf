@@ -15,6 +15,7 @@ import {
 import { AppHeader } from '@/components/layout/app-header';
 import { RoleGate } from '@/components/auth/role-gate';
 import { KpiCard } from '@/components/admin/kpi-card';
+import { DriverSessionsCard } from '@/components/admin/driver-sessions-card';
 import {
   AuditLogTable,
   type AuditLogRow,
@@ -116,9 +117,11 @@ export default function AdminDashboardPage() {
               onClick={() => void fetchOverview()}
             >
               <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
-              <span>{isRtl ? 'تحديث البيانات' : 'Refresh Metrics'}</span>
+              <span>{isRtl ? 'ڈیٹا تازہ کریں' : 'Refresh Metrics'}</span>
             </Button>
           </div>
+
+          <DriverSessionsCard />
 
           {error && (
             <div
