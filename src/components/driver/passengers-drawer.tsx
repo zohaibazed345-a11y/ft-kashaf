@@ -1,7 +1,18 @@
 'use client';
 
 import * as React from 'react';
-import { Camera, ChevronDown, ChevronUp, Plus, Trash2, Users } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
 import type { PassengerDraftRow } from '@/lib/driver/wizard-draft';
 import {
@@ -12,6 +23,8 @@ import type { ExtractedTripMetadata } from '@/lib/passengers/extractor';
 
 export interface PassengersDrawerProps {
   passengers: PassengerDraftRow[];
+  customerIndex?: number;
+  onSelectCustomer?: (index: number) => void;
   onChange: (next: PassengerDraftRow[]) => void;
   onTripMetadataDetected?: (meta: ExtractedTripMetadata) => void;
 }
@@ -38,6 +51,8 @@ export function parsePassengersBulkText(raw: string): PassengerDraftRow[] {
 
 export function PassengersDrawer({
   passengers,
+  customerIndex = 0,
+  onSelectCustomer,
   onChange,
   onTripMetadataDetected,
 }: PassengersDrawerProps) {
@@ -49,6 +64,36 @@ export function PassengersDrawer({
   const [nationality, setNationality] = React.useState('');
   const [extracting, setExtracting] = React.useState(false);
   const [extractStatus, setExtractStatus] = React.useState<string | null>(null);
+  const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
+  const [editDraft, setEditDraft] = React.useState<PassengerDraftRow>({
+    fullName: '',
+    passportNo: '',
+    nationality: '',
+    visaType: 'UMRAH',
+  });
+
+  const startEditing = (idx: number) => {
+    const target = passengers[idx];
+    if (!target) return;
+    setEditingIndex(idx);
+    setEditDraft({ ...target });
+  };
+
+  const saveEdit = () => {
+    if (editingIndex === null) return;
+    const next = passengers.map((p, i) =>
+      i === editingIndex
+        ? {
+            fullName: editDraft.fullName.trim() || p.fullName,
+            passportNo: editDraft.passportNo.trim().toUpperCase() || '-',
+            nationality: editDraft.nationality.trim() || 'Pakistan',
+            visaType: editDraft.visaType.trim().toUpperCase() || 'UMRAH',
+          }
+        : p
+    );
+    onChange(next);
+    setEditingIndex(null);
+  };
 
   // Listen for Android Share Sheet intents (WhatsApp images, PDFs, voice notes, or text)
   React.useEffect(() => {
@@ -230,7 +275,18 @@ export function PassengersDrawer({
   };
 
   const handleRemove = (index: number) => {
-    onChange(passengers.filter((_, i) => i !== index));
+    const next = passengers.filter((_, i) => i !== index);
+    onChange(next);
+    if (editingIndex === index) setEditingIndex(null);
+    if (onSelectCustomer) {
+      if (next.length === 0) {
+        onSelectCustomer(-1);
+      } else if (customerIndex === index) {
+        onSelectCustomer(0);
+      } else if (customerIndex > index) {
+        onSelectCustomer(customerIndex - 1);
+      }
+    }
   };
 
   return (
@@ -371,31 +427,143 @@ export function PassengersDrawer({
                   {isRtl ? 'مسح القائمة' : 'Clear All'}
                 </button>
               </div>
-              <ul className="max-h-56 space-y-2 overflow-y-auto">
+              <ul className="max-h-72 space-y-2 overflow-y-auto">
               {passengers.map((p, idx) => {
                 const cleanName = p.fullName.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '').trim();
                 const cleanPassport = p.passportNo.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '').trim();
+                const isCustomer = idx === customerIndex;
+                const isEditing = idx === editingIndex;
+
+                if (isEditing) {
+                  return (
+                    <li
+                      key={`edit-${idx}`}
+                      className="space-y-2 rounded-xl border-2 border-saudi-green bg-surface-pure p-3 text-sm"
+                    >
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={editDraft.fullName}
+                          onChange={(e) =>
+                            setEditDraft((prev) => ({ ...prev, fullName: e.target.value }))
+                          }
+                          placeholder={isRtl ? 'الاسم الكامل' : 'Full Name'}
+                          className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold"
+                        />
+                        <input
+                          type="text"
+                          value={editDraft.passportNo}
+                          onChange={(e) =>
+                            setEditDraft((prev) => ({ ...prev, passportNo: e.target.value }))
+                          }
+                          placeholder={isRtl ? 'رقم الجواز' : 'Passport No.'}
+                          className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold uppercase"
+                        />
+                        <input
+                          type="text"
+                          value={editDraft.nationality}
+                          onChange={(e) =>
+                            setEditDraft((prev) => ({ ...prev, nationality: e.target.value }))
+                          }
+                          placeholder={isRtl ? 'الجنسية' : 'Nationality'}
+                          className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold"
+                        />
+                        <input
+                          type="text"
+                          value={editDraft.visaType}
+                          onChange={(e) =>
+                            setEditDraft((prev) => ({ ...prev, visaType: e.target.value }))
+                          }
+                          placeholder={isRtl ? 'نوع التأشيرة' : 'Visa Type'}
+                          className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold uppercase"
+                        />
+                      </div>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingIndex(null)}
+                          className="flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-extrabold text-slate-700"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>{isRtl ? 'إلغاء' : 'Cancel'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={saveEdit}
+                          className="flex min-h-[40px] items-center gap-1 rounded-lg bg-saudi-green px-3 text-xs font-extrabold text-white"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>{isRtl ? 'حفظ' : 'Save'}</span>
+                        </button>
+                      </div>
+                    </li>
+                  );
+                }
+
                 return (
                   <li
                     key={`${cleanName}-${idx}`}
-                    className="flex items-start justify-between gap-2 rounded-xl border border-slate-200 bg-surface-muted px-3 py-2.5 text-sm"
+                    className={`rounded-xl border-2 px-3 py-2.5 text-sm ${
+                      isCustomer
+                        ? 'border-saudi-green bg-saudi-green-light/50'
+                        : 'border-slate-200 bg-surface-muted'
+                    }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <p className="break-words font-extrabold leading-snug text-slate-deep">
-                        {idx + 1}. {cleanName}
-                      </p>
-                      <p className="mt-0.5 break-words text-xs font-semibold text-slate-600">
-                        {cleanPassport} • {p.nationality} • {p.visaType}
-                      </p>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words font-extrabold leading-snug text-slate-deep">
+                          {idx + 1}. {cleanName}
+                        </p>
+                        <p className="mt-0.5 break-words text-xs font-semibold text-slate-600">
+                          {cleanPassport} • {p.nationality} • {p.visaType}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => startEditing(idx)}
+                          className="rounded-lg p-2 text-slate-700 hover:bg-slate-200"
+                          aria-label="Edit passenger"
+                          title={isRtl ? 'تعديل' : 'Edit'}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemove(idx)}
+                          className="rounded-lg p-2 text-red-600 hover:bg-red-50"
+                          aria-label="Remove passenger"
+                          title={isRtl ? 'حذف' : 'Remove'}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemove(idx)}
-                      className="shrink-0 rounded-lg p-2 text-red-600 hover:bg-red-50"
-                      aria-label="Remove passenger"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+
+                    {onSelectCustomer && (
+                      <div className="mt-2">
+                        <button
+                          type="button"
+                          onClick={() => onSelectCustomer(idx)}
+                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                            isCustomer
+                              ? 'bg-saudi-green text-white'
+                              : 'border border-slate-300 bg-surface-pure text-slate-700 hover:border-saudi-green'
+                          }`}
+                        >
+                          <Star className={`h-3.5 w-3.5 ${isCustomer ? 'fill-current' : ''}`} />
+                          <span>
+                            {isCustomer
+                              ? isRtl
+                                ? 'العميل المختار ✓'
+                                : 'Selected as Customer ✓'
+                              : isRtl
+                                ? 'تعيين كعميل'
+                                : 'As a Customer'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </li>
                 );
               })}

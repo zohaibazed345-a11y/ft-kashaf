@@ -108,6 +108,7 @@ export default function DriverMinimalPage() {
   const [draft, setDraft] = React.useState<KashafWizardDraft>(() =>
     createEmptyWizardDraft('')
   );
+  const [customerIndex, setCustomerIndex] = React.useState<number>(0);
   const [assignedTrips, setAssignedTrips] = React.useState<OfflineManifestRecord[]>([]);
   const [showCustomRoute, setShowCustomRoute] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
@@ -212,11 +213,23 @@ export default function DriverMinimalPage() {
     );
   };
 
+  const effectiveCustomerName = React.useMemo(() => {
+    const selected =
+      customerIndex >= 0 && customerIndex < draft.passengers.length
+        ? draft.passengers[customerIndex]
+        : draft.passengers[0];
+    return (
+      selected?.fullName?.trim() ||
+      draft.customerName.trim() ||
+      draft.umrahGroupName.trim() ||
+      'Umrah Group'
+    );
+  }, [customerIndex, draft.passengers, draft.customerName, draft.umrahGroupName]);
+
   const buildPdfInput = React.useCallback(
     (gpsOverride?: { latitude: number; longitude: number; recordedAt: number } | null): KashafPdfInput => {
       const gps = gpsOverride ?? draft.gpsStamp;
-      const groupTitle =
-        draft.customerName.trim() || draft.umrahGroupName.trim() || 'Umrah Group';
+      const groupTitle = effectiveCustomerName;
       const paxCount = draft.passengers.length || Number(draft.mutamerCount) || 0;
       return {
         manifestNumber: draft.manifestNumber,
@@ -280,14 +293,6 @@ export default function DriverMinimalPage() {
 
   const handleGenerateAndSend = async () => {
     setFormError(null);
-    if (!draft.customerName.trim() && !draft.umrahGroupName.trim()) {
-      setFormError(
-        isRtl
-          ? 'يرجى إدخال اسم العميل أو المجموعة'
-          : 'Please enter Customer or Umrah Group Name'
-      );
-      return;
-    }
     if (!draft.originCity || !draft.destinationCity) {
       setFormError(
         isRtl ? 'يرجى اختيار مسار الرحلة' : 'Please tap a Route chip above'
@@ -347,8 +352,8 @@ export default function DriverMinimalPage() {
               tripType: draft.tripType,
               tripDate: draft.tripDate,
               tripTime: draft.tripTime,
-              customerName: draft.customerName || draft.umrahGroupName,
-              umrahGroupName: draft.customerName || draft.umrahGroupName,
+              customerName: effectiveCustomerName,
+              umrahGroupName: effectiveCustomerName,
               mutamerCount:
                 draft.passengers.length || Number(draft.mutamerCount) || 0,
               operatingCardNumber: draft.operatingCardNumber || null,
@@ -513,30 +518,8 @@ export default function DriverMinimalPage() {
             </section>
           )}
 
-          {/* Input 1: Customer / Group Name + Auto Journey Date & Editable Time */}
-          <section className="space-y-3 rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
-            <div>
-              <label className="block text-base font-extrabold text-slate-deep">
-                {isRtl ? '١. اسم العميل أو مجموعة العمرة' : '1. Customer / Umrah Group Name'}
-              </label>
-              <input
-                type="text"
-                value={draft.customerName}
-                onChange={(e) =>
-                  updateDraft({
-                    customerName: e.target.value,
-                    umrahGroupName: e.target.value,
-                  })
-                }
-                placeholder={
-                  isRtl
-                    ? 'مثال: شركة الرحمة للعمرة / اسم العميل'
-                    : 'e.g. Al-Rahmah Umrah Group / Customer Name'
-                }
-                className="mt-2 min-h-[60px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-lg font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
-              />
-            </div>
-
+          {/* Journey Date & Editable Time */}
+          <section className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               <div>
                 <label className="block text-xs font-extrabold text-slate-600">
@@ -650,15 +633,35 @@ export default function DriverMinimalPage() {
             )}
           </section>
 
-          {/* Input 3: Passengers Summary Badge & Expandable Drawer */}
+          {/* Passengers Summary Badge & Expandable Drawer (Select Customer + Inline Edit) */}
           <PassengersDrawer
             passengers={draft.passengers}
-            onChange={(next) =>
+            customerIndex={customerIndex}
+            onSelectCustomer={(idx) => {
+              setCustomerIndex(idx);
+              const chosen = idx >= 0 ? draft.passengers[idx]?.fullName : '';
+              if (chosen) {
+                updateDraft({ customerName: chosen, umrahGroupName: chosen });
+              }
+            }}
+            onChange={(next) => {
+              const safeIdx =
+                next.length === 0
+                  ? -1
+                  : customerIndex < 0 || customerIndex >= next.length
+                    ? 0
+                    : customerIndex;
+              setCustomerIndex(safeIdx);
+              const chosenName =
+                safeIdx >= 0 ? next[safeIdx]?.fullName ?? '' : '';
               updateDraft({
                 passengers: next,
                 mutamerCount: String(next.length),
-              })
-            }
+                ...(chosenName
+                  ? { customerName: chosenName, umrahGroupName: chosenName }
+                  : {}),
+              });
+            }}
             onTripMetadataDetected={(meta) => {
               updateDraft({
                 ...(meta.customerName && !draft.customerName
