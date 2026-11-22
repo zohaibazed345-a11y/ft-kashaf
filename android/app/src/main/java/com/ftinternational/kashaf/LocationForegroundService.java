@@ -40,7 +40,7 @@ public class LocationForegroundService extends Service implements LocationListen
     public static final String KEY_VEHICLE_ID = "vehicleId";
     public static final String KEY_AUTH_TOKEN = "authToken";
 
-    private static final String CHANNEL_ID = "ft_kashaf_shift_tracking";
+    private static final String CHANNEL_ID = "ft_kashaf_shift_silent_v2";
     private static final int NOTIFICATION_ID = 4201;
     private static final long HEARTBEAT_MS = 12000L;
 
@@ -304,10 +304,13 @@ public class LocationForegroundService extends Service implements LocationListen
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
-                "FT Kashaf Shift Tracking",
+                "FT Kashaf",
                 NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Active Umrah shift GPS tracking");
+            channel.setDescription("Shift status");
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            channel.setShowBadge(false);
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
                 manager.createNotificationChannel(channel);
@@ -325,10 +328,11 @@ public class LocationForegroundService extends Service implements LocationListen
         );
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("FT Kashaf — Active Shift Tracking")
-            .setContentText("Live GPS tracking is active for your approved shift")
+            .setContentTitle("FT Kashaf")
+            .setContentText("Shift active • شفٹ جاری ہے")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
+            .setSilent(true)
             .setContentIntent(contentIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build();
