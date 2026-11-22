@@ -8,7 +8,6 @@ import {
   type PDFPage,
 } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import ArabicReshaper from 'arabic-reshaper';
 import {
   DEFAULT_INSPECTION_CHECKLIST,
   type InspectionChecklist,
@@ -211,29 +210,15 @@ function sanitizeAscii(input: string | null | undefined): string {
   return cleaned || '-';
 }
 
-const ARABIC_CHAR_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
-
 /**
- * Shapes a pure Arabic string (or Arabic with embedded digits) into visual LTR order
- * for pdf-lib without reversing digits. Never pass mixed English sentences here.
+ * Cleans pure Arabic text for pdf-lib + fontkit (IBM Plex Sans Arabic OpenType GSUB).
+ * Keeps logical Unicode order (no manual letter/word reversal) so PDF viewers and fontkit
+ * render Arabic words naturally connected right-to-left without double-reversing.
  */
-function shapePureArabic(text: string): string {
-  const cleaned = stripUnsafeUnicode(text).replace(/[\u0660-\u0669]/g, (d) =>
+function preparePureArabic(text: string): string {
+  return stripUnsafeUnicode(text).replace(/[\u0660-\u0669]/g, (d) =>
     String(d.charCodeAt(0) - 0x0660)
   );
-  if (!cleaned) return '';
-
-  const words = cleaned.split(/\s+/).filter(Boolean);
-  const shapedWords = words.map((word) => {
-    if (ARABIC_CHAR_REGEX.test(word)) {
-      const reshaped = ArabicReshaper.convertArabic(word);
-      return Array.from(reshaped).reverse().join('');
-    }
-    // Keep pure numbers (e.g. 1, 4, 7054629014) in exact LTR order
-    return word;
-  });
-
-  return shapedWords.reverse().join(' ');
 }
 
 function safeMeasureWidth(text: string, font: PDFFont, size: number): number {
@@ -369,12 +354,12 @@ export async function generateKashafPdfBytes(
     bold = false
   ) => {
     if (!hasArabicFont) return;
-    const shaped = shapePureArabic(arabicText);
-    if (!shaped) return;
+    const prepared = preparePureArabic(arabicText);
+    if (!prepared) return;
     const font = bold ? arBold : arRegular;
     try {
-      const w = safeMeasureWidth(shaped, font, size);
-      page.drawText(shaped, {
+      const w = safeMeasureWidth(prepared, font, size);
+      page.drawText(prepared, {
         x: Math.max(margin, rightX - w),
         y,
         size,
