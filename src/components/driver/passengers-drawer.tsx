@@ -50,6 +50,80 @@ export function PassengersDrawer({
   const [extracting, setExtracting] = React.useState(false);
   const [extractStatus, setExtractStatus] = React.useState<string | null>(null);
 
+  // Listen for Android Share Sheet intents (WhatsApp images, PDFs, voice notes, or text)
+  React.useEffect(() => {
+    const processSharePayload = async (detail: {
+      text?: string;
+      files?: Array<{ name: string; mimeType: string; base64: string }>;
+    }) => {
+      if (!detail) return;
+      setOpen(true);
+
+      if (Array.isArray(detail.files) && detail.files.length > 0) {
+        const converted: File[] = detail.files.map((f) => {
+          const bin = atob(f.base64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return new File([bytes], f.name || 'shared-file', {
+            type: f.mimeType || 'application/octet-stream',
+          });
+        });
+        setExtracting(true);
+        setExtractStatus(`Extracting ${converted.length} shared file(s)...`);
+        const res = await extractPassengersFromFiles(converted, passengers, (m) =>
+          setExtractStatus(m)
+        );
+        setExtracting(false);
+        if (res.passengers.length > 0) {
+          onChange(res.passengers);
+          setExtractStatus(`Extracted ${res.passengers.length} passenger(s) from WhatsApp share!`);
+        } else if (res.diagnostic) {
+          setExtractStatus(res.diagnostic);
+        }
+        if (onTripMetadataDetected && Object.keys(res.extractedTrip).length > 0) {
+          onTripMetadataDetected(res.extractedTrip);
+        }
+      } else if (detail.text && detail.text.trim().length > 0) {
+        setBulkText(detail.text.trim());
+        setExtracting(true);
+        setExtractStatus('Extracting shared WhatsApp text...');
+        const aiRes = await extractPassengersFromText(detail.text.trim());
+        setExtracting(false);
+        if (aiRes.passengers.length > 0) {
+          onChange([...passengers, ...aiRes.passengers].slice(0, 45));
+          setExtractStatus(`Extracted ${aiRes.passengers.length} passenger(s) from shared text!`);
+          setBulkText('');
+        }
+        if (onTripMetadataDetected && Object.keys(aiRes.extractedTrip).length > 0) {
+          onTripMetadataDetected(aiRes.extractedTrip);
+        }
+      }
+    };
+
+    const handler = (ev: Event) => {
+      const customEv = ev as CustomEvent;
+      if (customEv.detail) {
+        void processSharePayload(customEv.detail);
+      }
+    };
+
+    window.addEventListener('ftkashaf-share-intent', handler);
+    const pending = (window as unknown as { __FT_PENDING_SHARE__?: unknown })
+      .__FT_PENDING_SHARE__;
+    if (pending) {
+      (window as unknown as { __FT_PENDING_SHARE__?: unknown }).__FT_PENDING_SHARE__ =
+        undefined;
+      void processSharePayload(
+        pending as {
+          text?: string;
+          files?: Array<{ name: string; mimeType: string; base64: string }>;
+        }
+      );
+    }
+
+    return () => window.removeEventListener('ftkashaf-share-intent', handler);
+  }, [passengers, onChange, onTripMetadataDetected]);
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
@@ -233,6 +307,11 @@ export function PassengersDrawer({
               {extractStatus}
             </p>
           )}
+          <p className="text-center text-[11px] font-semibold text-slate-500">
+            {isRtl
+              ? 'تلميح واتساب: شارك ملف PDF واحد أو عدة صور مباشرة إلى FT Kashaf، أو اختر عدة ملفات PDF من هنا.'
+              : 'WhatsApp tip: Share 1 PDF or multiple images directly to FT Kashaf, or tap Images / PDFs above to pick multiple PDFs at once.'}
+          </p>
 
           {/* Quick Paste Box */}
           <div>

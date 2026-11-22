@@ -340,7 +340,7 @@ async function tryGroqVisionExtraction(
       body: JSON.stringify({
         model,
         temperature: 0.1,
-        max_tokens: 1024,
+        max_tokens: 950,
         response_format: { type: 'json_object' },
         messages: [
           {
@@ -357,7 +357,7 @@ async function tryGroqVisionExtraction(
       }),
       signal:
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(8500)
+          ? AbortSignal.timeout(7500)
           : undefined,
     });
 
@@ -413,7 +413,7 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
       body: JSON.stringify({
         model,
         temperature: 0.1,
-        max_tokens: 1024,
+        max_tokens: 950,
         response_format: { type: 'json_object' },
         messages: [
           {
@@ -424,7 +424,7 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
       }),
       signal:
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(8500)
+          ? AbortSignal.timeout(7500)
           : undefined,
     });
 

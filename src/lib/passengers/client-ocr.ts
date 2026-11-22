@@ -182,7 +182,7 @@ export async function extractPassengersFromFile(
     let uploadFile = file;
     if (isImage) {
       onProgress?.('Compressing & uploading...');
-      uploadFile = await compressImageFile(file, 1280, 0.75);
+      uploadFile = await compressImageFile(file, 1024, 0.72);
     }
 
     onProgress?.(
@@ -326,8 +326,8 @@ export async function extractPassengersFromFiles(
   const methods: string[] = [];
   let lastDiagnostic: string | undefined;
 
-  // Process files in parallel batches of 3 for fast multi-document extraction
-  const BATCH_SIZE = 3;
+  // Process files in parallel batches of 4 for super-fast multi-document extraction
+  const BATCH_SIZE = 4;
   for (let start = 0; start < files.length; start += BATCH_SIZE) {
     const batch = files.slice(start, start + BATCH_SIZE);
     onProgress?.(
