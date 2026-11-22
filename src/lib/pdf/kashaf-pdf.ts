@@ -151,6 +151,25 @@ async function fetchFontBytes(urlPath: string): Promise<Uint8Array | null> {
     } catch {
       return null;
     }
+    return null;
+  }
+
+  // Node / server / test runtime fallback: load directly from public/fonts/
+  try {
+    const fileName = urlPath.split('/').pop();
+    if (!fileName) return null;
+    const dynamicImport = new Function('m', 'return import(m)') as (
+      m: string
+    ) => Promise<unknown>;
+    const fs = (await dynamicImport('node:fs')) as typeof import('node:fs');
+    const path = (await dynamicImport('node:path')) as typeof import('node:path');
+    const fontPath = path.join(process.cwd(), 'public', 'fonts', fileName);
+    if (fs.existsSync(fontPath)) {
+      const buf = new Uint8Array(fs.readFileSync(fontPath));
+      if (buf.length > 10000) return buf;
+    }
+  } catch {
+    return null;
   }
   return null;
 }
