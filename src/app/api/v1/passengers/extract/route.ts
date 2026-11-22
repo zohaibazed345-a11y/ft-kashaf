@@ -310,6 +310,20 @@ async function tryGeminiExtraction(
   };
 }
 
+const GROQ_VISION_MODELS = [
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'meta-llama/llama-4-maverick-17b-128e-instruct',
+] as const;
+
+const GROQ_TEXT_MODELS = [
+  'llama-3.1-8b-instant',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3-32b',
+] as const;
+
+let cachedWinningGroqTextModel: string | null = null;
+
 async function tryGroqVisionExtraction(
   base64Data: string,
   mimeType: string
@@ -320,70 +334,76 @@ async function tryGroqVisionExtraction(
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (!groqKey || !mimeType.startsWith('image/')) return { result: null };
 
-  const model = 'meta-llama/llama-4-scout-17b-16e-instruct';
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${groqKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        max_tokens: 950,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: AI_EXTRACTION_PROMPT },
-              {
-                type: 'image_url',
-                image_url: { url: `data:${mimeType};base64,${base64Data}` },
-              },
-            ],
-          },
-        ],
-      }),
-      signal:
-        typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(7500)
-          : undefined,
-    });
+  let lastDiagnostic: string | undefined;
+  for (const model of GROQ_VISION_MODELS) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 950,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: AI_EXTRACTION_PROMPT },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:${mimeType};base64,${base64Data}` },
+                },
+              ],
+            },
+          ],
+        }),
+        signal:
+          typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+            ? AbortSignal.timeout(7500)
+            : undefined,
+      });
 
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as {
-        error?: { message?: string };
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string; code?: string };
+        };
+        lastDiagnostic = `Groq vision ${res.status}: ${errBody.error?.message ?? 'request failed'}`;
+        if (
+          res.status === 404 ||
+          res.status === 400 ||
+          errBody.error?.code === 'model_decommissioned'
+        ) {
+          continue;
+        }
+        return { result: null, diagnostic: lastDiagnostic };
+      }
+
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
       };
+      const content = json.choices?.[0]?.message?.content;
+      if (!content) {
+        lastDiagnostic = 'Groq vision returned empty response';
+        continue;
+      }
+
+      const sanitized = sanitizeAiResult(parseJsonSafely(content));
       return {
-        result: null,
-        diagnostic: `Groq vision ${res.status}: ${errBody.error?.message ?? 'request failed'}`,
+        result: sanitized,
+        diagnostic:
+          sanitized.passengers.length === 0
+            ? 'Groq vision returned 0 passengers'
+            : undefined,
       };
+    } catch (err: unknown) {
+      lastDiagnostic = `Groq vision error: ${err instanceof Error ? err.message : 'timeout/network'}`;
     }
-
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = json.choices?.[0]?.message?.content;
-    if (!content) {
-      return { result: null, diagnostic: 'Groq vision returned empty response' };
-    }
-
-    const sanitized = sanitizeAiResult(parseJsonSafely(content));
-    return {
-      result: sanitized,
-      diagnostic:
-        sanitized.passengers.length === 0
-          ? 'Groq vision returned 0 passengers'
-          : undefined,
-    };
-  } catch (err: unknown) {
-    return {
-      result: null,
-      diagnostic: `Groq vision error: ${err instanceof Error ? err.message : 'timeout/network'}`,
-    };
   }
+  return { result: null, diagnostic: lastDiagnostic };
 }
 
 async function tryGroqTextExtraction(rawText: string): Promise<{
@@ -393,64 +413,78 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
   const groqKey = process.env.GROQ_API_KEY?.trim();
   if (!groqKey || rawText.trim().length < 15) return { result: null };
 
-  const model = 'llama-3.3-70b-versatile';
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${groqKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        max_tokens: 950,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'user',
-            content: `${AI_EXTRACTION_PROMPT}\n\nText:\n${rawText.slice(0, 10000)}`,
-          },
-        ],
-      }),
-      signal:
-        typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(7500)
-          : undefined,
-    });
+  const candidates: string[] = cachedWinningGroqTextModel
+    ? [
+        cachedWinningGroqTextModel,
+        ...GROQ_TEXT_MODELS.filter((m) => m !== cachedWinningGroqTextModel),
+      ]
+    : [...GROQ_TEXT_MODELS];
 
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as {
-        error?: { message?: string };
+  for (const model of candidates) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 950,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'user',
+              content: `${AI_EXTRACTION_PROMPT}\n\nText:\n${rawText.slice(0, 10000)}`,
+            },
+          ],
+        }),
+        signal:
+          typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+            ? AbortSignal.timeout(7500)
+            : undefined,
+      });
+
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string; code?: string };
+        };
+        if (
+          res.status === 404 ||
+          res.status === 400 ||
+          errBody.error?.code === 'model_decommissioned'
+        ) {
+          if (cachedWinningGroqTextModel === model) {
+            cachedWinningGroqTextModel = null;
+          }
+          continue;
+        }
+        return { result: null };
+      }
+
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
       };
+      const content = json.choices?.[0]?.message?.content;
+      if (!content) continue;
+
+      const sanitized = sanitizeAiResult(parseJsonSafely(content));
+      cachedWinningGroqTextModel = model;
       return {
-        result: null,
-        diagnostic: `Groq text ${res.status}: ${errBody.error?.message ?? 'request failed'}`,
+        result: sanitized,
+        diagnostic:
+          sanitized.passengers.length === 0
+            ? undefined
+            : undefined,
       };
+    } catch {
+      continue;
     }
-
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = json.choices?.[0]?.message?.content;
-    if (!content) {
-      return { result: null, diagnostic: 'Groq text returned empty response' };
-    }
-
-    const sanitized = sanitizeAiResult(parseJsonSafely(content));
-    return {
-      result: sanitized,
-      diagnostic:
-        sanitized.passengers.length === 0
-          ? 'Groq text returned 0 passengers'
-          : undefined,
-    };
-  } catch (err: unknown) {
-    return {
-      result: null,
-      diagnostic: `Groq text error: ${err instanceof Error ? err.message : 'timeout/network'}`,
-    };
   }
+
+  // Silently fall back to Gemini / deterministic parser instead of surfacing raw 404 errors
+  return { result: null };
 }
 
 async function tryGroqWhisperTranscription(
