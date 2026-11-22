@@ -434,7 +434,8 @@ export async function generateKashafPdfBytes(
     });
   };
 
-  // Dedicated right-aligned pure Arabic text drawer (never mixed with English)
+  // Dedicated right-aligned Arabic text drawer that separates ASCII digit runs
+  // into LTR Helvetica segments so numbers (e.g. 7054629014, 39, 40) NEVER reverse.
   const drawArRight = (
     page: PDFPage,
     arabicText: string,
@@ -445,22 +446,51 @@ export async function generateKashafPdfBytes(
     bold = false
   ) => {
     if (!hasArabicFont) return;
-    const prepared = preparePureArabic(arabicText);
-    if (!prepared) return;
-    const font = bold ? arBold : arRegular;
-    const safeStr = filterValidGlyphs(prepared, font, size);
-    if (!safeStr) return;
-    try {
-      const w = safeMeasureWidth(safeStr, font, size);
-      page.drawText(safeStr, {
-        x: Math.max(margin, rightX - w),
-        y,
-        size,
-        font,
-        color,
-      });
-    } catch {
-      // Skip unrenderable glyph safely without throwing xCoordinate
+    const cleaned = stripUnsafeUnicode(arabicText).replace(/[\u0660-\u0669]/g, (d) =>
+      String(d.charCodeAt(0) - 0x0660)
+    );
+    if (!cleaned) return;
+    const arFont = bold ? arBold : arRegular;
+    const numFont = bold ? enBold : enRegular;
+
+    // Split into alternating Arabic and ASCII digit/code tokens
+    const parts = cleaned.split(/([0-9]+(?:[/-][0-9]+)*)/g).filter((p) => p.length > 0);
+    let cursorX = rightX;
+
+    for (const part of parts) {
+      const isDigits = /^[0-9]+(?:[/-][0-9]+)*$/.test(part);
+      if (isDigits) {
+        const w = safeMeasureWidth(part, numFont, size);
+        cursorX -= w;
+        try {
+          page.drawText(part, {
+            x: Math.max(margin, cursorX),
+            y,
+            size,
+            font: numFont,
+            color,
+          });
+        } catch {
+          // Safe guard
+        }
+      } else {
+        const prepared = reshapeArabicSafe(part);
+        const safeStr = filterValidGlyphs(prepared, arFont, size);
+        if (!safeStr) continue;
+        const w = safeMeasureWidth(safeStr, arFont, size);
+        cursorX -= w;
+        try {
+          page.drawText(safeStr, {
+            x: Math.max(margin, cursorX),
+            y,
+            size,
+            font: arFont,
+            color,
+          });
+        } catch {
+          // Skip unrenderable glyph safely without throwing xCoordinate
+        }
+      }
     }
   };
 
@@ -693,12 +723,12 @@ export async function generateKashafPdfBytes(
   ];
   for (const c of clauses) {
     drawEn(page1, c.en, margin + 6, y1, 8, deepSlate, false, w1 - margin * 2 - 12);
-    y1 -= 26;
+    y1 -= 28;
     drawArRight(page1, c.ar, w1 - margin - 6, y1, 8, mutedGray, false);
-    y1 -= 18;
+    y1 -= 20;
   }
 
-  y1 -= 10;
+  y1 -= 8;
   y1 = drawBilingualSection(page1, y1, 'ACKNOWLEDGEMENT & APPROVAL', 'اعتمادات الأطراف والتوقيع');
   const sigBoxes = [
     { en: 'CUSTOMER', ar: 'اعتماد العميل' },
@@ -707,29 +737,29 @@ export async function generateKashafPdfBytes(
   ];
   sigBoxes.forEach((box, idx) => {
     const x = margin + 8 + idx * 176;
-    drawEn(page1, box.en, x, y1 - 4, 8, brandNavy, true);
-    drawArRight(page1, box.ar, x + 160, y1 - 4, 8, brandNavy, true);
+    drawEn(page1, box.en, x, y1 - 2, 8, brandNavy, true);
+    drawArRight(page1, box.ar, x + 160, y1 - 2, 8, brandNavy, true);
     page1.drawRectangle({
       x,
-      y: y1 - 74,
+      y: y1 - 76,
       width: 160,
-      height: 62,
+      height: 66,
       borderColor: borderGray,
       borderWidth: 0.85,
     });
   });
   // Customer box details
   drawEn(page1, customerName.slice(0, 26), margin + 14, y1 - 28, 7.8, deepSlate, true);
-  drawArRight(page1, 'معتمد نظاما', margin + 162, y1 - 54, 8, statusOkGreen, true);
+  drawArRight(page1, 'معتمد نظاما', margin + 162, y1 - 56, 8, statusOkGreen, true);
   // Carrier box details + optional driver signature
   drawEn(page1, 'FT International Services', margin + 190, y1 - 24, 7.5, brandNavy, true);
-  drawEn(page1, 'Unified No: 7054629014', margin + 190, y1 - 35, 7, mutedGray, false);
+  drawEn(page1, 'Unified No: 7054629014', margin + 190, y1 - 36, 7, mutedGray, false);
   if (signatureImage) {
     page1.drawImage(signatureImage, {
       x: margin + 198,
-      y: y1 - 70,
+      y: y1 - 72,
       width: 110,
-      height: 32,
+      height: 30,
     });
   }
   // Company Stamp box — embed circular blue FT International Services stamp
@@ -1009,13 +1039,13 @@ export async function generateKashafPdfBytes(
     borderWidth: 0.85,
   });
   drawEn(page4, 'COMPANY APPROVAL', compBoxX + 8, y4 - 16, 7.5, brandNavy, true);
-  drawArRight(page4, 'اعتماد الشركة', compBoxX + compBoxW - 8, y4 - 16, 7.5, brandNavy, true);
-  drawEn(page4, 'FT International Services', compBoxX + 8, y4 - 30, 7, mutedGray, false);
-  drawEn(page4, '7054629014', compBoxX + 8, y4 - 41, 7, mutedGray, false);
+  drawArRight(page4, 'اعتماد الشركة', compBoxX + compBoxW - 68, y4 - 16, 7.5, brandNavy, true);
+  drawEn(page4, 'FT International Services', compBoxX + 8, y4 - 32, 7, mutedGray, false);
+  drawEn(page4, 'Unified No: 7054629014', compBoxX + 8, y4 - 44, 7, mutedGray, false);
   if (stampImage) {
     page4.drawImage(stampImage, {
-      x: compBoxX + compBoxW - 64,
-      y: y4 - 61,
+      x: compBoxX + compBoxW - 60,
+      y: y4 - 60,
       width: 54,
       height: 54,
     });
