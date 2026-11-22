@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, drivers, driverSessions, vehicles } from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
@@ -109,6 +109,17 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'APPROVE') {
+      // Single-device lock: immediately revoke any other active session for this driver
+      await db
+        .update(driverSessions)
+        .set({ status: 'CLOSED', closedAt: now })
+        .where(
+          and(
+            eq(driverSessions.driverId, target.driverId),
+            eq(driverSessions.status, 'APPROVED'),
+            ne(driverSessions.id, target.id)
+          )
+        );
       await db
         .update(driverSessions)
         .set({ status: 'APPROVED', approvedAt: now, closedAt: null })

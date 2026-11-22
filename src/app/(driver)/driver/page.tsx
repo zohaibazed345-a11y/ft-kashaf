@@ -533,72 +533,54 @@ export default function DriverMinimalPage() {
             </section>
           )}
 
-          {/* Journey Date & Editable Time */}
-          <section className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          {/* Section 1 · Trip details */}
+          <section className="rounded-2xl border-2 border-[#162657]/15 bg-white p-4 shadow-sm">
+            <div className="mb-3 flex items-center justify-between">
+              <label className="flex items-center gap-2 text-sm font-black uppercase tracking-wide text-[#162657]">
+                <MapPin className="h-4 w-4 text-[#F47C20]" />
+                <span>{isRtl ? '1 · سفر کی تفصیلات' : '1 · Trip details'}</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const now = new Date();
+                  updateDraft({
+                    tripDate: now.toISOString().slice(0, 10),
+                    tripTime: now.toTimeString().slice(0, 5),
+                  });
+                }}
+                className="rounded-lg bg-[#FFF3E8] px-3 py-1.5 text-xs font-black text-[#F47C20] hover:bg-[#F47C20] hover:text-white"
+              >
+                {isRtl ? 'ابھی / Now' : 'Now'}
+              </button>
+            </div>
+
+            <div className="mb-3 grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-extrabold text-slate-600">
-                  {isRtl ? 'سفر کی تاریخ' : 'Journey Date'}
+                <label className="block text-[11px] font-extrabold text-slate-500">
+                  {isRtl ? 'سفر کی تاریخ' : 'Journey date'}
                 </label>
                 <input
                   type="date"
                   value={normalizeIsoDate(draft.tripDate)}
                   onChange={(e) => updateDraft({ tripDate: normalizeIsoDate(e.target.value) })}
-                  className="mt-1 min-h-[52px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3 text-sm font-extrabold text-slate-deep"
+                  className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-extrabold text-[#162657] focus:border-[#F47C20] focus:outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs font-extrabold text-slate-600">
-                  {isRtl ? 'سفر کا وقت' : 'Journey Time'}
+                <label className="block text-[11px] font-extrabold text-slate-500">
+                  {isRtl ? 'سفر کا وقت' : 'Journey time'}
                 </label>
                 <input
                   type="time"
                   value={draft.tripTime}
                   onChange={(e) => updateDraft({ tripTime: e.target.value })}
-                  className="mt-1 min-h-[52px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3 text-sm font-extrabold text-slate-deep"
+                  className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-extrabold text-[#162657] focus:border-[#F47C20] focus:outline-none"
                 />
               </div>
-              <div className="col-span-2 flex items-end sm:col-span-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const now = new Date();
-                    updateDraft({
-                      tripDate: now.toISOString().slice(0, 10),
-                      tripTime: now.toTimeString().slice(0, 5),
-                    });
-                  }}
-                  className="min-h-[52px] w-full rounded-xl border-2 border-saudi-green bg-saudi-green-light px-3 text-sm font-black text-saudi-green-dark"
-                >
-                  {isRtl ? 'ابھی / Now' : 'Now / ابھی'}
-                </button>
-              </div>
-            </div>
-          </section>
-
-          {/* Input 2: Route Quick-Tap Chips */}
-          <section className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
-            <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 text-base font-extrabold text-slate-deep">
-                <MapPin className="h-5 w-5 text-saudi-green" />
-                <span>{isRtl ? 'عمرہ روٹ منتخب کریں' : 'Select Umrah Route'}</span>
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowCustomRoute((v) => !v)}
-                className="text-xs font-extrabold text-saudi-green underline"
-              >
-                {showCustomRoute
-                  ? isRtl
-                    ? 'کسٹم روٹ چھپائیں'
-                    : 'Hide Custom'
-                  : isRtl
-                    ? 'کسٹم روٹ'
-                    : 'Custom Route'}
-              </button>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {QUICK_ROUTES.map((r) => {
                 const active =
                   draft.originCity === r.origin &&

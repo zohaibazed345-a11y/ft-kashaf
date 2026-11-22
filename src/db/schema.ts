@@ -252,6 +252,7 @@ export const driverSessions = pgTable('driver_sessions', {
     .references(() => companies.id, { onDelete: 'cascade' }),
   iqamaNumber: varchar('iqama_number', { length: 20 }).notNull(),
   status: varchar('status', { length: 20 }).default('PENDING').notNull(), // PENDING | APPROVED | REJECTED | CLOSED
+  deviceId: varchar('device_id', { length: 120 }),
   deviceInfo: text('device_info'),
   requestedAt: timestamp('requested_at', { withTimezone: true }).defaultNow().notNull(),
   approvedAt: timestamp('approved_at', { withTimezone: true }),

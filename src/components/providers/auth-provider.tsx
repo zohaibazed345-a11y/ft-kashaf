@@ -4,6 +4,7 @@ import * as React from 'react';
 import type { UserRole } from '@/db/schema';
 import {
   clearOfflineAuthSession,
+  getOrCreateDeviceId,
   isOfflineSessionActive,
   loadOfflineAuthSession,
   saveOfflineAuthSession,
@@ -102,6 +103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({
           action: 'check_driver_session',
           sessionId: cached.driverSessionId,
+          deviceId: getOrCreateDeviceId(),
         }),
       })
         .then((r) => (r.ok ? r.json() : null))
@@ -288,6 +290,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             action: 'iqama_login',
             iqamaNumber: iqamaNumber.trim(),
+            deviceId: getOrCreateDeviceId(),
             deviceInfo:
               typeof navigator !== 'undefined'
                 ? navigator.userAgent.slice(0, 120)
@@ -343,6 +346,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({
             action: 'check_driver_session',
             sessionId: requestId,
+            deviceId: getOrCreateDeviceId(),
           }),
         });
         const data = (await res.json()) as {

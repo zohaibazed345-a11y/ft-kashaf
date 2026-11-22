@@ -2,7 +2,24 @@ import type { UserRole } from '@/db/schema';
 
 export const AUTH_STORAGE_KEY = 'ft_kashaf_auth_session_v2';
 const LEGACY_AUTH_STORAGE_KEY = 'ft_kashaf_auth_session';
+const DEVICE_ID_STORAGE_KEY = 'ft_kashaf_device_id_v1';
 export const OFFLINE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+export function getOrCreateDeviceId(): string {
+  if (typeof window === 'undefined') return 'server';
+  try {
+    const existing = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const created =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `dev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return `dev-${Date.now()}`;
+  }
+}
 
 export interface AuthUser {
   userId: string;

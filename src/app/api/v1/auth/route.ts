@@ -25,11 +25,13 @@ const authRequestSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('iqama_login'),
     iqamaNumber: z.string().trim().min(6).max(20),
+    deviceId: z.string().trim().min(4).max(120).optional(),
     deviceInfo: z.string().trim().max(200).optional(),
   }),
   z.object({
     action: z.literal('check_driver_session'),
     sessionId: z.string().uuid(),
+    deviceId: z.string().trim().min(4).max(120).optional(),
   }),
   z.object({
     action: z.literal('refresh'),
@@ -249,6 +251,10 @@ export async function POST(request: Request) {
       if (!sess || sess.status === 'CLOSED' || sess.status === 'REJECTED') {
         return NextResponse.json({ status: sess?.status ?? 'CLOSED' });
       }
+      // Single-device lock: if session is bound to a different deviceId, revoke immediately
+      if (sess.deviceId && body.deviceId && sess.deviceId !== body.deviceId) {
+        return NextResponse.json({ status: 'CLOSED' });
+      }
       if (sess.status === 'PENDING') {
         return NextResponse.json({ status: 'PENDING', requestId: sess.id });
       }
@@ -293,15 +299,21 @@ export async function POST(request: Request) {
         );
       }
 
-      // Check if driver already has an Admin-approved active session
+      // Check if driver already has an Admin-approved active session on THIS device
       const [approvedSession] = await db
         .select()
         .from(driverSessions)
         .where(
-          and(
-            eq(driverSessions.driverId, driverRecord.id),
-            eq(driverSessions.status, 'APPROVED')
-          )
+          body.deviceId
+            ? and(
+                eq(driverSessions.driverId, driverRecord.id),
+                eq(driverSessions.status, 'APPROVED'),
+                eq(driverSessions.deviceId, body.deviceId)
+              )
+            : and(
+                eq(driverSessions.driverId, driverRecord.id),
+                eq(driverSessions.status, 'APPROVED')
+              )
         )
         .orderBy(desc(driverSessions.approvedAt))
         .limit(1);
@@ -310,15 +322,21 @@ export async function POST(request: Request) {
         return await buildApprovedDriverResponse(driverRecord, approvedSession.id);
       }
 
-      // Otherwise reuse existing PENDING request or create a new Approval Request for Admin
+      // Otherwise reuse existing PENDING request for this device or create a new Approval Request for Admin
       const [existingPending] = await db
         .select()
         .from(driverSessions)
         .where(
-          and(
-            eq(driverSessions.driverId, driverRecord.id),
-            eq(driverSessions.status, 'PENDING')
-          )
+          body.deviceId
+            ? and(
+                eq(driverSessions.driverId, driverRecord.id),
+                eq(driverSessions.status, 'PENDING'),
+                eq(driverSessions.deviceId, body.deviceId)
+              )
+            : and(
+                eq(driverSessions.driverId, driverRecord.id),
+                eq(driverSessions.status, 'PENDING')
+              )
         )
         .orderBy(desc(driverSessions.requestedAt))
         .limit(1);
@@ -333,6 +351,7 @@ export async function POST(request: Request) {
               companyId: driverRecord.companyId,
               iqamaNumber: normalizedIqama,
               status: 'PENDING',
+              deviceId: body.deviceId ?? null,
               deviceInfo: body.deviceInfo ?? 'Driver App',
             })
             .returning()

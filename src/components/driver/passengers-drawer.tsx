@@ -299,14 +299,14 @@ export function PassengersDrawer({
         <div className="flex items-center gap-3">
           <Users className="h-7 w-7 shrink-0 text-saudi-green" />
           <div>
-            <p className="text-base font-extrabold text-slate-deep">
+            <p className="text-base font-extrabold text-[#162657]">
               {passengers.length > 0
                 ? isRtl
-                  ? `${passengers.length} مسافر تیار ہیں`
-                  : `${passengers.length} Passengers Ready`
+                  ? `2 · ${passengers.length} مسافر تیار ہیں`
+                  : `2 · ${passengers.length} Passengers Ready`
                 : isRtl
-                  ? 'مسافر / معتمرین (شامل کرنے کے لیے ٹیپ کریں)'
-                  : 'Passengers (Tap to Add / Paste)'}
+                  ? '2 · پاسپورٹ یا ویزا شامل کریں'
+                  : '2 · Add passports or visas'}
             </p>
             <p className="text-xs font-bold text-slate-500">
               {isRtl ? 'فی سفر 45 مسافروں تک' : 'Up to 45 passengers per trip'}
