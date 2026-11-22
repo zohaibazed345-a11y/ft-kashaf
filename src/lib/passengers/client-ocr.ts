@@ -79,43 +79,47 @@ async function getReusableTesseractWorker(): Promise<import('tesseract.js').Work
 }
 
 /**
- * Renders up to 3 pages of a scanned PDF to canvas using pdfjs-dist and runs Tesseract OCR.
+ * Renders up to 2 pages of a scanned PDF to compressed JPEG File(s) (max 1280px, quality 0.75)
+ * so they can be sent directly to fast Groq Vision instead of slow browser Tesseract OCR.
  */
-async function runScannedPdfOcr(
+async function renderPdfPagesToJpegFiles(
   file: File,
   onProgress?: (status: string) => void
-): Promise<string> {
+): Promise<File[]> {
   try {
-    onProgress?.('Rendering scanned PDF pages...');
+    onProgress?.('Preparing scanned PDF for Groq Vision...');
     const pdfjsLib = await import('pdfjs-dist');
     pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
     const arrayBuffer = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-    const maxPages = Math.min(pdf.numPages, 3);
-    const Tesseract = await import('tesseract.js');
-    const texts: string[] = [];
+    const maxPages = Math.min(pdf.numPages, 2);
+    const jpegFiles: File[] = [];
 
     for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
-      onProgress?.(`Running OCR on PDF page ${pageNum}/${maxPages}...`);
       const page = await pdf.getPage(pageNum);
-      const viewport = page.getViewport({ scale: 2.0 });
+      const baseViewport = page.getViewport({ scale: 1.0 });
+      const scale = Math.min(1.8, 1280 / Math.max(baseViewport.width, baseViewport.height));
+      const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
       const ctx = canvas.getContext('2d');
       if (!ctx) continue;
 
       await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-      const result = await Tesseract.recognize(canvas, 'eng');
-      if (result.data.text) {
-        texts.push(result.data.text);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.75)
+      );
+      if (blob) {
+        jpegFiles.push(
+          new File([blob], `${file.name}-p${pageNum}.jpg`, { type: 'image/jpeg' })
+        );
       }
     }
-
-    return texts.join('\n');
+    return jpegFiles;
   } catch {
-    return '';
+    return [];
   }
 }
 
@@ -166,14 +170,14 @@ export async function extractPassengersFromFile(
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
   try {
-    // 1. Compress large camera photos before upload for fast Gemini extraction
+    // 1. Compress large camera photos before upload (max 1280px, JPEG 0.75) for fast Groq Vision
     let uploadFile = file;
     if (isImage) {
-      onProgress?.('Optimizing image for fast upload...');
-      uploadFile = await compressImageFile(file, 1600, 0.82);
+      onProgress?.('Compressing & uploading...');
+      uploadFile = await compressImageFile(file, 1280, 0.75);
     }
 
-    onProgress?.('Uploading & extracting...');
+    onProgress?.('Extracting with Groq AI...');
     const formData = new FormData();
     formData.append('file', uploadFile);
 
@@ -233,19 +237,44 @@ export async function extractPassengersFromFile(
       }
     }
 
-    // 3. Fallback: scanned PDF canvas OCR when server PDF text extraction returned 0 passengers
+    // 3. Scanned PDF: render pages to 1280px JPEG and send directly to fast Groq Vision!
     if (isPdf && (data.needsClientOcr || (data.passengers ?? []).length === 0)) {
-      const pdfOcrText = await runScannedPdfOcr(file, onProgress);
-      if (pdfOcrText.trim().length > 0) {
-        onProgress?.('Parsing scanned PDF...');
-        const ocrRes = await parseOcrTextViaApi(pdfOcrText);
-        if (ocrRes.passengers.length > 0) return ocrRes;
-        return {
-          ...ocrRes,
-          diagnostic:
-            data.diagnostic ??
-            `Scanned PDF OCR read ${pdfOcrText.trim().length} chars but found 0 valid passenger rows.`,
-        };
+      const pageJpegs = await renderPdfPagesToJpegFiles(file, onProgress);
+      if (pageJpegs.length > 0) {
+        onProgress?.('Extracting scanned PDF with Groq AI...');
+        const pageResults = await Promise.all(
+          pageJpegs.map((img) => {
+            const fd = new FormData();
+            fd.append('file', img);
+            return fetch('/api/v1/passengers/extract', {
+              method: 'POST',
+              headers: getAuthHeaders(),
+              body: fd,
+            })
+              .then((r) => r.json())
+              .catch(() => ({ passengers: [] }));
+          })
+        );
+        const combinedPassengers: ExtractedPassenger[] = [];
+        const combinedTrip: ExtractedTripMetadata = {};
+        for (const pr of pageResults as Array<{
+          passengers?: ExtractedPassenger[];
+          extractedTrip?: ExtractedTripMetadata;
+        }>) {
+          if (Array.isArray(pr.passengers)) {
+            combinedPassengers.push(...pr.passengers);
+          }
+          if (pr.extractedTrip) {
+            Object.assign(combinedTrip, pr.extractedTrip);
+          }
+        }
+        if (combinedPassengers.length > 0) {
+          return {
+            passengers: combinedPassengers.slice(0, 45),
+            extractedTrip: combinedTrip,
+            method: 'groq:scanned_pdf_vision',
+          };
+        }
       }
     }
 
@@ -284,40 +313,51 @@ export async function extractPassengersFromFiles(
   const methods: string[] = [];
   let lastDiagnostic: string | undefined;
 
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    onProgress?.(`Extracting file ${i + 1} of ${files.length}...`);
-    const res = await extractPassengersFromFile(file, (stepMsg) => {
-      onProgress?.(`File ${i + 1}/${files.length}: ${stepMsg}`);
-    });
+  // Process files in parallel batches of 3 for fast multi-document extraction
+  const BATCH_SIZE = 3;
+  for (let start = 0; start < files.length; start += BATCH_SIZE) {
+    const batch = files.slice(start, start + BATCH_SIZE);
+    onProgress?.(
+      files.length > 1
+        ? `Extracting files ${start + 1}-${Math.min(start + BATCH_SIZE, files.length)} of ${files.length}...`
+        : 'Compressing & extracting with Groq AI...'
+    );
 
-    if (res.method) methods.push(res.method);
-    if (res.diagnostic) lastDiagnostic = res.diagnostic;
+    const results = await Promise.all(
+      batch.map((file) => extractPassengersFromFile(file))
+    );
 
-    for (const p of res.passengers) {
-      const key = p.passportNo.trim().toUpperCase();
-      if (key && key !== '-' && seenPassports.has(key)) {
-        continue;
+    for (const res of results) {
+      if (res.method) methods.push(res.method);
+      if (res.diagnostic) lastDiagnostic = res.diagnostic;
+
+      for (const p of res.passengers) {
+        const key = p.passportNo.trim().toUpperCase();
+        if (key && key !== '-' && seenPassports.has(key)) {
+          continue;
+        }
+        if (key && key !== '-') seenPassports.add(key);
+        merged.push(p);
+        if (merged.length >= 45) break;
       }
-      if (key && key !== '-') seenPassports.add(key);
-      merged.push(p);
-      if (merged.length >= 45) break;
-    }
 
-    if (res.extractedTrip.customerName && !mergedTrip.customerName) {
-      mergedTrip.customerName = res.extractedTrip.customerName;
-    }
-    if (res.extractedTrip.originCity && !mergedTrip.originCity) {
-      mergedTrip.originCity = res.extractedTrip.originCity;
-    }
-    if (res.extractedTrip.destinationCity && !mergedTrip.destinationCity) {
-      mergedTrip.destinationCity = res.extractedTrip.destinationCity;
-    }
-    if (res.extractedTrip.tripDate && !mergedTrip.tripDate) {
-      mergedTrip.tripDate = res.extractedTrip.tripDate;
-    }
-    if (res.extractedTrip.tripTime && !mergedTrip.tripTime) {
-      mergedTrip.tripTime = res.extractedTrip.tripTime;
+      if (res.extractedTrip.customerName && !mergedTrip.customerName) {
+        mergedTrip.customerName = res.extractedTrip.customerName;
+      }
+      if (res.extractedTrip.originCity && !mergedTrip.originCity) {
+        mergedTrip.originCity = res.extractedTrip.originCity;
+      }
+      if (res.extractedTrip.destinationCity && !mergedTrip.destinationCity) {
+        mergedTrip.destinationCity = res.extractedTrip.destinationCity;
+      }
+      if (res.extractedTrip.tripDate && !mergedTrip.tripDate) {
+        mergedTrip.tripDate = res.extractedTrip.tripDate;
+      }
+      if (res.extractedTrip.tripTime && !mergedTrip.tripTime) {
+        mergedTrip.tripTime = res.extractedTrip.tripTime;
+      }
+
+      if (merged.length >= 45) break;
     }
 
     if (merged.length >= 45) break;

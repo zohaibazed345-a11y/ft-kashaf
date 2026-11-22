@@ -63,22 +63,9 @@ async function discoverAvailableGeminiFlashModels(
   }
 }
 
-const AI_EXTRACTION_PROMPT = `You are an expert Umrah & Saudi Visa / Passport transport manifest parser for FT International Services (Saudi Arabia).
-Extract all passengers (up to 45) and any trip metadata from this image or PDF (which may be a Saudi Umrah/Visit e-Visa, passport bio page, WhatsApp screenshot, or Nusuk manifest).
-If this is a single visa or single passport, return an array with exactly 1 passenger. Never invent or pad extra rows.
-Return strictly valid JSON with this exact shape:
-{
-  "passengers": [
-    { "fullName": "string", "passportNo": "string", "nationality": "string", "visaType": "UMRAH" }
-  ],
-  "extractedTrip": {
-    "customerName": "string or null",
-    "originCity": "string or null",
-    "destinationCity": "string or null",
-    "tripDate": "YYYY-MM-DD or null",
-    "tripTime": "HH:MM or null"
-  }
-}`;
+const AI_EXTRACTION_PROMPT = `Extract Umrah/Saudi Visa/Passport passengers (up to 45; if 1 visa/passport return exactly 1, never pad).
+Return ONLY valid JSON:
+{"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"UMRAH"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
 function inferMimeType(file: File): string {
   const rawType = (file.type || '').trim().toLowerCase();
@@ -339,6 +326,7 @@ async function tryGroqVisionExtraction(
       body: JSON.stringify({
         model,
         temperature: 0.1,
+        max_tokens: 1024,
         response_format: { type: 'json_object' },
         messages: [
           {
@@ -355,7 +343,7 @@ async function tryGroqVisionExtraction(
       }),
       signal:
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(10000)
+          ? AbortSignal.timeout(8500)
           : undefined,
     });
 
@@ -411,17 +399,18 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
       body: JSON.stringify({
         model,
         temperature: 0.1,
+        max_tokens: 1024,
         response_format: { type: 'json_object' },
         messages: [
           {
             role: 'user',
-            content: `${AI_EXTRACTION_PROMPT}\n\nDocument / OCR Text:\n${rawText.slice(0, 12000)}`,
+            content: `${AI_EXTRACTION_PROMPT}\n\nText:\n${rawText.slice(0, 10000)}`,
           },
         ],
       }),
       signal:
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(10000)
+          ? AbortSignal.timeout(8500)
           : undefined,
     });
 
