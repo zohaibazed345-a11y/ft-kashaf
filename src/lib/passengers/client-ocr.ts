@@ -10,6 +10,7 @@ export interface ClientExtractResult {
   passengers: ExtractedPassenger[];
   extractedTrip: ExtractedTripMetadata;
   method: string;
+  transcript?: string;
   diagnostic?: string;
   error?: string;
 }
@@ -158,26 +159,35 @@ async function parseOcrTextViaApi(
   };
 }
 
+export async function extractPassengersFromText(
+  text: string
+): Promise<ClientExtractResult> {
+  return parseOcrTextViaApi(text);
+}
+
 /**
- * Extracts passengers and trip metadata from Images/Screenshots (via client-side
- * Tesseract.js OCR) or PDF/CSV/TXT files (with automatic scanned-PDF canvas OCR fallback).
+ * Extracts passengers and trip metadata from Images/Screenshots, PDFs, or WhatsApp Voice Notes.
  */
 export async function extractPassengersFromFile(
   file: File,
   onProgress?: (status: string) => void
 ): Promise<ClientExtractResult> {
   const isImage = file.type.startsWith('image/');
+  const isAudio =
+    file.type.startsWith('audio/') ||
+    /\.(ogg|opus|m4a|mp3|wav|webm)$/i.test(file.name);
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
   try {
-    // 1. Compress large camera photos before upload (max 1280px, JPEG 0.75) for fast Groq Vision
     let uploadFile = file;
     if (isImage) {
       onProgress?.('Compressing & uploading...');
       uploadFile = await compressImageFile(file, 1280, 0.75);
     }
 
-    onProgress?.('Extracting with Groq AI...');
+    onProgress?.(
+      isAudio ? 'Transcribing voice note with Groq Whisper...' : 'Extracting with Groq AI...'
+    );
     const formData = new FormData();
     formData.append('file', uploadFile);
 
@@ -191,6 +201,7 @@ export async function extractPassengersFromFile(
       passengers?: ExtractedPassenger[];
       extractedTrip?: ExtractedTripMetadata;
       method?: string;
+      transcript?: string;
       needsClientOcr?: boolean;
       diagnostic?: string;
       error?: string;
@@ -205,11 +216,13 @@ export async function extractPassengersFromFile(
       };
     }
 
-    if ((data.passengers ?? []).length > 0) {
+    if ((data.passengers ?? []).length > 0 || isAudio) {
       return {
         passengers: data.passengers ?? [],
         extractedTrip: data.extractedTrip ?? {},
-        method: data.method ?? 'gemini_vision',
+        method: data.method ?? 'groq',
+        transcript: data.transcript,
+        diagnostic: data.diagnostic,
       };
     }
 

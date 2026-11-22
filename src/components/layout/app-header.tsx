@@ -33,13 +33,14 @@ export function AppHeader({ portalMode = 'HOME' }: AppHeaderProps) {
         <div className="flex items-center gap-3">
           <Link
             href="/"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-saudi-green text-surface-pure"
+            className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-900 shadow-sm"
           >
-            {portalMode === 'DRIVER' ? (
-              <Truck className="h-6 w-6" />
-            ) : (
-              <ShieldCheck className="h-6 w-6" />
-            )}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icons/icon-192.png"
+              alt="FT International Services"
+              className="h-12 w-12 object-cover"
+            />
           </Link>
           <div>
             <p className="text-xs font-extrabold uppercase tracking-wider text-saudi-green">

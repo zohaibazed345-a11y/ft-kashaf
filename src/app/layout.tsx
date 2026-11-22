@@ -4,9 +4,14 @@ import { AuthProvider } from '@/components/providers/auth-provider';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'FT International Services — Kashaf Transport Manifest',
+  title: 'FT Kashaf — Umrah Transport Services',
   description:
-    'Dual-deployment KSA Transport Manifest (Kashaf) platform for Web Admin Portal and Native Android APK.',
+    'FT International Services — Umrah Transport & Journey Manifest Platform for Drivers and Operations.',
+  manifest: '/manifest.json',
+  icons: {
+    icon: '/icons/icon-192.png',
+    apple: '/apple-icon.png',
+  },
 };
 
 export const viewport: Viewport = {

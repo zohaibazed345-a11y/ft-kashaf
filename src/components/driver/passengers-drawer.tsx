@@ -1,11 +1,12 @@
 'use client';
 
 import * as React from 'react';
-import { Camera, ChevronDown, ChevronUp, Plus, Trash2, Users } from 'lucide-react';
+import { Camera, ChevronDown, ChevronUp, Mic, Plus, Trash2, Users } from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
 import type { PassengerDraftRow } from '@/lib/driver/wizard-draft';
 import {
   extractPassengersFromFiles,
+  extractPassengersFromText,
 } from '@/lib/passengers/client-ocr';
 import type { ExtractedTripMetadata } from '@/lib/passengers/extractor';
 
@@ -91,11 +92,43 @@ export function PassengersDrawer({
     e.target.value = '';
   };
 
-  const handleBulkImport = () => {
-    const imported = parsePassengersBulkText(bulkText);
-    if (imported.length === 0) return;
-    onChange([...passengers, ...imported].slice(0, 45));
-    setBulkText('');
+  const handleBulkImport = async () => {
+    const trimmed = bulkText.trim();
+    if (!trimmed) return;
+    setExtracting(true);
+    setExtractStatus(
+      isRtl ? 'جاري استخراج النص عبر الذكاء الاصطناعي...' : 'Extracting WhatsApp text with Groq AI...'
+    );
+    const aiRes = await extractPassengersFromText(trimmed);
+    setExtracting(false);
+
+    if (aiRes.passengers.length > 0) {
+      onChange([...passengers, ...aiRes.passengers].slice(0, 45));
+      if (onTripMetadataDetected && Object.keys(aiRes.extractedTrip).length > 0) {
+        onTripMetadataDetected(aiRes.extractedTrip);
+      }
+      setExtractStatus(
+        isRtl
+          ? `تم استخراج ${aiRes.passengers.length} راكب من نص واتساب!`
+          : `Extracted ${aiRes.passengers.length} passenger(s) from WhatsApp text!`
+      );
+      setBulkText('');
+      return;
+    }
+
+    const imported = parsePassengersBulkText(trimmed);
+    if (imported.length > 0) {
+      onChange([...passengers, ...imported].slice(0, 45));
+      setExtractStatus(
+        isRtl ? `تمت إضافة ${imported.length} راكب.` : `Added ${imported.length} passenger(s).`
+      );
+      setBulkText('');
+    } else {
+      setExtractStatus(
+        aiRes.diagnostic ??
+          (isRtl ? 'لم يتم العثور على ركاب في النص.' : 'No passengers detected in text.')
+      );
+    }
   };
 
   const handleAddSingle = () => {
@@ -158,16 +191,18 @@ export function PassengersDrawer({
 
       {open && (
         <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
-          {/* Smart Upload Screenshot / Image / PDF (Zero API Key OCR) */}
-          <div className="rounded-xl border-2 border-dashed border-saudi-green bg-saudi-green-light/40 p-3">
+          {/* Smart Upload: Images/PDFs + WhatsApp Voice Note */}
+          <div className="grid gap-2 sm:grid-cols-2">
             <label className="flex min-h-[54px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-saudi-green px-4 text-sm font-black text-white">
-              <Camera className="h-5 w-5" />
+              <Camera className="h-5 w-5 shrink-0" />
               <span>
                 {extracting
-                  ? extractStatus || (isRtl ? 'جاري الاستخراج...' : 'Extracting...')
+                  ? isRtl
+                    ? 'جاري الاستخراج...'
+                    : 'Extracting...'
                   : isRtl
-                    ? 'رفع صورة / لقطة شاشة / PDF للركاب'
-                    : 'Upload Screenshot / Image / PDF'}
+                    ? 'صور / لقطات / PDF'
+                    : 'Images / PDFs'}
               </span>
               <input
                 type="file"
@@ -178,12 +213,26 @@ export function PassengersDrawer({
                 className="hidden"
               />
             </label>
-            {extractStatus && !extracting && (
-              <p className="mt-2 text-center text-xs font-extrabold text-saudi-green-dark">
-                {extractStatus}
-              </p>
-            )}
+
+            <label className="flex min-h-[54px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-black text-white">
+              <Mic className="h-5 w-5 shrink-0" />
+              <span>
+                {isRtl ? 'رسالة صوتية (واتساب)' : 'Voice Note (Audio)'}
+              </span>
+              <input
+                type="file"
+                accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm"
+                disabled={extracting}
+                onChange={(e) => void handleFileUpload(e)}
+                className="hidden"
+              />
+            </label>
           </div>
+          {extractStatus && (
+            <p className="text-center text-xs font-extrabold text-saudi-green-dark">
+              {extractStatus}
+            </p>
+          )}
 
           {/* Quick Paste Box */}
           <div>
@@ -201,10 +250,11 @@ export function PassengersDrawer({
             />
             <button
               type="button"
-              onClick={handleBulkImport}
-              className="mt-2 min-h-[48px] w-full rounded-xl bg-slate-800 px-4 text-sm font-extrabold text-white"
+              disabled={extracting}
+              onClick={() => void handleBulkImport()}
+              className="mt-2 min-h-[48px] w-full rounded-xl bg-slate-800 px-4 text-sm font-extrabold text-white disabled:opacity-60"
             >
-              {isRtl ? 'استيراد القائمة' : 'Import Pasted Lines'}
+              {isRtl ? 'استخراج من رسالة واتساب (AI)' : 'Extract WhatsApp Text (AI)'}
             </button>
           </div>
 

@@ -14,7 +14,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { DEFAULT_INSPECTION_CHECKLIST } from '@/db/schema';
-import { AppHeader } from '@/components/layout/app-header';
+import { FtPreloader } from '@/components/common/ft-preloader';
+import { LanguageSwitcher } from '@/components/ui/language-switcher';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useLanguage } from '@/components/providers/language-provider';
 import { LiveGpsBar } from '@/components/driver/live-gps-bar';
@@ -420,12 +421,43 @@ export default function DriverMinimalPage() {
 
   return (
     <div dir={dir} className="min-h-screen bg-surface-muted text-slate-deep">
-      <AppHeader portalMode="DRIVER" />
+      {/* Minimal Clutter-Free Driver Top Bar (No Admin/Home links) */}
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-surface-pure/95 px-4 py-2.5 backdrop-blur">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icons/icon-192.png"
+              alt="FT"
+              className="h-9 w-9 rounded-xl shadow-sm"
+            />
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                title={isOnline ? 'Online' : 'Offline'}
+              />
+              <span className="text-sm font-black text-slate-deep">FT Kashaf</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
+            {mounted && isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-slate-300 bg-surface-pure px-3 text-xs font-extrabold text-slate-700"
+              >
+                <LogOut className="h-4 w-4 text-red-600" />
+                <span>{isRtl ? 'تبديل PIN' : 'Switch PIN'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
 
       {!mounted || isLoading ? (
-        <div className="p-10 text-center text-lg font-bold text-slate-600">
-          Loading...
-        </div>
+        <FtPreloader label={isRtl ? 'جاري التحميل...' : 'Loading FT Kashaf...'} />
       ) : !isAuthenticated ? (
         <PinLoginScreen />
       ) : (

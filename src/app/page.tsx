@@ -1,6 +1,9 @@
 'use client';
 
+import * as React from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Capacitor } from '@capacitor/core';
 import {
   CheckCircle2,
   Cloud,
@@ -15,8 +18,15 @@ import { useLanguage } from '@/components/providers/language-provider';
 import { useAuth } from '@/components/providers/auth-provider';
 
 export default function HomePage() {
+  const router = useRouter();
   const { t, dir } = useLanguage();
   const { isAuthenticated } = useAuth();
+
+  React.useEffect(() => {
+    if (Capacitor.isNativePlatform()) {
+      router.replace('/driver');
+    }
+  }, [router]);
 
   const capabilities = [
     {
