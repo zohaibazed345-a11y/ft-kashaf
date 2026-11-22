@@ -318,6 +318,147 @@ async function tryGeminiExtraction(
   };
 }
 
+async function tryGroqVisionExtraction(
+  base64Data: string,
+  mimeType: string
+): Promise<{
+  result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
+  diagnostic?: string;
+}> {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!groqKey || !mimeType.startsWith('image/')) return { result: null };
+
+  const model = 'meta-llama/llama-4-scout-17b-16e-instruct';
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: AI_EXTRACTION_PROMPT },
+              {
+                type: 'image_url',
+                image_url: { url: `data:${mimeType};base64,${base64Data}` },
+              },
+            ],
+          },
+        ],
+      }),
+      signal:
+        typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+          ? AbortSignal.timeout(10000)
+          : undefined,
+    });
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      return {
+        result: null,
+        diagnostic: `Groq vision ${res.status}: ${errBody.error?.message ?? 'request failed'}`,
+      };
+    }
+
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = json.choices?.[0]?.message?.content;
+    if (!content) {
+      return { result: null, diagnostic: 'Groq vision returned empty response' };
+    }
+
+    const sanitized = sanitizeAiResult(parseJsonSafely(content));
+    return {
+      result: sanitized,
+      diagnostic:
+        sanitized.passengers.length === 0
+          ? 'Groq vision returned 0 passengers'
+          : undefined,
+    };
+  } catch (err: unknown) {
+    return {
+      result: null,
+      diagnostic: `Groq vision error: ${err instanceof Error ? err.message : 'timeout/network'}`,
+    };
+  }
+}
+
+async function tryGroqTextExtraction(rawText: string): Promise<{
+  result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
+  diagnostic?: string;
+}> {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!groqKey || rawText.trim().length < 15) return { result: null };
+
+  const model = 'llama-3.3-70b-versatile';
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'user',
+            content: `${AI_EXTRACTION_PROMPT}\n\nDocument / OCR Text:\n${rawText.slice(0, 12000)}`,
+          },
+        ],
+      }),
+      signal:
+        typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+          ? AbortSignal.timeout(10000)
+          : undefined,
+    });
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      return {
+        result: null,
+        diagnostic: `Groq text ${res.status}: ${errBody.error?.message ?? 'request failed'}`,
+      };
+    }
+
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = json.choices?.[0]?.message?.content;
+    if (!content) {
+      return { result: null, diagnostic: 'Groq text returned empty response' };
+    }
+
+    const sanitized = sanitizeAiResult(parseJsonSafely(content));
+    return {
+      result: sanitized,
+      diagnostic:
+        sanitized.passengers.length === 0
+          ? 'Groq text returned 0 passengers'
+          : undefined,
+    };
+  } catch (err: unknown) {
+    return {
+      result: null,
+      diagnostic: `Groq text error: ${err instanceof Error ? err.message : 'timeout/network'}`,
+    };
+  }
+}
+
 async function tryOpenAiExtraction(
   base64Data: string,
   mimeType: string
@@ -366,21 +507,41 @@ export async function POST(request: Request) {
   try {
     assertRole(getSessionFromRequest(request), ['ADMIN', 'DRIVER']);
 
+    const hasGroqKey = Boolean(process.env.GROQ_API_KEY?.trim());
     const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
     const formData = await request.formData();
     const file = formData.get('file');
     const ocrText = formData.get('ocrText');
 
     if (typeof ocrText === 'string' && ocrText.trim().length > 0 && !(file instanceof File)) {
+      const groqOcr = await tryGroqTextExtraction(ocrText);
+      if (groqOcr.result && groqOcr.result.passengers.length > 0) {
+        return NextResponse.json({
+          ok: true,
+          passengers: groqOcr.result.passengers,
+          extractedTrip: groqOcr.result.extractedTrip,
+          method: 'groq:llama-3.3-70b-versatile',
+          debug: {
+            method: 'groq:llama-3.3-70b-versatile',
+            hasGroqKey,
+            hasGeminiKey,
+            ocrTextLength: ocrText.trim().length,
+          },
+        });
+      }
+
       const parsed = parsePassengersAndTripFromText(ocrText);
       return NextResponse.json({
         ok: true,
         passengers: parsed.passengers,
         extractedTrip: parsed.extractedTrip,
         method: 'ocr_text_parser',
+        diagnostic: groqOcr.diagnostic,
         debug: {
           method: 'ocr_text_parser',
+          hasGroqKey,
           hasGeminiKey,
+          groqStatus: groqOcr.diagnostic,
           ocrTextLength: ocrText.trim().length,
         },
       });
@@ -415,7 +576,49 @@ export async function POST(request: Request) {
     const buffer = Buffer.from(arrayBuffer);
     const base64Data = buffer.toString('base64');
 
-    // 1. Try Gemini Vision / Multimodal PDF extraction if GEMINI_API_KEY is configured
+    let groqDiagnostic: string | undefined;
+
+    // 1. Primary: Fast Groq extraction (Vision for images, Text LLM for clean PDF/CSV/TXT)
+    if (mimeType.startsWith('image/')) {
+      const groqVision = await tryGroqVisionExtraction(base64Data, mimeType);
+      groqDiagnostic = groqVision.diagnostic;
+      if (groqVision.result && groqVision.result.passengers.length > 0) {
+        return NextResponse.json({
+          ok: true,
+          passengers: groqVision.result.passengers,
+          extractedTrip: groqVision.result.extractedTrip,
+          method: 'groq:llama-4-scout-17b-16e-instruct',
+        });
+      }
+    } else if (mimeType === 'application/pdf') {
+      const pdfText = extractTextFromPdfBuffer(buffer);
+      if (pdfText.trim().length >= 20) {
+        const groqPdf = await tryGroqTextExtraction(pdfText);
+        groqDiagnostic = groqPdf.diagnostic;
+        if (groqPdf.result && groqPdf.result.passengers.length > 0) {
+          return NextResponse.json({
+            ok: true,
+            passengers: groqPdf.result.passengers,
+            extractedTrip: groqPdf.result.extractedTrip,
+            method: 'groq:llama-3.3-70b-versatile',
+          });
+        }
+      }
+    } else if (mimeType === 'text/plain' || mimeType === 'text/csv') {
+      const rawText = buffer.toString('utf8');
+      const groqTxt = await tryGroqTextExtraction(rawText);
+      groqDiagnostic = groqTxt.diagnostic;
+      if (groqTxt.result && groqTxt.result.passengers.length > 0) {
+        return NextResponse.json({
+          ok: true,
+          passengers: groqTxt.result.passengers,
+          extractedTrip: groqTxt.result.extractedTrip,
+          method: 'groq:llama-3.3-70b-versatile',
+        });
+      }
+    }
+
+    // 2. Fallback: Gemini Vision / Multimodal PDF extraction if GEMINI_API_KEY is configured
     const geminiAttempt = await tryGeminiExtraction(base64Data, mimeType);
     if (geminiAttempt.result && geminiAttempt.result.passengers.length > 0) {
       return NextResponse.json({
@@ -426,7 +629,7 @@ export async function POST(request: Request) {
       });
     }
 
-    // 2. Try OpenAI Vision if configured (for images)
+    // 3. Fallback: OpenAI Vision if configured (for images)
     const openAiResult = await tryOpenAiExtraction(base64Data, mimeType);
     if (openAiResult && openAiResult.passengers.length > 0) {
       return NextResponse.json({
@@ -436,6 +639,13 @@ export async function POST(request: Request) {
         method: 'openai_vision',
       });
     }
+
+    const combinedDiagnostic =
+      groqDiagnostic ??
+      geminiAttempt.diagnostic ??
+      (!hasGroqKey && !hasGeminiKey
+        ? 'Neither GROQ_API_KEY nor GEMINI_API_KEY is set on server.'
+        : undefined);
 
     // 3. Built-in deterministic fallback parser (PDF text / CSV / TXT / client OCR text)
     let fallbackText = '';
@@ -457,13 +667,12 @@ export async function POST(request: Request) {
         extractedTrip: {},
         method: 'no_ai_key_for_image',
         diagnostic:
-          geminiAttempt.diagnostic ??
-          (hasGeminiKey
-            ? 'Gemini returned 0 passengers for this image.'
-            : 'GEMINI_API_KEY is not set in Vercel/server environment.'),
+          combinedDiagnostic ?? 'No passengers extracted for this image.',
         debug: {
           method: 'no_ai_key_for_image',
+          hasGroqKey,
           hasGeminiKey,
+          groqStatus: groqDiagnostic ?? 'none',
           geminiStatus: geminiAttempt.diagnostic ?? 'empty_result',
           ocrTextLength: 0,
         },
@@ -479,13 +688,13 @@ export async function POST(request: Request) {
         method: 'pdf_needs_ocr',
         needsClientOcr: true,
         diagnostic:
-          geminiAttempt.diagnostic ??
-          (hasGeminiKey
-            ? 'Gemini returned 0 passengers for this PDF; trying on-device OCR.'
-            : 'GEMINI_API_KEY is not set in Vercel/server environment; trying on-device OCR.'),
+          combinedDiagnostic ??
+          'Scanned PDF detected; running on-device OCR.',
         debug: {
           method: 'pdf_needs_ocr',
+          hasGroqKey,
           hasGeminiKey,
+          groqStatus: groqDiagnostic ?? 'none',
           geminiStatus: geminiAttempt.diagnostic ?? 'empty_result',
           ocrTextLength: fallbackText.length,
         },
@@ -497,10 +706,12 @@ export async function POST(request: Request) {
       passengers: parsed.passengers,
       extractedTrip: parsed.extractedTrip,
       method,
-      diagnostic: geminiAttempt.diagnostic,
+      diagnostic: combinedDiagnostic,
       debug: {
         method,
+        hasGroqKey,
         hasGeminiKey,
+        groqStatus: groqDiagnostic ?? 'ok',
         geminiStatus: geminiAttempt.diagnostic ?? 'ok',
         ocrTextLength: fallbackText.length,
       },
