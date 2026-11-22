@@ -17,15 +17,6 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
   'text/plain',
   'text/csv',
-  'audio/ogg',
-  'audio/opus',
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/mp4',
-  'audio/m4a',
-  'audio/x-m4a',
-  'audio/wav',
-  'audio/webm',
 ]);
 
 const GEMINI_CANDIDATE_MODELS = [
@@ -613,46 +604,10 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            'Unsupported file type. Upload JPEG, PNG, WebP, PDF, CSV, TXT, or WhatsApp Voice (OGG/M4A/MP3/WAV).',
+            'Unsupported file type. Upload JPEG, PNG, WebP, PDF, CSV, or TXT.',
         },
         { status: 415 }
       );
-    }
-
-    // 0. Audio / WhatsApp Voice Note -> Groq Whisper -> Groq Llama extraction
-    if (mimeType.startsWith('audio/')) {
-      const whisper = await tryGroqWhisperTranscription(file);
-      if (!whisper.transcript) {
-        return NextResponse.json({
-          ok: true,
-          passengers: [],
-          extractedTrip: {},
-          transcript: '',
-          method: 'groq:whisper_failed',
-          diagnostic: whisper.diagnostic,
-        });
-      }
-
-      const groqFromVoice = await tryGroqTextExtraction(whisper.transcript);
-      if (groqFromVoice.result && groqFromVoice.result.passengers.length > 0) {
-        return NextResponse.json({
-          ok: true,
-          passengers: groqFromVoice.result.passengers,
-          extractedTrip: groqFromVoice.result.extractedTrip,
-          transcript: whisper.transcript,
-          method: 'groq:whisper+llama',
-        });
-      }
-
-      const fallbackParsed = parsePassengersAndTripFromText(whisper.transcript);
-      return NextResponse.json({
-        ok: true,
-        passengers: fallbackParsed.passengers,
-        extractedTrip: fallbackParsed.extractedTrip,
-        transcript: whisper.transcript,
-        method: 'groq:whisper+regex',
-        diagnostic: groqFromVoice.diagnostic,
-      });
     }
 
     const arrayBuffer = await file.arrayBuffer();

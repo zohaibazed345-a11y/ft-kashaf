@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { Camera, ChevronDown, ChevronUp, Mic, Plus, Trash2, Users } from 'lucide-react';
+import { Camera, ChevronDown, ChevronUp, Plus, Trash2, Users } from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
 import type { PassengerDraftRow } from '@/lib/driver/wizard-draft';
 import {
@@ -265,9 +265,9 @@ export function PassengersDrawer({
 
       {open && (
         <div className="mt-4 space-y-4 border-t border-slate-200 pt-4">
-          {/* Smart Upload: Images/PDFs + WhatsApp Voice Note */}
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="flex min-h-[54px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-saudi-green px-4 text-sm font-black text-white">
+          {/* Smart Upload: Multi-File Images & PDFs */}
+          <div>
+            <label className="flex min-h-[54px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-saudi-green px-4 text-sm font-black text-white">
               <Camera className="h-5 w-5 shrink-0" />
               <span>
                 {extracting
@@ -275,27 +275,13 @@ export function PassengersDrawer({
                     ? 'جاري الاستخراج...'
                     : 'Extracting...'
                   : isRtl
-                    ? 'صور / لقطات / PDF'
-                    : 'Images / PDFs'}
+                    ? 'رفع صور / لقطات شاشة / PDF'
+                    : 'Upload Images / Screenshots / PDFs'}
               </span>
               <input
                 type="file"
                 multiple
                 accept="image/*,application/pdf,.csv,.txt"
-                disabled={extracting}
-                onChange={(e) => void handleFileUpload(e)}
-                className="hidden"
-              />
-            </label>
-
-            <label className="flex min-h-[54px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-black text-white">
-              <Mic className="h-5 w-5 shrink-0" />
-              <span>
-                {isRtl ? 'رسالة صوتية (واتساب)' : 'Voice Note (Audio)'}
-              </span>
-              <input
-                type="file"
-                accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm"
                 disabled={extracting}
                 onChange={(e) => void handleFileUpload(e)}
                 className="hidden"

@@ -23,6 +23,10 @@ const authRequestSchema = z.discriminatedUnion('action', [
     mobileNumber: z.string().trim().optional(),
   }),
   z.object({
+    action: z.literal('iqama_login'),
+    iqamaNumber: z.string().trim().min(6).max(20),
+  }),
+  z.object({
     action: z.literal('refresh'),
     refreshToken: z.string().min(10).optional(),
   }),
@@ -139,6 +143,109 @@ export async function POST(request: Request) {
       maxAge: OFFLINE_SESSION_TTL_SECONDS,
     });
     return response;
+  }
+
+  // action === 'iqama_login' — persistent driver Iqama sign-in (365-day session)
+  if (body.action === 'iqama_login') {
+    if (!process.env.POSTGRES_URL) {
+      return NextResponse.json(
+        { error: 'Database is not configured for authentication.' },
+        { status: 503 }
+      );
+    }
+
+    try {
+      const normalizedIqama = body.iqamaNumber.trim();
+      const [driverRecord] = await db
+        .select()
+        .from(drivers)
+        .where(eq(drivers.identityNumber, normalizedIqama))
+        .limit(1);
+
+      if (!driverRecord) {
+        return NextResponse.json(
+          { error: 'Iqama number not found in fleet registry' },
+          { status: 401 }
+        );
+      }
+
+      const [userRecord] = await db
+        .select()
+        .from(appUsers)
+        .where(eq(appUsers.driverId, driverRecord.id))
+        .limit(1);
+
+      const [assignedVehicle] = driverRecord.assignedVehicleId
+        ? await db
+            .select()
+            .from(vehicles)
+            .where(eq(vehicles.id, driverRecord.assignedVehicleId))
+            .limit(1)
+        : [];
+
+      const bundle = createSessionBundle({
+        userId: userRecord?.id ?? driverRecord.id,
+        companyId: driverRecord.companyId,
+        driverId: driverRecord.id,
+        email:
+          userRecord?.email ?? `iqama-${normalizedIqama}@ftinternational.sa`,
+        role: 'DRIVER',
+      });
+
+      // Extend offline expiry to 365 days so drivers stay persistently logged in
+      const persistentExpiry = new Date(
+        Date.now() + 365 * 24 * 60 * 60 * 1000
+      ).toISOString();
+
+      const response = NextResponse.json({
+        ...bundle,
+        offlineExpiresAt: persistentExpiry,
+        driverProfile: {
+          id: driverRecord.id,
+          fullNameEn: driverRecord.fullNameEn,
+          fullNameAr: driverRecord.fullNameAr,
+          mobileNumber: driverRecord.mobileNumber,
+          identityNumber: driverRecord.identityNumber,
+          identityType: driverRecord.identityType,
+          nationality: driverRecord.nationality,
+          licenseNumber: driverRecord.licenseNumber,
+          driverPin: driverRecord.driverPin,
+          driverCardNumber: driverRecord.driverCardNumber,
+          operatingCardNumber:
+            driverRecord.operatingCardNumber ??
+            assignedVehicle?.operatingCardNumber ??
+            null,
+          assignedVehicleId: driverRecord.assignedVehicleId,
+        },
+        assignedVehicle: assignedVehicle
+          ? {
+              id: assignedVehicle.id,
+              plateNumberEn: assignedVehicle.plateNumberEn,
+              plateNumberAr: assignedVehicle.plateNumberAr,
+              vehicleModel: assignedVehicle.vehicleModel,
+              vehicleType: assignedVehicle.vehicleType,
+              seatCapacity: assignedVehicle.seatCapacity,
+              operatingCardNumber: assignedVehicle.operatingCardNumber,
+              chassisNumber: assignedVehicle.chassisNumber,
+              sequenceNumber: assignedVehicle.sequenceNumber,
+            }
+          : null,
+      });
+
+      response.cookies.set(SESSION_COOKIE_NAME, bundle.refreshToken, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 365 * 24 * 60 * 60,
+      });
+      return response;
+    } catch {
+      return NextResponse.json(
+        { error: 'Driver Iqama authentication unavailable' },
+        { status: 500 }
+      );
+    }
   }
 
   // action === 'pin_login' — quick driver numeric PIN sign-in

@@ -56,6 +56,7 @@ interface AuthContextValue {
   isLoading: boolean;
   login: (email: string, password: string) => Promise<LoginResult>;
   pinLogin: (pin: string) => Promise<LoginResult>;
+  iqamaLogin: (iqamaNumber: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   hasRole: (allowed: readonly UserRole[]) => boolean;
 }
@@ -197,6 +198,66 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const iqamaLogin = React.useCallback(async (iqamaNumber: string): Promise<LoginResult> => {
+    try {
+      const res = await fetch('/api/v1/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'iqama_login', iqamaNumber: iqamaNumber.trim() }),
+      });
+
+      const data = (await res.json()) as {
+        error?: string;
+        user?: AuthUser;
+        accessToken?: string;
+        refreshToken?: string;
+        offlineExpiresAt?: string;
+        driverProfile?: CachedDriverProfile | null;
+        assignedVehicle?: CachedAssignedVehicle | null;
+      };
+
+      if (
+        !res.ok ||
+        !data.user ||
+        !data.accessToken ||
+        !data.refreshToken ||
+        !data.offlineExpiresAt
+      ) {
+        return { ok: false, error: data.error ?? 'Iqama number not found' };
+      }
+
+      const stored: StoredAuthSession = {
+        user: data.user,
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+        offlineExpiresAt: data.offlineExpiresAt,
+        savedAt: new Date().toISOString(),
+      };
+
+      saveOfflineAuthSession(stored);
+      setSession(stored);
+      setDriverProfile(data.driverProfile ?? null);
+      setAssignedVehicle(data.assignedVehicle ?? null);
+      try {
+        window.localStorage.setItem(
+          DRIVER_PROFILE_STORAGE_KEY,
+          JSON.stringify({
+            driverProfile: data.driverProfile ?? null,
+            assignedVehicle: data.assignedVehicle ?? null,
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: 'Network unavailable. Connect once to sign in with your Iqama number.',
+      };
+    }
+  }, []);
+
   const logout = React.useCallback(async () => {
     clearOfflineAuthSession();
     setSession(null);
@@ -242,6 +303,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isLoading,
       login,
       pinLogin,
+      iqamaLogin,
       logout,
       hasRole,
     }),
@@ -255,6 +317,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isLoading,
       login,
       pinLogin,
+      iqamaLogin,
       logout,
       hasRole,
     ]

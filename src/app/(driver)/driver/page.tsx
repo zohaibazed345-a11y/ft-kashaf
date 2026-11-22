@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Download,
   FileCheck2,
-  LogOut,
   MapPin,
   RotateCcw,
   Send,
@@ -18,7 +17,6 @@ import { FtPreloader } from '@/components/common/ft-preloader';
 import { LanguageSwitcher } from '@/components/ui/language-switcher';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useLanguage } from '@/components/providers/language-provider';
-import { LiveGpsBar } from '@/components/driver/live-gps-bar';
 import { PinLoginScreen } from '@/components/driver/pin-login-screen';
 import { InspectionDrawer } from '@/components/driver/inspection-drawer';
 import { PassengersDrawer } from '@/components/driver/passengers-drawer';
@@ -93,7 +91,6 @@ export default function DriverMinimalPage() {
     assignedVehicle,
     isAuthenticated,
     isLoading,
-    logout,
   } = useAuth();
   const { dir, isRtl, t } = useLanguage();
   const { isOnline } = useOfflineStatus();
@@ -442,16 +439,6 @@ export default function DriverMinimalPage() {
 
           <div className="flex items-center gap-2">
             <LanguageSwitcher />
-            {mounted && isAuthenticated && (
-              <button
-                type="button"
-                onClick={() => void logout()}
-                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-slate-300 bg-surface-pure px-3 text-xs font-extrabold text-slate-700"
-              >
-                <LogOut className="h-4 w-4 text-red-600" />
-                <span>{isRtl ? 'تبديل PIN' : 'Switch PIN'}</span>
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -462,42 +449,23 @@ export default function DriverMinimalPage() {
         <PinLoginScreen />
       ) : (
         <main className="mx-auto max-w-2xl space-y-4 px-4 py-5 pb-12">
-          {/* Top Auto-Filled Driver & Vehicle Banner */}
+          {/* Top Auto-Filled Driver & Vehicle Banner (No Logout / No Visible GPS Bar) */}
           <section className="rounded-2xl border-2 border-saudi-green bg-surface-pure p-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-saudi-green text-surface-pure">
-                  <Bus className="h-7 w-7" />
-                </div>
-                <div>
-                  <h1 className="text-lg font-black text-slate-deep">
-                    {isRtl
-                      ? draft.driverNameAr || draft.driverNameEn || user?.email
-                      : draft.driverNameEn || user?.email}
-                  </h1>
-                  <p className="text-sm font-extrabold text-saudi-green-dark">
-                    {draft.plateNumberEn || '6845-STA'} •{' '}
-                    {draft.vehicleModel || 'Hyundai Staria'}
-                  </p>
-                </div>
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-saudi-green text-surface-pure">
+                <Bus className="h-7 w-7" />
               </div>
-              <button
-                type="button"
-                onClick={() => void logout()}
-                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-slate-300 px-3 text-xs font-extrabold text-slate-700"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>{isRtl ? 'خروج' : 'Switch PIN'}</span>
-              </button>
-            </div>
-
-            {/* Silent Background Live GPS Pill */}
-            <div className="mt-3">
-              <LiveGpsBar
-                manifestId={draft.id}
-                vehicleId={draft.vehicleId}
-                onGpsCaptured={(stamp) => updateDraft({ gpsStamp: stamp })}
-              />
+              <div>
+                <h1 className="text-lg font-black text-slate-deep">
+                  {isRtl
+                    ? draft.driverNameAr || draft.driverNameEn || user?.email
+                    : draft.driverNameEn || user?.email}
+                </h1>
+                <p className="text-sm font-extrabold text-saudi-green-dark">
+                  {draft.plateNumberEn || '6845-STA'} •{' '}
+                  {draft.vehicleModel || 'Hyundai Staria'}
+                </p>
+              </div>
             </div>
           </section>
 

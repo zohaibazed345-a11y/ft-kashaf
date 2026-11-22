@@ -63,16 +63,20 @@ export async function captureSingleManifestPoint(
 ): Promise<GpsPositionSample> {
   const sample = await getCurrentGpsPosition();
 
-  await recordOfflineGpsBreadcrumb({
-    driverId: context.driverId,
-    vehicleId: context.vehicleId,
-    manifestId: context.manifestId,
-    latitude: sample.latitude,
-    longitude: sample.longitude,
-    speedKmh: sample.speedKmh,
-    heading: sample.heading,
-    recordedAt: sample.recordedAt,
-  });
+  try {
+    await recordOfflineGpsBreadcrumb({
+      driverId: context.driverId,
+      vehicleId: context.vehicleId,
+      manifestId: context.manifestId,
+      latitude: sample.latitude,
+      longitude: sample.longitude,
+      speedKmh: sample.speedKmh,
+      heading: sample.heading,
+      recordedAt: sample.recordedAt,
+    });
+  } catch {
+    // Non-blocking: return captured GPS sample even if IndexedDB write fails
+  }
 
   return sample;
 }

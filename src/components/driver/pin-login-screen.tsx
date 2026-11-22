@@ -1,86 +1,70 @@
 'use client';
 
 import * as React from 'react';
-import { AlertCircle, KeyRound, Play } from 'lucide-react';
+import { AlertCircle, IdCard, Play } from 'lucide-react';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useLanguage } from '@/components/providers/language-provider';
 
-const QUICK_PINS = ['1', '2', '3', '4', '5'] as const;
-
 export function PinLoginScreen() {
-  const { pinLogin } = useAuth();
+  const { iqamaLogin } = useAuth();
   const { isRtl } = useLanguage();
-  const [pin, setPin] = React.useState('');
+  const [iqamaNumber, setIqamaNumber] = React.useState('');
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const handleSubmit = async (targetPin?: string) => {
-    const value = (targetPin ?? pin).trim();
-    if (!value) {
-      setError(isRtl ? 'يرجى اختيار أو إدخال رقم السائق (PIN)' : 'Please tap or enter your Driver PIN');
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const value = iqamaNumber.trim();
+    if (value.length < 6) {
+      setError(
+        isRtl
+          ? 'يرجى إدخال رقم الإقامة الصحيح'
+          : 'Please enter your valid Iqama number'
+      );
       return;
     }
     setLoading(true);
     setError(null);
-    const result = await pinLogin(value);
+    const result = await iqamaLogin(value);
     setLoading(false);
     if (!result.ok) {
-      setError(result.error ?? (isRtl ? 'رقم PIN غير صحيح' : 'Invalid Driver PIN'));
+      setError(
+        result.error ??
+          (isRtl ? 'رقم الإقامة غير مسجل في الأسطول' : 'Iqama number not found in fleet')
+      );
     }
   };
 
   return (
-    <div className="mx-auto max-w-md space-y-6 px-4 py-8">
-      <div className="rounded-3xl border-2 border-saudi-green bg-surface-pure p-6 text-center shadow-sm">
+    <div className="mx-auto max-w-md space-y-6 px-4 py-10">
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="rounded-3xl border-2 border-saudi-green bg-surface-pure p-6 text-center shadow-sm"
+      >
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-saudi-green text-surface-pure">
-          <KeyRound className="h-9 w-9" />
+          <IdCard className="h-9 w-9" />
         </div>
         <h1 className="mt-4 text-2xl font-extrabold text-slate-deep">
-          {isRtl ? 'دخول السائق السريع' : 'Driver Quick PIN Login'}
+          {isRtl ? 'دخول السائق برقم الإقامة' : 'Driver Iqama Sign In'}
         </h1>
-        <p className="mt-1 text-base font-semibold text-slate-600">
+        <p className="mt-1 text-sm font-semibold text-slate-600">
           {isRtl
-            ? 'اضغط رقمك (١–٥) ثم ابدأ'
-            : 'Tap your PIN (1–5) and press Start'}
+            ? 'أدخل رقم الإقامة مرة واحدة للبدء والبقاء متصلاً بشكل دائم'
+            : 'Enter your Iqama number once to sign in persistently'}
         </p>
 
-        {/* Oversized 1-5 Quick PIN Buttons */}
-        <div className="mt-6 grid grid-cols-5 gap-2.5">
-          {QUICK_PINS.map((num) => {
-            const active = pin === num;
-            return (
-              <button
-                key={num}
-                type="button"
-                disabled={loading}
-                onClick={() => {
-                  setPin(num);
-                  setError(null);
-                }}
-                className={`min-h-[68px] rounded-2xl border-2 text-2xl font-black transition-all ${
-                  active
-                    ? 'scale-105 border-saudi-green bg-saudi-green text-surface-pure shadow-md'
-                    : 'border-slate-300 bg-surface-muted text-slate-deep hover:border-saudi-green'
-                }`}
-              >
-                {num}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Custom PIN Input */}
-        <div className="mt-4">
+        <div className="mt-6">
           <input
             type="text"
             inputMode="numeric"
-            value={pin}
+            autoComplete="off"
+            value={iqamaNumber}
             onChange={(e) => {
-              setPin(e.target.value);
+              setIqamaNumber(e.target.value.replace(/[^0-9]/g, ''));
               setError(null);
             }}
-            placeholder={isRtl ? 'أو أدخل رقم PIN مخصص' : 'Or enter custom PIN'}
-            className="min-h-[58px] w-full rounded-2xl border-2 border-slate-300 bg-surface-pure px-4 text-center text-xl font-extrabold tracking-widest text-slate-deep focus:border-saudi-green focus:outline-none"
+            placeholder={isRtl ? 'مثال: 2500000001' : 'e.g. 2500000001'}
+            className="min-h-[64px] w-full rounded-2xl border-2 border-slate-300 bg-surface-pure px-4 text-center text-2xl font-extrabold tracking-widest text-slate-deep focus:border-saudi-green focus:outline-none"
           />
         </div>
 
@@ -94,11 +78,9 @@ export function PinLoginScreen() {
           </p>
         )}
 
-        {/* Huge Start Button */}
         <button
-          type="button"
+          type="submit"
           disabled={loading}
-          onClick={() => void handleSubmit()}
           className="mt-6 flex min-h-[68px] w-full items-center justify-center gap-3 rounded-2xl bg-saudi-green px-6 text-xl font-black text-surface-pure shadow-md transition-opacity hover:opacity-95 disabled:opacity-60"
         >
           <Play className="h-6 w-6 fill-current" />
@@ -112,7 +94,7 @@ export function PinLoginScreen() {
                 : 'Start / ابدأ'}
           </span>
         </button>
-      </div>
+      </form>
     </div>
   );
 }
