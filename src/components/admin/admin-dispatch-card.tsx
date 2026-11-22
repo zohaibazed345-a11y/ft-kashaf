@@ -6,7 +6,7 @@ import { useLanguage } from '@/components/providers/language-provider';
 import { loadOfflineAuthSession } from '@/lib/offline/auth-session';
 import { parsePassengersBulkText } from '@/components/driver/passengers-drawer';
 import { UMRAH_STANDARD_CORRIDORS } from '@/lib/compliance/ksa-corridors';
-import { extractPassengersFromFile } from '@/lib/passengers/client-ocr';
+import { extractPassengersFromFiles } from '@/lib/passengers/client-ocr';
 
 interface DriverOption {
   id: string;
@@ -81,11 +81,18 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
   };
 
   const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
     setError(null);
-    setMessage(isRtl ? 'جاري استخراج الركاب من الملف...' : 'Extracting passengers from file...');
-    const res = await extractPassengersFromFile(file, (s) => setMessage(s));
+    setMessage(
+      isRtl
+        ? `جاري استخراج ${files.length} ملف...`
+        : `Extracting ${files.length} file(s)...`
+    );
+    const res = await extractPassengersFromFiles(files, parsedPassengers, (s) =>
+      setMessage(s)
+    );
     if (res.error) {
       setError(res.error);
       setMessage(null);
@@ -95,14 +102,14 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
       const lines = res.passengers
         .map((p) => `${p.fullName}, ${p.passportNo}, ${p.nationality}, ${p.visaType}`)
         .join('\n');
-      setBulkPassengers((prev) => (prev.trim() ? `${prev.trim()}\n${lines}` : lines));
+      setBulkPassengers(lines);
       setMessage(
         isRtl
           ? `تم استخراج ${res.passengers.length} راكب (${res.method}).`
-          : `Extracted ${res.passengers.length} passengers (${res.method}).`
+          : `Extracted ${res.passengers.length} passenger(s) (${res.method}).`
       );
     } else {
-      setMessage(null);
+      setMessage(res.diagnostic ?? null);
     }
     if (res.extractedTrip.customerName && !customerName) {
       setCustomerName(res.extractedTrip.customerName);
@@ -304,7 +311,8 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
                 <span>{isRtl ? 'رفع صورة / PDF / CSV' : 'Upload Image / PDF / CSV'}</span>
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf,.csv,.txt"
+                  multiple
+                  accept="image/*,application/pdf,.csv,.txt"
                   onChange={(e) => void handleCsvUpload(e)}
                   className="hidden"
                 />

@@ -4,7 +4,9 @@ import * as React from 'react';
 import { Camera, ChevronDown, ChevronUp, Plus, Trash2, Users } from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
 import type { PassengerDraftRow } from '@/lib/driver/wizard-draft';
-import { extractPassengersFromFile } from '@/lib/passengers/client-ocr';
+import {
+  extractPassengersFromFiles,
+} from '@/lib/passengers/client-ocr';
 import type { ExtractedTripMetadata } from '@/lib/passengers/extractor';
 
 export interface PassengersDrawerProps {
@@ -48,30 +50,39 @@ export function PassengersDrawer({
   const [extractStatus, setExtractStatus] = React.useState<string | null>(null);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
     setExtracting(true);
-    setExtractStatus(isRtl ? 'جاري استخراج الركاب...' : 'Extracting passengers...');
-    const res = await extractPassengersFromFile(file, (msg) => setExtractStatus(msg));
+    setExtractStatus(
+      isRtl
+        ? `جاري استخراج ${files.length} ملف...`
+        : `Extracting ${files.length} file(s)...`
+    );
+    const prevCount = passengers.length;
+    const res = await extractPassengersFromFiles(files, passengers, (msg) =>
+      setExtractStatus(msg)
+    );
     setExtracting(false);
     if (res.error) {
       setExtractStatus(res.error);
       return;
     }
-    if (res.passengers.length > 0) {
-      onChange([...passengers, ...res.passengers].slice(0, 45));
+    const addedCount = res.passengers.length - prevCount;
+    if (addedCount > 0) {
+      onChange(res.passengers);
       setExtractStatus(
         isRtl
-          ? `تم استخراج ${res.passengers.length} راكب بنجاح!`
-          : `Extracted ${res.passengers.length} passengers!`
+          ? `تمت إضافة ${addedCount} راكب بنجاح (الإجمالي: ${res.passengers.length})`
+          : `Added ${addedCount} passenger(s) (Total: ${res.passengers.length})`
       );
     } else {
       setExtractStatus(
         res.diagnostic
           ? res.diagnostic
           : isRtl
-            ? 'لم يتم العثور على أسماء ركاب واضحة — يمكنك اللصق يدوياً.'
-            : 'No clear passenger rows detected — you can paste manually.'
+            ? 'لم يتم العثور على ركاب جدد — يمكنك اللصق يدوياً.'
+            : 'No new passenger rows detected — you can paste manually.'
       );
     }
     if (onTripMetadataDetected && Object.keys(res.extractedTrip).length > 0) {
@@ -89,20 +100,26 @@ export function PassengersDrawer({
 
   const handleAddSingle = () => {
     if (!fullName.trim()) return;
+    const defaultNat =
+      nationality.trim() ||
+      passengers[passengers.length - 1]?.nationality ||
+      'Pakistan';
+    const defaultVisa =
+      passengers[passengers.length - 1]?.visaType || 'UMRAH';
     onChange(
       [
         ...passengers,
         {
           fullName: fullName.trim(),
-          passportNo: passportNo.trim() || '-',
-          nationality: nationality.trim() || 'Pakistan',
-          visaType: 'UMRAH',
+          passportNo: passportNo.trim().toUpperCase() || '-',
+          nationality: defaultNat,
+          visaType: defaultVisa,
         },
       ].slice(0, 45)
     );
     setFullName('');
     setPassportNo('');
-    setNationality('');
+    setNationality(defaultNat);
   };
 
   const handleRemove = (index: number) => {
@@ -154,7 +171,8 @@ export function PassengersDrawer({
               </span>
               <input
                 type="file"
-                accept="image/jpeg,image/png,image/webp,application/pdf,.csv,.txt"
+                multiple
+                accept="image/*,application/pdf,.csv,.txt"
                 disabled={extracting}
                 onChange={(e) => void handleFileUpload(e)}
                 className="hidden"

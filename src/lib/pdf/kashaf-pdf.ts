@@ -95,28 +95,70 @@ export interface KashafPdfResult {
   qrDataUrl: string;
 }
 
-const INSPECTION_LABELS: Array<{
-  key: keyof InspectionChecklist;
-  en: string;
-  ar: string;
+const INSPECTION_GROUPS: Array<{
+  titleEn: string;
+  titleAr: string;
+  items: Array<{ key: keyof InspectionChecklist; en: string; ar: string }>;
 }> = [
-  { key: 'inspFuelGauge', en: 'Fuel Gauge', ar: 'مؤشر الوقود' },
-  { key: 'inspTempGauge', en: 'Temperature Gauge', ar: 'مؤشر الحرارة' },
-  { key: 'inspOilPressure', en: 'Oil Pressure', ar: 'ضغط الزيت' },
-  { key: 'inspEngineLight', en: 'Engine Check Light', ar: 'لمبة المحرك' },
-  { key: 'inspAbsLight', en: 'ABS Warning Light', ar: 'لمبة ABS' },
-  { key: 'inspWarningLights', en: 'Dashboard Warning Lights', ar: 'لمبات التحذير' },
-  { key: 'inspTires', en: 'Tires & Air Pressure', ar: 'الإطارات والضغط' },
-  { key: 'inspHeadlights', en: 'Headlights & High Beam', ar: 'الأنوار الأمامية' },
-  { key: 'inspSignals', en: 'Turn Signals & Brake Lights', ar: 'إشارات الانعطاف' },
-  { key: 'inspGlassMirrors', en: 'Windshield, Glass & Mirrors', ar: 'الزجاج والمرايا' },
-  { key: 'inspNoLeaks', en: 'No Oil / Coolant Leaks', ar: 'عدم وجود تسريبات' },
-  { key: 'inspFireExtinguisher', en: 'Fire Extinguisher', ar: 'طفاية الحريق' },
-  { key: 'inspWarningTriangle', en: 'Reflective Warning Triangle', ar: 'مثلث التحذير' },
-  { key: 'inspFirstAid', en: 'First Aid Kit', ar: 'حقيبة الإسعافات' },
-  { key: 'inspHammer', en: 'Emergency Escape Hammer', ar: 'مطرقة الطوارئ' },
-  { key: 'inspSeatbelts', en: 'All Passenger Seatbelts', ar: 'أحزمة الأمان' },
+  {
+    titleEn: '01 DASHBOARD INDICATORS',
+    titleAr: 'أولاً: فحص مؤشرات لوحة القيادة',
+    items: [
+      { key: 'inspFuelGauge', en: 'Fuel Gauge', ar: 'مؤشر الوقود' },
+      { key: 'inspTempGauge', en: 'Temperature Gauge', ar: 'مؤشر الحرارة' },
+      { key: 'inspOilPressure', en: 'Oil Pressure', ar: 'ضغط الزيت' },
+      { key: 'inspEngineLight', en: 'Engine Check Light', ar: 'لمبة المحرك' },
+      { key: 'inspAbsLight', en: 'ABS Warning Light', ar: 'لمبة ABS' },
+      { key: 'inspWarningLights', en: 'Warning Lights', ar: 'لمبات التحذير' },
+    ],
+  },
+  {
+    titleEn: '02 EXTERIOR & MECHANICAL',
+    titleAr: 'ثانياً: الفحص الخارجي والفني للمركبة',
+    items: [
+      { key: 'inspTires', en: 'Tires & Pressure', ar: 'الإطارات والضغط' },
+      { key: 'inspHeadlights', en: 'Headlights', ar: 'الأنوار الأمامية' },
+      { key: 'inspSignals', en: 'Turn Signals', ar: 'إشارات الانعطاف' },
+      { key: 'inspGlassMirrors', en: 'Glass & Mirrors', ar: 'الزجاج والمرايا' },
+      { key: 'inspNoLeaks', en: 'No Fluid Leaks', ar: 'عدم وجود تسريبات' },
+    ],
+  },
+  {
+    titleEn: '03 SAFETY EQUIPMENT',
+    titleAr: 'ثالثاً: أدوات ومتطلبات الأمن والسلامة',
+    items: [
+      { key: 'inspFireExtinguisher', en: 'Fire Extinguisher', ar: 'طفاية الحريق' },
+      { key: 'inspWarningTriangle', en: 'Warning Triangle', ar: 'مثلث التحذير' },
+      { key: 'inspFirstAid', en: 'First Aid Kit', ar: 'حقيبة الإسعافات' },
+      { key: 'inspHammer', en: 'Emergency Hammer', ar: 'مطرقة الطوارئ' },
+      { key: 'inspSeatbelts', en: 'Seatbelts', ar: 'أحزمة الأمان' },
+    ],
+  },
 ];
+
+let cachedBrowserArabicFont: Uint8Array | null = null;
+
+async function loadBundledArabicFont(
+  provided?: Uint8Array
+): Promise<Uint8Array | null> {
+  if (provided && provided.length > 0) return provided;
+  if (cachedBrowserArabicFont) return cachedBrowserArabicFont;
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await fetch('/fonts/Cairo-Regular.ttf');
+      if (res.ok) {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (buf.length > 10000) {
+          cachedBrowserArabicFont = buf;
+          return buf;
+        }
+      }
+    } catch {
+      // Fallback to standard Helvetica
+    }
+  }
+  return null;
+}
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] ?? '' : dataUrl;
@@ -131,7 +173,10 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   return bytes;
 }
 
-function sanitizeText(text: string | null | undefined, hasUnicodeFont: boolean): string {
+function sanitizeText(
+  text: string | null | undefined,
+  hasUnicodeFont: boolean
+): string {
   const raw = (text ?? '')
     .toString()
     .replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '')
@@ -169,28 +214,34 @@ export async function generateKashafPdfBytes(
   const qrDataUrl = await generateQrDataUrl(verificationUrl);
 
   const pdfDoc = await PDFDocument.create();
-  pdfDoc.setTitle(`FT Kashaf Umrah Manifest ${input.manifestNumber}`);
+  pdfDoc.setTitle(`FT_Journey_Manifest_${input.manifestNumber}`);
   pdfDoc.setAuthor(input.company.nameEn);
-  pdfDoc.setSubject('FT International Services — 4-Page Umrah Journey Manifest');
+  pdfDoc.setSubject('FT International Services — Official 4-Page Bilingual Umrah Journey Manifest');
 
   let regularFont: PDFFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const boldFont: PDFFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  let boldFont: PDFFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   let hasUnicodeFont = false;
 
-  if (input.arabicFontBytes && input.arabicFontBytes.length > 0) {
-    pdfDoc.registerFontkit(fontkit);
-    regularFont = await pdfDoc.embedFont(input.arabicFontBytes);
-    hasUnicodeFont = true;
+  const fontBytes = await loadBundledArabicFont(input.arabicFontBytes);
+  if (fontBytes) {
+    try {
+      pdfDoc.registerFontkit(fontkit);
+      regularFont = await pdfDoc.embedFont(fontBytes);
+      boldFont = regularFont;
+      hasUnicodeFont = true;
+    } catch {
+      hasUnicodeFont = false;
+    }
   }
 
-  const qrPngBytes = dataUrlToUint8Array(qrDataUrl);
-  const qrImage: PDFImage = await pdfDoc.embedPng(qrPngBytes);
+  const qrImage: PDFImage = await pdfDoc.embedPng(dataUrlToUint8Array(qrDataUrl));
 
   let signatureImage: PDFImage | null = null;
   if (input.signatureDataUrl) {
     try {
-      const sigBytes = dataUrlToUint8Array(input.signatureDataUrl);
-      signatureImage = await pdfDoc.embedPng(sigBytes);
+      signatureImage = await pdfDoc.embedPng(
+        dataUrlToUint8Array(input.signatureDataUrl)
+      );
     } catch {
       signatureImage = null;
     }
@@ -199,11 +250,11 @@ export async function generateKashafPdfBytes(
   const saudiGreen = rgb(0, 0.424, 0.208); // #006C35
   const deepSlate = rgb(0.059, 0.09, 0.165); // #0F172A
   const mutedGray = rgb(0.35, 0.4, 0.48);
-  const borderGray = rgb(0.82, 0.85, 0.89);
+  const borderGray = rgb(0.8, 0.84, 0.88);
   const lightBg = rgb(0.95, 0.98, 0.96);
   const dangerRed = rgb(0.75, 0.12, 0.12);
 
-  const margin = 36;
+  const margin = 32;
   const issuedAt = input.issuedAt ?? new Date().toISOString();
   const tripDate = input.trip?.tripDate || issuedAt.slice(0, 10);
   const tripTime = input.trip?.tripTime || issuedAt.slice(11, 16);
@@ -218,16 +269,15 @@ export async function generateKashafPdfBytes(
     ...(input.inspectionChecklist ?? {}),
   };
 
-  const drawPageChrome = (
+  const drawBilingualChrome = (
     page: PDFPage,
     pageNum: number,
     titleEn: string,
     titleAr: string
   ): number => {
     const { width, height } = page.getSize();
-    const headerHeight = 72;
+    const headerHeight = 76;
 
-    // Top Header Banner
     page.drawRectangle({
       x: 0,
       y: height - headerHeight,
@@ -236,416 +286,548 @@ export async function generateKashafPdfBytes(
       color: saudiGreen,
     });
 
-    page.drawText('FT INTERNATIONAL SERVICES — UMRAH TRANSPORT', {
+    const headerTop = hasUnicodeFont
+      ? 'FT INTERNATIONAL SERVICES | شركة إف تي إنترناشونال سيرفيسز'
+      : 'FT INTERNATIONAL SERVICES - UMRAH TRANSPORT';
+    page.drawText(sanitizeText(headerTop, hasUnicodeFont), {
       x: margin,
-      y: height - 26,
-      size: 12,
+      y: height - 24,
+      size: 10.5,
       font: boldFont,
       color: rgb(1, 1, 1),
     });
 
-    const subtitle = hasUnicodeFont
-      ? `${titleEn} | ${titleAr}`
-      : titleEn;
-    page.drawText(sanitizeText(subtitle, hasUnicodeFont), {
+    const pageLabel = hasUnicodeFont
+      ? `PAGE ${pageNum}/4 | صفحة ${pageNum} من ٤  -  ${titleEn} / ${titleAr}`
+      : `PAGE ${pageNum}/4  -  ${titleEn}`;
+    page.drawText(sanitizeText(pageLabel, hasUnicodeFont), {
       x: margin,
-      y: height - 44,
-      size: 10,
-      font: hasUnicodeFont ? regularFont : boldFont,
+      y: height - 42,
+      size: 9,
+      font: regularFont,
       color: rgb(0.9, 0.98, 0.92),
     });
 
-    page.drawText(
-      `Manifest: ${input.manifestNumber} | Date: ${tripDate} ${tripTime} | CR: ${input.company.crNumber} | TGA: ${input.company.tgaLicenseNumber}`,
-      {
-        x: margin,
-        y: height - 60,
-        size: 8,
-        font: regularFont,
-        color: rgb(0.92, 0.97, 0.94),
-      }
-    );
+    const metaLine = hasUnicodeFont
+      ? `الرقم الوطني الموحد: 7054629014 | TGA: ${input.company.tgaLicenseNumber} | Trip: ${input.manifestNumber} | تاريخ الإصدار: ${tripDate}`
+      : `Unified No (CR): 7054629014 | TGA: ${input.company.tgaLicenseNumber} | Trip: ${input.manifestNumber} | Date: ${tripDate}`;
+    page.drawText(sanitizeText(metaLine, hasUnicodeFont), {
+      x: margin,
+      y: height - 60,
+      size: 7.5,
+      font: regularFont,
+      color: rgb(0.92, 0.97, 0.94),
+    });
 
-    // Compact QR in Top-Right of Header
     page.drawImage(qrImage, {
       x: width - margin - 54,
-      y: height - 63,
+      y: height - 65,
       width: 54,
       height: 54,
     });
 
-    // Footer Bar
+    // Footer with Madinah Address
     page.drawLine({
-      start: { x: margin, y: 42 },
-      end: { x: width - margin, y: 42 },
+      start: { x: margin, y: 38 },
+      end: { x: width - margin, y: 38 },
       thickness: 0.75,
       color: borderGray,
     });
-
     page.drawText(
-      `FT International Services | SHA-256: ${sha256Hash.slice(0, 28)}... | Page ${pageNum} of 4`,
+      'Abdul Mohsin Ibn Abdul Aziz Street 6500, Al Jumuah District, Madinah 42316, Saudi Arabia',
       {
         x: margin,
-        y: 26,
-        size: 7.5,
+        y: 25,
+        size: 7,
+        font: regularFont,
+        color: mutedGray,
+      }
+    );
+    page.drawText(
+      `SHA-256: ${sha256Hash.slice(0, 32)}... | Page ${pageNum}/4`,
+      {
+        x: margin,
+        y: 14,
+        size: 6.5,
         font: regularFont,
         color: mutedGray,
       }
     );
 
-    return height - headerHeight - 20;
+    return height - headerHeight - 16;
   };
 
-  const drawSectionBox = (
-    page: PDFPage,
-    y: number,
-    title: string
-  ): number => {
+  const drawSectionHeader = (page: PDFPage, y: number, title: string): number => {
     const contentWidth = page.getSize().width - margin * 2;
     page.drawRectangle({
       x: margin,
-      y: y - 20,
+      y: y - 18,
       width: contentWidth,
-      height: 20,
+      height: 18,
       color: lightBg,
       borderColor: borderGray,
-      borderWidth: 1,
+      borderWidth: 0.8,
     });
     page.drawText(sanitizeText(title, hasUnicodeFont), {
       x: margin + 8,
-      y: y - 14,
-      size: 9.5,
+      y: y - 13,
+      size: 8.5,
       font: boldFont,
       color: saudiGreen,
     });
-    return y - 32;
+    return y - 28;
   };
 
-  const drawField = (
+  const drawFieldRow = (
     page: PDFPage,
     y: number,
     label: string,
-    value: string | null | undefined,
-    xOffset = 0
+    value: string | null | undefined
   ) => {
-    page.drawText(`${label}:`, {
-      x: margin + 8 + xOffset,
+    page.drawText(sanitizeText(`${label}:`, hasUnicodeFont), {
+      x: margin + 8,
       y,
-      size: 8.5,
+      size: 8,
       font: boldFont,
       color: mutedGray,
     });
     page.drawText(sanitizeText(value, hasUnicodeFont), {
-      x: margin + 125 + xOffset,
+      x: margin + 175,
       y,
-      size: 9,
+      size: 8.5,
       font: regularFont,
       color: deepSlate,
     });
   };
 
   // =========================================================================
-  // PAGE 1 — ROAD TRANSPORT CONTRACT (PDF 01)
+  // PAGE 1 — ROAD TRANSPORT CONTRACT / عقد نقل على الطرق البرية
   // =========================================================================
   const page1 = pdfDoc.addPage(PageSizes.A4);
-  let y1 = drawPageChrome(
+  let y1 = drawBilingualChrome(
     page1,
     1,
-    'PDF 01 — ROAD TRANSPORT CONTRACT',
+    'ROAD TRANSPORT CONTRACT',
     'عقد نقل على الطرق البرية'
   );
 
-  y1 = drawSectionBox(page1, y1, '1. LICENSED CARRIER / OPERATOR DETAILS');
-  drawField(page1, y1, 'Company Name', input.company.nameEn);
-  y1 -= 18;
-  drawField(page1, y1, 'Commercial Reg (CR)', input.company.crNumber);
-  drawField(page1, y1, 'TGA License No.', input.company.tgaLicenseNumber, 260);
-  y1 -= 26;
+  // Saudi TGA Article (39) & (40) Legal Preamble
+  const preamble = hasUnicodeFont
+    ? 'استناداً إلى المادتين (39) و(40) من اللائحة المنظمة لنشاط النقل المتخصص وتأجير وتوجيه الحافلات الصادرة عن الهيئة العامة للنقل (TGA) بالمملكة العربية السعودية، تم إبرام عقد النقل البري هذا بين شركة إف تي إنترناشونال سيرفيسز (الناقل) والعميل المذكور أدناه.'
+    : 'Pursuant to Articles (39) and (40) of the Saudi Transport General Authority (TGA) Regulations for Specialized Passenger & Bus Transport, this Road Transport Contract is executed between FT International Services (Carrier) and the Customer below.';
+  page1.drawText(sanitizeText(preamble, hasUnicodeFont), {
+    x: margin + 4,
+    y: y1,
+    size: 8,
+    font: regularFont,
+    color: deepSlate,
+    maxWidth: page1.getSize().width - margin * 2 - 8,
+    lineHeight: 12,
+  });
+  y1 -= 38;
 
-  y1 = drawSectionBox(page1, y1, '2. CONTRACTED UMRAH JOURNEY DETAILS');
-  drawField(page1, y1, 'Customer / Group', customerName);
+  y1 = drawSectionHeader(
+    page1,
+    y1,
+    hasUnicodeFont
+      ? 'JOURNEY DETAILS / بيانات الرحلة'
+      : 'JOURNEY DETAILS'
+  );
+  drawFieldRow(page1, y1, hasUnicodeFont ? 'Customer / اسم العميل' : 'Customer Name', customerName);
   y1 -= 18;
-  drawField(page1, y1, 'Origin Hub', input.route.originCity);
-  drawField(page1, y1, 'Destination Hub', input.route.destinationCity, 260);
+  drawFieldRow(
+    page1,
+    y1,
+    hasUnicodeFont ? 'Date & Time / تاريخ ووقت الرحلة' : 'Journey Date & Time',
+    `${tripDate}  ${tripTime}`
+  );
   y1 -= 18;
-  drawField(page1, y1, 'Trip Date', tripDate);
-  drawField(page1, y1, 'Trip Time', tripTime, 260);
+  drawFieldRow(page1, y1, hasUnicodeFont ? 'Pick-up / نقطة الانطلاق' : 'Pick-up Location', input.route.originCity);
   y1 -= 18;
-  drawField(page1, y1, 'Passenger Count', `${passengers.length || input.cargo.totalWeightKg || 0} Mutamers`);
-  drawField(page1, y1, 'Status', input.status, 260);
-  y1 -= 28;
+  drawFieldRow(page1, y1, hasUnicodeFont ? 'Drop-off / نقطة الوصول' : 'Drop-off Location', input.route.destinationCity);
+  y1 -= 18;
+  drawFieldRow(
+    page1,
+    y1,
+    hasUnicodeFont ? 'Passengers / عدد الركاب' : 'Total Passengers',
+    `${passengers.length} ${passengers.length === 1 ? 'Passenger' : 'Passengers'}`
+  );
+  y1 -= 24;
 
-  y1 = drawSectionBox(page1, y1, '3. TERMS & CONDITIONS OF PASSENGER ROAD TRANSPORT');
-  const terms = [
-    '1. The Carrier (FT International Services) agrees to transport the approved Umrah passengers safely between the specified Origin and Destination in accordance with Saudi TGA & Nusuk regulations.',
-    '2. The assigned vehicle is licensed for public/tourist passenger transport, insured, and has passed the mandatory 16-point daily safety inspection prior to departure.',
-    '3. Passengers must carry valid passports/Umrah visas at all TGA and Ministry of Interior checkpoints along the route.',
-    '4. This contract, together with the attached Passenger Manifest (Page 3) and Inspection Log (Page 4), is cryptographically verifiable via the embedded SHA-256 QR code.',
+  y1 = drawSectionHeader(
+    page1,
+    y1,
+    hasUnicodeFont
+      ? 'TERMS & CONDITIONS / بنود وشروط الاتفاق'
+      : 'TERMS & CONDITIONS'
+  );
+  const clauses = [
+    hasUnicodeFont
+      ? '1. Scope of Service / نطاق الخدمة: يلتزم الناقل بتوفير مركبة مرخصة ومكيفة وسائق معتمد لنقل المعتمرين والركاب بأمان من نقطة الانطلاق إلى نقطة الوصول المحددة في هذا العقد.'
+      : '1. Scope of Service: The Carrier agrees to provide a licensed, air-conditioned vehicle and certified driver to safely transport the approved Umrah passengers between the specified Pick-up and Drop-off locations.',
+    hasUnicodeFont
+      ? '2. Cancellation & Replacement / سياسة الإلغاء والاستبدال: في حال حدوث عطل فني طارئ يلتزم الناقل بتوفير مركبة بديلة مماثلة فوراً دون أي تكلفة إضافية على العميل.'
+      : '2. Cancellation & Replacement Policy: In the event of any mechanical issue, the Carrier shall immediately dispatch an equivalent replacement vehicle at no extra cost to the Customer.',
+    hasUnicodeFont
+      ? '3. Regulatory Compliance / الالتزام بالاشتراطات النظامية: يخضع هذا العقد لأنظمة الهيئة العامة للنقل (TGA) ومنصة نسك، ويلتزم جميع الركاب بحمل وثائق الهوية والجوازات والتأشيرات السارية.'
+      : '3. Regulatory Compliance: This contract is governed by Saudi TGA and Nusuk regulations. All passengers must carry valid passports, visas, or residency IDs at all checkpoints.',
   ];
-  for (const line of terms) {
-    page1.drawText(line, {
-      x: margin + 8,
+  for (const c of clauses) {
+    page1.drawText(sanitizeText(c, hasUnicodeFont), {
+      x: margin + 6,
       y: y1,
-      size: 8.5,
+      size: 8,
       font: regularFont,
       color: deepSlate,
-      maxWidth: page1.getSize().width - margin * 2 - 16,
-      lineHeight: 13,
+      maxWidth: page1.getSize().width - margin * 2 - 12,
+      lineHeight: 12,
     });
-    y1 -= 34;
+    y1 -= 36;
   }
 
-  y1 -= 16;
-  y1 = drawSectionBox(page1, y1, '4. AUTHORIZED SIGNATURES & VERIFICATION');
-  page1.drawText('Carrier Representative (FT International)', {
-    x: margin + 10,
-    y: y1 - 8,
-    size: 8.5,
-    font: boldFont,
-    color: mutedGray,
-  });
-  page1.drawText('Customer / Group Leader', {
-    x: margin + 210,
-    y: y1 - 8,
-    size: 8.5,
-    font: boldFont,
-    color: mutedGray,
-  });
-  page1.drawText('Driver Signature', {
-    x: margin + 390,
-    y: y1 - 8,
-    size: 8.5,
-    font: boldFont,
-    color: mutedGray,
+  y1 -= 12;
+  y1 = drawSectionHeader(
+    page1,
+    y1,
+    hasUnicodeFont
+      ? 'ACKNOWLEDGEMENT & APPROVAL / اعتمادات الأطراف والتوقيع'
+      : 'ACKNOWLEDGEMENT & APPROVAL'
+  );
+  const sigLabels = [
+    hasUnicodeFont ? 'CUSTOMER / اعتماد العميل' : 'CUSTOMER SIGNATURE',
+    hasUnicodeFont ? 'CARRIER / اعتماد الناقل' : 'CARRIER APPROVAL',
+    hasUnicodeFont ? 'COMPANY STAMP / ختم الشركة' : 'COMPANY STAMP',
+  ];
+  sigLabels.forEach((lbl, idx) => {
+    const x = margin + 8 + idx * 175;
+    page1.drawText(sanitizeText(lbl, hasUnicodeFont), {
+      x,
+      y: y1 - 6,
+      size: 8,
+      font: boldFont,
+      color: mutedGray,
+    });
+    page1.drawRectangle({
+      x,
+      y: y1 - 68,
+      width: 160,
+      height: 54,
+      borderColor: borderGray,
+      borderWidth: 0.75,
+    });
   });
   if (signatureImage) {
     page1.drawImage(signatureImage, {
-      x: margin + 385,
+      x: margin + 190,
       y: y1 - 62,
       width: 120,
-      height: 45,
+      height: 42,
     });
   }
 
   // =========================================================================
-  // PAGE 2 — JOURNEY & VEHICLE DETAILS (PDF 02)
+  // PAGE 2 — DRIVER & VEHICLE / بيانات السائق والمركبة والرحلة
   // =========================================================================
   const page2 = pdfDoc.addPage(PageSizes.A4);
-  let y2 = drawPageChrome(
+  let y2 = drawBilingualChrome(
     page2,
     2,
-    'PDF 02 — JOURNEY, DRIVER & VEHICLE DETAILS',
-    'بيانات السائق والمركبة وتفاصيل الرحلة'
+    'DRIVER & VEHICLE DETAILS',
+    'بيانات السائق والمركبة والرحلة'
   );
 
-  y2 = drawSectionBox(page2, y2, '1. DRIVER CREDENTIALS');
-  drawField(page2, y2, 'Driver Full Name', input.driver.fullNameEn);
-  y2 -= 18;
-  drawField(page2, y2, 'Mobile Number', input.driver.mobileNumber || '-');
-  drawField(page2, y2, 'Iqama / ID No.', input.driver.identityNumber, 260);
-  y2 -= 18;
-  drawField(page2, y2, 'Nationality', input.driver.nationality);
-  drawField(page2, y2, 'Driver Card No.', input.driver.driverCardNumber || input.driver.licenseNumber, 260);
-  y2 -= 28;
-
-  y2 = drawSectionBox(page2, y2, '2. VEHICLE & OPERATING CARD DETAILS');
-  drawField(page2, y2, 'Plate Number (EN)', input.vehicle.plateNumberEn);
-  drawField(page2, y2, 'Vehicle Model', input.vehicle.vehicleModel || input.vehicle.plateType || 'Hyundai Staria', 260);
-  y2 -= 18;
-  drawField(page2, y2, 'Operating Card No.', input.vehicle.operatingCardNumber || input.cargo.sealNumber || '-');
-  drawField(page2, y2, 'Sequence No.', input.vehicle.sequenceNumber, 260);
-  y2 -= 18;
-  drawField(page2, y2, 'Chassis (VIN)', input.vehicle.chassisNumber);
-  y2 -= 28;
-
-  y2 = drawSectionBox(page2, y2, '3. JOURNEY ROUTE, CUSTOMER & TELEMETRY');
-  drawField(page2, y2, 'Customer / Group', customerName);
-  y2 -= 20;
-  drawField(page2, y2, 'Origin', input.route.originCity);
-  y2 -= 20;
-  drawField(page2, y2, 'Destination', input.route.destinationCity);
-  y2 -= 20;
-  drawField(page2, y2, 'Checkpoint / Miqat', input.route.borderCrossing || 'Direct Transfer');
-  y2 -= 20;
-  drawField(
+  y2 = drawSectionHeader(
     page2,
     y2,
-    'GPS Stamp',
-    input.gps ? `${input.gps.latitude.toFixed(5)}, ${input.gps.longitude.toFixed(5)}` : 'Captured on Device'
+    hasUnicodeFont ? 'DRIVER INFORMATION / بيانات السائق' : 'DRIVER INFORMATION'
+  );
+  drawFieldRow(page2, y2, hasUnicodeFont ? 'Driver Name / اسم السائق' : 'Driver Name', input.driver.fullNameEn);
+  y2 -= 20;
+  drawFieldRow(page2, y2, hasUnicodeFont ? 'Mobile / رقم الجوال' : 'Mobile Number', input.driver.mobileNumber || '-');
+  y2 -= 20;
+  drawFieldRow(page2, y2, hasUnicodeFont ? 'Iqama / ID / رقم الهوية' : 'Iqama / ID No.', input.driver.identityNumber);
+  y2 -= 20;
+  drawFieldRow(
+    page2,
+    y2,
+    hasUnicodeFont ? 'Driver Card / رقم بطاقة السائق' : 'Driver Card No.',
+    input.driver.driverCardNumber || input.driver.licenseNumber
+  );
+  y2 -= 28;
+
+  y2 = drawSectionHeader(
+    page2,
+    y2,
+    hasUnicodeFont ? 'VEHICLE INFORMATION / بيانات المركبة' : 'VEHICLE INFORMATION'
+  );
+  drawFieldRow(page2, y2, hasUnicodeFont ? 'Vehicle Plate / رقم اللوحة' : 'Vehicle Plate', input.vehicle.plateNumberEn);
+  y2 -= 20;
+  drawFieldRow(
+    page2,
+    y2,
+    hasUnicodeFont ? 'Vehicle Model / طراز المركبة' : 'Vehicle Model',
+    input.vehicle.vehicleModel || input.vehicle.plateType || 'Hyundai Staria'
   );
   y2 -= 20;
-  drawField(page2, y2, 'Notes', input.trip?.notes || 'None');
+  drawFieldRow(
+    page2,
+    y2,
+    hasUnicodeFont ? 'Operating Card / بطاقة التشغيل' : 'Operating Card No.',
+    input.vehicle.operatingCardNumber || input.cargo.sealNumber || '-'
+  );
+  y2 -= 28;
+
+  y2 = drawSectionHeader(
+    page2,
+    y2,
+    hasUnicodeFont ? 'ROUTE & NOTES / مسار الرحلة والملاحظات' : 'ROUTE & NOTES'
+  );
+  drawFieldRow(
+    page2,
+    y2,
+    hasUnicodeFont ? 'Route / مسار الرحلة' : 'Route',
+    `${input.route.originCity} -> ${input.route.destinationCity}`
+  );
+  y2 -= 20;
+  drawFieldRow(
+    page2,
+    y2,
+    hasUnicodeFont ? 'Checkpoint / نقطة التفتيش' : 'Checkpoint / Miqat',
+    input.route.borderCrossing || 'Direct Transfer'
+  );
+  y2 -= 20;
+  drawFieldRow(
+    page2,
+    y2,
+    hasUnicodeFont ? 'Date & Time / التاريخ والوقت' : 'Date & Time',
+    `${tripDate}  ${tripTime}`
+  );
+  y2 -= 20;
+  drawFieldRow(page2, y2, hasUnicodeFont ? 'Notes / ملاحظات' : 'Notes', input.trip?.notes || 'None');
+  y2 -= 36;
+
+  // Checkpoint Security Notice Box
+  page2.drawRectangle({
+    x: margin,
+    y: y2 - 48,
+    width: page2.getSize().width - margin * 2,
+    height: 52,
+    color: rgb(1, 0.97, 0.92),
+    borderColor: rgb(0.85, 0.55, 0.1),
+    borderWidth: 1,
+  });
+  const notice = hasUnicodeFont
+    ? 'تنبيه أمني وتشغيلي: يجب مطابقة بيانات الركاب المذكورين أعلاه مع وثائق إثبات الهوية والجوازات الرسمية عند نقاط التفتيش وأمن الطرق بالمملكة العربية السعودية.'
+    : 'SECURITY & CHECKPOINT NOTICE: All listed passenger records must match official passports, Umrah visas, or IDs at Saudi TGA and Highway Security checkpoints.';
+  page2.drawText(sanitizeText(notice, hasUnicodeFont), {
+    x: margin + 10,
+    y: y2 - 14,
+    size: 8,
+    font: boldFont,
+    color: rgb(0.55, 0.3, 0.05),
+    maxWidth: page2.getSize().width - margin * 2 - 20,
+    lineHeight: 12,
+  });
 
   // =========================================================================
-  // PAGE 3 — APPROVED PASSENGER MANIFEST (PDF 03 — up to 45 rows)
+  // PAGE 3 — PASSENGER MANIFEST / قائمة الركاب المعتمدة (45-row bordered table)
   // =========================================================================
   const page3 = pdfDoc.addPage(PageSizes.A4);
-  let y3 = drawPageChrome(
+  let y3 = drawBilingualChrome(
     page3,
     3,
-    'PDF 03 - APPROVED PASSENGER MANIFEST',
+    'PASSENGER MANIFEST',
     'قائمة الركاب المعتمدة'
   );
 
-  y3 = drawSectionBox(
+  y3 = drawSectionHeader(
     page3,
     y3,
-    `PASSENGER LIST - TOTAL: ${passengers.length} ${passengers.length === 1 ? 'PASSENGER' : 'PASSENGERS'} (MAX 45)`
+    `PASSENGER MANIFEST - TOTAL: ${passengers.length} ${passengers.length === 1 ? 'PASSENGER' : 'PASSENGERS'} (45-ROW OFFICIAL FORM)`
   );
 
-  // Table Header
   const colX = [margin + 4, margin + 28, margin + 235, margin + 350, margin + 445];
   page3.drawRectangle({
     x: margin,
-    y: y3 - 14,
+    y: y3 - 15,
     width: page3.getSize().width - margin * 2,
-    height: 16,
+    height: 17,
     color: saudiGreen,
   });
-  const headers = ['#', 'Full Name', 'Passport No.', 'Nationality', 'Visa Type'];
-  headers.forEach((h, idx) => {
-    page3.drawText(h, {
+  const pHeaders = hasUnicodeFont
+    ? ['#', 'FULL NAME / الاسم الكامل', 'PASSPORT / الجواز', 'NATIONALITY / الجنسية', 'VISA / التأشيرة']
+    : ['#', 'FULL NAME', 'PASSPORT NO.', 'NATIONALITY', 'VISA TYPE'];
+  pHeaders.forEach((h, idx) => {
+    page3.drawText(sanitizeText(h, hasUnicodeFont), {
       x: colX[idx],
-      y: y3 - 10,
-      size: 8,
+      y: y3 - 11,
+      size: 7,
       font: boldFont,
       color: rgb(1, 1, 1),
     });
   });
-  y3 -= 26;
+  y3 -= 28;
 
-  if (passengers.length === 0) {
-    page3.drawText('No individual passenger rows attached to this manifest.', {
-      x: margin + 10,
+  const rowHeight = 13.8;
+  for (let idx = 0; idx < 45; idx++) {
+    const p = passengers[idx];
+    page3.drawRectangle({
+      x: margin,
+      y: y3 - 3,
+      width: page3.getSize().width - margin * 2,
+      height: rowHeight,
+      color: idx % 2 === 1 ? lightBg : rgb(1, 1, 1),
+      borderColor: borderGray,
+      borderWidth: 0.4,
+    });
+    page3.drawText(String(idx + 1), {
+      x: colX[0],
       y: y3,
-      size: 9,
-      font: regularFont,
+      size: 7.5,
+      font: boldFont,
       color: mutedGray,
     });
-  } else {
-    passengers.forEach((p, idx) => {
-      if (idx % 2 === 1) {
-        page3.drawRectangle({
-          x: margin,
-          y: y3 - 3,
-          width: page3.getSize().width - margin * 2,
-          height: 13.5,
-          color: lightBg,
-        });
-      }
-      page3.drawText(String(idx + 1), {
-        x: colX[0],
-        y: y3,
-        size: 8,
-        font: boldFont,
-        color: deepSlate,
-      });
+    if (p) {
       page3.drawText(sanitizeText(p.fullName, hasUnicodeFont).slice(0, 34), {
         x: colX[1],
         y: y3,
-        size: 8,
+        size: 7.5,
         font: regularFont,
         color: deepSlate,
       });
       page3.drawText(sanitizeText(p.passportNo, hasUnicodeFont).slice(0, 18), {
         x: colX[2],
         y: y3,
-        size: 8,
+        size: 7.5,
         font: regularFont,
         color: deepSlate,
       });
       page3.drawText(sanitizeText(p.nationality, hasUnicodeFont).slice(0, 16), {
         x: colX[3],
         y: y3,
-        size: 8,
+        size: 7.5,
         font: regularFont,
         color: deepSlate,
       });
       page3.drawText(sanitizeText(p.visaType || 'UMRAH', hasUnicodeFont).slice(0, 14), {
         x: colX[4],
         y: y3,
+        size: 7.5,
+        font: regularFont,
+        color: deepSlate,
+      });
+    }
+    y3 -= rowHeight;
+  }
+
+  // =========================================================================
+  // PAGE 4 — DAILY VEHICLE INSPECTION LOG / سجل الفحص اليومي للمركبة
+  // =========================================================================
+  const page4 = pdfDoc.addPage(PageSizes.A4);
+  let y4 = drawBilingualChrome(
+    page4,
+    4,
+    'DAILY VEHICLE INSPECTION LOG',
+    'سجل الفحص اليومي للمركبة'
+  );
+
+  // Compact Header Info Bar
+  page4.drawText(
+    sanitizeText(
+      `Driver: ${input.driver.fullNameEn} | Plate: ${input.vehicle.plateNumberEn} | Date: ${tripDate} | Time: ${tripTime}`,
+      hasUnicodeFont
+    ),
+    {
+      x: margin + 4,
+      y: y4,
+      size: 8.5,
+      font: boldFont,
+      color: deepSlate,
+    }
+  );
+  y4 -= 18;
+
+  let itemCounter = 1;
+  for (const group of INSPECTION_GROUPS) {
+    y4 = drawSectionHeader(
+      page4,
+      y4,
+      hasUnicodeFont ? `${group.titleEn} / ${group.titleAr}` : group.titleEn
+    );
+    for (const item of group.items) {
+      const isOk = checklist[item.key];
+      page4.drawRectangle({
+        x: margin,
+        y: y4 - 4,
+        width: page4.getSize().width - margin * 2,
+        height: 19,
+        color: itemCounter % 2 === 0 ? lightBg : rgb(1, 1, 1),
+        borderColor: borderGray,
+        borderWidth: 0.4,
+      });
+      page4.drawText(String(itemCounter), {
+        x: margin + 8,
+        y: y4 + 1,
+        size: 8,
+        font: boldFont,
+        color: mutedGray,
+      });
+      const label = hasUnicodeFont ? `${item.en} / ${item.ar}` : item.en;
+      page4.drawText(sanitizeText(label, hasUnicodeFont), {
+        x: margin + 32,
+        y: y4 + 1,
         size: 8,
         font: regularFont,
         color: deepSlate,
       });
-      y3 -= 13.5;
-    });
+      const statusText = isOk
+        ? hasUnicodeFont
+          ? 'سليم (OK)'
+          : 'OK'
+        : hasUnicodeFont
+          ? 'غير سليم (Defect)'
+          : 'DEFECT';
+      page4.drawText(sanitizeText(statusText, hasUnicodeFont), {
+        x: margin + 410,
+        y: y4 + 1,
+        size: 8,
+        font: boldFont,
+        color: isOk ? saudiGreen : dangerRed,
+      });
+      itemCounter += 1;
+      y4 -= 19;
+    }
+    y4 -= 8;
   }
 
-  // =========================================================================
-  // PAGE 4 — DAILY VEHICLE INSPECTION LOG (PDF 04 — 16 Items)
-  // =========================================================================
-  const page4 = pdfDoc.addPage(PageSizes.A4);
-  let y4 = drawPageChrome(
-    page4,
-    4,
-    'PDF 04 — DAILY VEHICLE INSPECTION LOG',
-    'سجل الفحص اليومي للمركبة'
-  );
-
-  y4 = drawSectionBox(
+  y4 -= 6;
+  y4 = drawSectionHeader(
     page4,
     y4,
-    `16-POINT PRE-TRIP SAFETY CHECKLIST — PLATE: ${input.vehicle.plateNumberEn}`
+    hasUnicodeFont
+      ? 'DRIVER DECLARATION & COMPANY APPROVAL / إقرار السائق واعتماد الشركة'
+      : 'DRIVER DECLARATION & COMPANY APPROVAL'
   );
-
-  page4.drawRectangle({
-    x: margin,
-    y: y4 - 18,
-    width: page4.getSize().width - margin * 2,
-    height: 20,
-    color: saudiGreen,
+  page4.drawText(
+    sanitizeText(
+      `Driver Declaration: ${input.driver.fullNameEn}`,
+      hasUnicodeFont
+    ),
+    { x: margin + 8, y: y4 - 4, size: 8, font: boldFont, color: deepSlate }
+  );
+  page4.drawText('Company Approval: FT International Services', {
+    x: margin + 280,
+    y: y4 - 4,
+    size: 8,
+    font: boldFont,
+    color: deepSlate,
   });
-  page4.drawText('#', { x: margin + 10, y: y4 - 12, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
-  page4.drawText('Inspection Item', { x: margin + 40, y: y4 - 12, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
-  page4.drawText('Status', { x: margin + 420, y: y4 - 12, size: 8.5, font: boldFont, color: rgb(1, 1, 1) });
-  y4 -= 36;
-
-  INSPECTION_LABELS.forEach((item, idx) => {
-    const isOk = checklist[item.key];
-    page4.drawRectangle({
-      x: margin,
-      y: y4 - 6,
-      width: page4.getSize().width - margin * 2,
-      height: 22,
-      color: idx % 2 === 1 ? lightBg : rgb(1, 1, 1),
-      borderColor: borderGray,
-      borderWidth: 0.5,
-    });
-    page4.drawText(String(idx + 1), {
-      x: margin + 10,
-      y: y4 + 1,
-      size: 9,
-      font: boldFont,
-      color: deepSlate,
-    });
-    page4.drawText(item.en, {
-      x: margin + 40,
-      y: y4 + 1,
-      size: 9,
-      font: regularFont,
-      color: deepSlate,
-    });
-    page4.drawText(isOk ? 'OK' : 'DEFECT', {
-      x: margin + 420,
-      y: y4 + 1,
-      size: 9,
-      font: boldFont,
-      color: isOk ? saudiGreen : dangerRed,
-    });
-    y4 -= 22;
-  });
-
-  y4 -= 16;
-  drawField(page4, y4, 'Inspection Notes', input.trip?.notes || 'All systems checked prior to departure.');
-  y4 -= 26;
-  drawField(page4, y4, 'Driver Sign-Off', input.driver.fullNameEn);
   if (signatureImage) {
     page4.drawImage(signatureImage, {
-      x: margin + 360,
-      y: y4 - 36,
-      width: 130,
-      height: 45,
+      x: margin + 8,
+      y: y4 - 52,
+      width: 120,
+      height: 40,
     });
   }
 

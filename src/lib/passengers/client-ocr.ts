@@ -203,3 +203,69 @@ export async function extractPassengersFromFile(
     };
   }
 }
+
+/**
+ * Processes multiple uploaded files (e.g., 4 family visa PDFs or passport photos)
+ * sequentially, deduplicates by passport number (up to 45 max), and merges trip metadata.
+ */
+export async function extractPassengersFromFiles(
+  files: File[],
+  existingPassengers: ExtractedPassenger[] = [],
+  onProgress?: (status: string) => void
+): Promise<ClientExtractResult> {
+  const merged: ExtractedPassenger[] = [...existingPassengers];
+  const seenPassports = new Set<string>(
+    existingPassengers
+      .map((p) => p.passportNo.trim().toUpperCase())
+      .filter((p) => p && p !== '-')
+  );
+  const mergedTrip: ExtractedTripMetadata = {};
+  const methods: string[] = [];
+  let lastDiagnostic: string | undefined;
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    onProgress?.(`Extracting file ${i + 1} of ${files.length}...`);
+    const res = await extractPassengersFromFile(file, (stepMsg) => {
+      onProgress?.(`File ${i + 1}/${files.length}: ${stepMsg}`);
+    });
+
+    if (res.method) methods.push(res.method);
+    if (res.diagnostic) lastDiagnostic = res.diagnostic;
+
+    for (const p of res.passengers) {
+      const key = p.passportNo.trim().toUpperCase();
+      if (key && key !== '-' && seenPassports.has(key)) {
+        continue;
+      }
+      if (key && key !== '-') seenPassports.add(key);
+      merged.push(p);
+      if (merged.length >= 45) break;
+    }
+
+    if (res.extractedTrip.customerName && !mergedTrip.customerName) {
+      mergedTrip.customerName = res.extractedTrip.customerName;
+    }
+    if (res.extractedTrip.originCity && !mergedTrip.originCity) {
+      mergedTrip.originCity = res.extractedTrip.originCity;
+    }
+    if (res.extractedTrip.destinationCity && !mergedTrip.destinationCity) {
+      mergedTrip.destinationCity = res.extractedTrip.destinationCity;
+    }
+    if (res.extractedTrip.tripDate && !mergedTrip.tripDate) {
+      mergedTrip.tripDate = res.extractedTrip.tripDate;
+    }
+    if (res.extractedTrip.tripTime && !mergedTrip.tripTime) {
+      mergedTrip.tripTime = res.extractedTrip.tripTime;
+    }
+
+    if (merged.length >= 45) break;
+  }
+
+  return {
+    passengers: merged.slice(0, 45),
+    extractedTrip: mergedTrip,
+    method: methods[0] ?? 'multi_file',
+    diagnostic: lastDiagnostic,
+  };
+}
