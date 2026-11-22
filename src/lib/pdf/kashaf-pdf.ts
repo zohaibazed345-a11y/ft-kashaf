@@ -137,28 +137,42 @@ const INSPECTION_GROUPS: Array<{
   },
 ];
 
-let cachedBrowserArabicFont: Uint8Array | null = null;
+let cachedSemiBoldFont: Uint8Array | null = null;
+let cachedBoldFont: Uint8Array | null = null;
 
-async function loadBundledArabicFont(
-  provided?: Uint8Array
-): Promise<Uint8Array | null> {
-  if (provided && provided.length > 0) return provided;
-  if (cachedBrowserArabicFont) return cachedBrowserArabicFont;
+async function fetchFontBytes(urlPath: string): Promise<Uint8Array | null> {
   if (typeof window !== 'undefined') {
     try {
-      const res = await fetch('/fonts/Cairo-Regular.ttf');
+      const res = await fetch(urlPath);
       if (res.ok) {
         const buf = new Uint8Array(await res.arrayBuffer());
-        if (buf.length > 10000) {
-          cachedBrowserArabicFont = buf;
-          return buf;
-        }
+        if (buf.length > 10000) return buf;
       }
     } catch {
-      // Fallback to standard Helvetica
+      return null;
     }
   }
   return null;
+}
+
+async function loadBundledArabicFonts(provided?: Uint8Array): Promise<{
+  semiBold: Uint8Array | null;
+  bold: Uint8Array | null;
+}> {
+  if (provided && provided.length > 0) {
+    return { semiBold: provided, bold: provided };
+  }
+  if (!cachedSemiBoldFont) {
+    cachedSemiBoldFont =
+      (await fetchFontBytes('/fonts/NotoSansArabic-SemiBold.ttf')) ??
+      (await fetchFontBytes('/fonts/Cairo-Regular.ttf'));
+  }
+  if (!cachedBoldFont) {
+    cachedBoldFont =
+      (await fetchFontBytes('/fonts/NotoSansArabic-Bold.ttf')) ??
+      cachedSemiBoldFont;
+  }
+  return { semiBold: cachedSemiBoldFont, bold: cachedBoldFont };
 }
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
@@ -253,12 +267,15 @@ export async function generateKashafPdfBytes(
   let boldFont: PDFFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   let hasUnicodeFont = false;
 
-  const fontBytes = await loadBundledArabicFont(input.arabicFontBytes);
-  if (fontBytes) {
+  const { semiBold: semiBoldBytes, bold: boldBytes } =
+    await loadBundledArabicFonts(input.arabicFontBytes);
+  if (semiBoldBytes) {
     try {
       pdfDoc.registerFontkit(fontkit);
-      regularFont = await pdfDoc.embedFont(fontBytes);
-      boldFont = regularFont;
+      regularFont = await pdfDoc.embedFont(semiBoldBytes);
+      boldFont = boldBytes
+        ? await pdfDoc.embedFont(boldBytes)
+        : regularFont;
       hasUnicodeFont = true;
     } catch {
       hasUnicodeFont = false;
