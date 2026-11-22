@@ -164,11 +164,13 @@ async function loadBundledArabicFonts(provided?: Uint8Array): Promise<{
   }
   if (!cachedSemiBoldFont) {
     cachedSemiBoldFont =
+      (await fetchFontBytes('/fonts/IBMPlexSansArabic-SemiBold.ttf')) ??
       (await fetchFontBytes('/fonts/NotoSansArabic-SemiBold.ttf')) ??
       (await fetchFontBytes('/fonts/Cairo-Regular.ttf'));
   }
   if (!cachedBoldFont) {
     cachedBoldFont =
+      (await fetchFontBytes('/fonts/IBMPlexSansArabic-Bold.ttf')) ??
       (await fetchFontBytes('/fonts/NotoSansArabic-Bold.ttf')) ??
       cachedSemiBoldFont;
   }
@@ -210,23 +212,35 @@ function stripUnsafeUnicode(input: string | null | undefined): string {
 }
 
 /**
- * Shapes Arabic contextual forms and converts Arabic runs to visual LTR order
+ * Shapes Arabic contextual forms word-by-word and converts Arabic runs to visual LTR order
  * for pdf-lib while keeping Latin words, numbers, dates (2026-11-22), and acronyms (TGA, OK)
- * in exact LTR order.
+ * in exact LTR order without merging digits or reversing English.
  */
 function shapeBidiForPdf(text: string): string {
   if (!ARABIC_CHAR_REGEX.test(text)) return text;
 
-  const segments = text.split(ARABIC_RUN_REGEX).filter((s) => s.length > 0);
+  // Normalize Arabic-Indic digits to standard digits so numbers never visually collide
+  const normalized = text.replace(/[\u0660-\u0669]/g, (d) =>
+    String(d.charCodeAt(0) - 0x0660)
+  );
+
+  const segments = normalized.split(ARABIC_RUN_REGEX).filter((s) => s.length > 0);
   const shapedSegments = segments.map((seg) => {
     if (ARABIC_CHAR_REGEX.test(seg)) {
-      const reshaped = ArabicReshaper.convertArabic(seg);
-      return Array.from(reshaped).reverse().join('');
+      const words = seg.trim().split(/\s+/);
+      const shapedWords = words.map((w) => {
+        const reshaped = ArabicReshaper.convertArabic(w);
+        return Array.from(reshaped).reverse().join('');
+      });
+      // Reverse word order within the Arabic run for visual LTR drawing
+      const leadingSpace = seg.startsWith(' ') ? ' ' : '';
+      const trailingSpace = seg.endsWith(' ') ? ' ' : '';
+      return `${leadingSpace}${shapedWords.reverse().join(' ')}${trailingSpace}`;
     }
     return seg;
   });
 
-  const firstNonSpace = text.trim()[0] ?? '';
+  const firstNonSpace = normalized.trim()[0] ?? '';
   if (ARABIC_CHAR_REGEX.test(firstNonSpace)) {
     return shapedSegments.reverse().join('');
   }
@@ -303,9 +317,9 @@ export async function generateKashafPdfBytes(
   if (semiBoldBytes) {
     try {
       pdfDoc.registerFontkit(fontkit);
-      regularFont = await pdfDoc.embedFont(semiBoldBytes);
+      regularFont = await pdfDoc.embedFont(semiBoldBytes, { subset: false });
       boldFont = boldBytes
-        ? await pdfDoc.embedFont(boldBytes)
+        ? await pdfDoc.embedFont(boldBytes, { subset: false })
         : regularFont;
       // Smoke-test embedded font before enabling Unicode mode
       regularFont.widthOfTextAtSize('A', 10);
@@ -403,7 +417,7 @@ export async function generateKashafPdfBytes(
     });
 
     const pageLabel = hasUnicodeFont
-      ? `PAGE ${pageNum}/4 | صفحة ${pageNum} من ٤  -  ${titleEn} / ${titleAr}`
+      ? `PAGE ${pageNum}/4 | صفحة ${pageNum} من 4  -  ${titleEn} / ${titleAr}`
       : `PAGE ${pageNum}/4  -  ${titleEn}`;
     page.drawText(sanitizeText(pageLabel, hasUnicodeFont), {
       x: margin,
