@@ -27,6 +27,11 @@ export interface PassengerDraftRow {
   visaType: string;
 }
 
+export interface RouteLegDraft {
+  origin: string;
+  destination: string;
+}
+
 export interface KashafWizardDraft {
   id: string;
   manifestNumber: string;
@@ -72,6 +77,7 @@ export interface KashafWizardDraft {
   // Step 3 & 4: Umrah Route, Hotel, Checkpoint, Signature & Verification
   originCity: string;
   destinationCity: string;
+  extraRoutes?: RouteLegDraft[];
   hotelName: string;
   borderCrossing: string;
   checkpointName: string;
@@ -146,6 +152,7 @@ export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft
     packageCount: '',
     originCity: '',
     destinationCity: '',
+    extraRoutes: [],
     hotelName: '',
     borderCrossing: '',
     checkpointName: '',

@@ -2,15 +2,18 @@
 
 import * as React from 'react';
 import {
+  ArrowLeftRight,
   Bus,
   CheckCircle2,
   Download,
   FileCheck2,
   MapPin,
+  Plus,
   RotateCcw,
   Send,
   Share2,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { DEFAULT_INSPECTION_CHECKLIST } from '@/db/schema';
 import { FtPreloader } from '@/components/common/ft-preloader';
@@ -226,6 +229,19 @@ export default function DriverMinimalPage() {
     );
   }, [customerIndex, draft.passengers, draft.customerName, draft.umrahGroupName]);
 
+  const combinedNotes = React.useMemo(() => {
+    const legs = (draft.extraRoutes ?? []).filter(
+      (r) => r.origin.trim() || r.destination.trim()
+    );
+    const legsText =
+      legs.length > 0
+        ? `Additional Routes: ${legs
+            .map((l) => `${l.origin.trim() || '-'} -> ${l.destination.trim() || '-'}`)
+            .join(' | ')}`
+        : '';
+    return [draft.notes?.trim(), legsText].filter(Boolean).join(' | ') || null;
+  }, [draft.notes, draft.extraRoutes]);
+
   const buildPdfInput = React.useCallback(
     (gpsOverride?: { latitude: number; longitude: number; recordedAt: number } | null): KashafPdfInput => {
       const gps = gpsOverride ?? draft.gpsStamp;
@@ -279,7 +295,7 @@ export default function DriverMinimalPage() {
           tripDate: draft.tripDate,
           tripTime: draft.tripTime,
           customerName: groupTitle,
-          notes: draft.notes || null,
+          notes: combinedNotes,
         },
         passengers: draft.passengers,
         inspectionChecklist:
@@ -358,7 +374,7 @@ export default function DriverMinimalPage() {
                 draft.passengers.length || Number(draft.mutamerCount) || 0,
               operatingCardNumber: draft.operatingCardNumber || null,
               driverCardNumber: draft.driverCardNumber || null,
-              notes: draft.notes || null,
+              notes: combinedNotes,
               manifestRequest: 'REQUESTED',
               manifestStatus: 'ISSUED',
               inspectionChecklist:
@@ -613,24 +629,116 @@ export default function DriverMinimalPage() {
               })}
             </div>
 
-            {showCustomRoute && (
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <input
-                  type="text"
-                  value={draft.originCity}
-                  onChange={(e) => updateDraft({ originCity: e.target.value })}
-                  placeholder={isRtl ? 'نقطة الانطلاق' : 'Custom Origin'}
-                  className="min-h-[56px] rounded-xl border-2 border-slate-300 px-4 text-base font-bold"
-                />
-                <input
-                  type="text"
-                  value={draft.destinationCity}
-                  onChange={(e) => updateDraft({ destinationCity: e.target.value })}
-                  placeholder={isRtl ? 'نقطة الوصول' : 'Custom Destination'}
-                  className="min-h-[56px] rounded-xl border-2 border-slate-300 px-4 text-base font-bold"
-                />
+            {/* Primary Route Origin / Swap / Destination */}
+            <div className="mt-3 grid grid-cols-1 items-center gap-2 sm:grid-cols-[1fr_auto_1fr]">
+              <input
+                type="text"
+                value={draft.originCity}
+                onChange={(e) => updateDraft({ originCity: e.target.value })}
+                placeholder={isRtl ? 'نقطة الانطلاق' : 'Pick-up / Origin'}
+                className="min-h-[54px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3.5 text-sm font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  updateDraft({
+                    originCity: draft.destinationCity,
+                    destinationCity: draft.originCity,
+                  })
+                }
+                className="flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-saudi-green bg-saudi-green-light px-3 text-xs font-black text-saudi-green-dark transition-transform active:scale-95"
+                title={isRtl ? 'تبديل الانطلاق والوصول' : 'Swap Origin & Destination'}
+                aria-label="Swap Origin and Destination"
+              >
+                <ArrowLeftRight className="h-5 w-5" />
+                <span className="sm:hidden">{isRtl ? 'تبديل' : 'Swap'}</span>
+              </button>
+              <input
+                type="text"
+                value={draft.destinationCity}
+                onChange={(e) => updateDraft({ destinationCity: e.target.value })}
+                placeholder={isRtl ? 'نقطة الوصول' : 'Drop-off / Destination'}
+                className="min-h-[54px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3.5 text-sm font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+              />
+            </div>
+
+            {/* Additional Multi-Leg Routes */}
+            {(draft.extraRoutes ?? []).length > 0 && (
+              <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">
+                {(draft.extraRoutes ?? []).map((leg, idx) => (
+                  <div
+                    key={`leg-${idx}`}
+                    className="grid grid-cols-1 items-center gap-2 rounded-xl border border-slate-200 bg-surface-muted p-2.5 sm:grid-cols-[1fr_auto_1fr_auto]"
+                  >
+                    <input
+                      type="text"
+                      value={leg.origin}
+                      onChange={(e) => {
+                        const next = [...(draft.extraRoutes ?? [])];
+                        next[idx] = { ...leg, origin: e.target.value };
+                        updateDraft({ extraRoutes: next });
+                      }}
+                      placeholder={isRtl ? `انطلاق ${idx + 2}` : `Leg ${idx + 2} Origin`}
+                      className="min-h-[48px] w-full rounded-lg border-2 border-slate-300 bg-surface-pure px-3 text-sm font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = [...(draft.extraRoutes ?? [])];
+                        next[idx] = { origin: leg.destination, destination: leg.origin };
+                        updateDraft({ extraRoutes: next });
+                      }}
+                      className="flex min-h-[44px] items-center justify-center rounded-lg border border-saudi-green bg-surface-pure px-2.5 text-saudi-green-dark"
+                      aria-label="Swap route leg"
+                    >
+                      <ArrowLeftRight className="h-4 w-4" />
+                    </button>
+                    <input
+                      type="text"
+                      value={leg.destination}
+                      onChange={(e) => {
+                        const next = [...(draft.extraRoutes ?? [])];
+                        next[idx] = { ...leg, destination: e.target.value };
+                        updateDraft({ extraRoutes: next });
+                      }}
+                      placeholder={isRtl ? `وصول ${idx + 2}` : `Leg ${idx + 2} Destination`}
+                      className="min-h-[48px] w-full rounded-lg border-2 border-slate-300 bg-surface-pure px-3 text-sm font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = (draft.extraRoutes ?? []).filter((_, i) => i !== idx);
+                        updateDraft({ extraRoutes: next });
+                      }}
+                      className="flex min-h-[44px] items-center justify-center rounded-lg p-2 text-red-600 hover:bg-red-50"
+                      aria-label="Remove route leg"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const prevDest =
+                  (draft.extraRoutes ?? []).length > 0
+                    ? (draft.extraRoutes ?? [])[(draft.extraRoutes ?? []).length - 1]?.destination ?? ''
+                    : draft.destinationCity;
+                updateDraft({
+                  extraRoutes: [
+                    ...(draft.extraRoutes ?? []),
+                    { origin: prevDest, destination: '' },
+                  ],
+                });
+              }}
+              className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-saudi-green bg-saudi-green-light/30 px-4 text-sm font-extrabold text-saudi-green-dark hover:bg-saudi-green-light/60"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{isRtl ? 'إضافة مسار إضافي' : 'Add Another Route'}</span>
+            </button>
           </section>
 
           {/* Passengers Summary Badge & Expandable Drawer (Select Customer + Inline Edit) */}
