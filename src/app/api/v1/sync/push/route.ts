@@ -129,134 +129,123 @@ export async function POST(request: Request) {
 
     const processedIds: number[] = [];
     const duplicatesSkipped: string[] = [];
+    const itemErrors: Array<{ id: number; error: string }> = [];
 
     for (const item of parsed.data.items) {
-      if (item.entityType === 'GPS_BREADCRUMB') {
-        const gpsParsed = gpsPayloadSchema.safeParse(item.payload);
-        if (!gpsParsed.success) continue;
-        const gps = gpsParsed.data;
+      try {
+        if (item.entityType === 'GPS_BREADCRUMB') {
+          const gpsParsed = gpsPayloadSchema.safeParse(item.payload);
+          if (!gpsParsed.success) {
+            processedIds.push(item.id);
+            continue;
+          }
+          const gps = gpsParsed.data;
 
-        if (!canAccessDriverResource(session, gps.driverId)) {
-          // Skip stale outbox items queued under a previous driver PIN instead of failing the batch
+          if (!canAccessDriverResource(session, gps.driverId)) {
+            processedIds.push(item.id);
+            continue;
+          }
+
+          const recordedDate = new Date(gps.recordedAt);
+          const speed = gps.speedKmh ?? 0;
+          const trackingStatus = speed > 3 ? 'MOVING' : 'IDLE';
+
+          // Avoid FK violation if the manifest hasn't been synced to Neon yet
+          let safeManifestId: string | null = null;
+          if (gps.manifestId) {
+            const [mfExists] = await db
+              .select({ id: manifests.id })
+              .from(manifests)
+              .where(eq(manifests.id, gps.manifestId))
+              .limit(1);
+            safeManifestId = mfExists ? gps.manifestId : null;
+          }
+
+          await db
+            .insert(driverLocations)
+            .values({
+              id: item.idempotencyKey,
+              driverId: gps.driverId,
+              vehicleId: gps.vehicleId ?? null,
+              manifestId: safeManifestId,
+              latitude: gps.latitude.toFixed(7),
+              longitude: gps.longitude.toFixed(7),
+              speedKmh:
+                gps.speedKmh !== undefined ? gps.speedKmh.toFixed(2) : null,
+              heading: gps.heading !== undefined ? gps.heading.toFixed(2) : null,
+              recordedAt: recordedDate,
+              sourceMode: 'OFFLINE_SYNC',
+            })
+            .onConflictDoNothing();
+
+          await db
+            .update(drivers)
+            .set({
+              lastLat: gps.latitude.toFixed(7),
+              lastLng: gps.longitude.toFixed(7),
+              lastSpeedKmh:
+                gps.speedKmh !== undefined ? gps.speedKmh.toFixed(2) : null,
+              lastSeenAt: recordedDate,
+              trackingStatus,
+            })
+            .where(eq(drivers.id, gps.driverId));
+
           processedIds.push(item.id);
           continue;
         }
 
-        const recordedDate = new Date(gps.recordedAt);
-        const speed = gps.speedKmh ?? 0;
-        const trackingStatus = speed > 3 ? 'MOVING' : 'IDLE';
+        if (item.entityType === 'MANIFEST') {
+          const mfParsed = manifestPayloadSchema.safeParse(item.payload);
+          if (!mfParsed.success) {
+            itemErrors.push({
+              id: item.id,
+              error: 'Invalid manifest payload schema',
+            });
+            processedIds.push(item.id);
+            continue;
+          }
+          const mf = mfParsed.data;
 
-        await db
-          .insert(driverLocations)
-          .values({
-            id: item.idempotencyKey,
-            driverId: gps.driverId,
-            vehicleId: gps.vehicleId ?? null,
-            manifestId: gps.manifestId ?? null,
-            latitude: gps.latitude.toFixed(7),
-            longitude: gps.longitude.toFixed(7),
-            speedKmh:
-              gps.speedKmh !== undefined ? gps.speedKmh.toFixed(2) : null,
-            heading: gps.heading !== undefined ? gps.heading.toFixed(2) : null,
-            recordedAt: recordedDate,
-            sourceMode: 'OFFLINE_SYNC',
-          })
-          .onConflictDoNothing();
+          if (!canAccessDriverResource(session, mf.driverId)) {
+            processedIds.push(item.id);
+            continue;
+          }
 
-        await db
-          .update(drivers)
-          .set({
-            lastLat: gps.latitude.toFixed(7),
-            lastLng: gps.longitude.toFixed(7),
-            lastSpeedKmh:
-              gps.speedKmh !== undefined ? gps.speedKmh.toFixed(2) : null,
-            lastSeenAt: recordedDate,
-            trackingStatus,
-          })
-          .where(eq(drivers.id, gps.driverId));
+          const [existingAudit] = await db
+            .select({ id: auditLogs.id })
+            .from(auditLogs)
+            .where(eq(auditLogs.id, item.idempotencyKey))
+            .limit(1);
 
-        processedIds.push(item.id);
-        continue;
-      }
+          if (existingAudit) {
+            duplicatesSkipped.push(item.idempotencyKey);
+            processedIds.push(item.id);
+            continue;
+          }
 
-      if (item.entityType === 'MANIFEST') {
-        const mfParsed = manifestPayloadSchema.safeParse(item.payload);
-        if (!mfParsed.success) continue;
-        const mf = mfParsed.data;
+          const checklist = mf.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST;
 
-        if (!canAccessDriverResource(session, mf.driverId)) {
-          // Skip stale outbox items queued under a previous driver PIN instead of failing the batch
-          processedIds.push(item.id);
-          continue;
-        }
-
-        const [existingAudit] = await db
-          .select({ id: auditLogs.id })
-          .from(auditLogs)
-          .where(eq(auditLogs.id, item.idempotencyKey))
-          .limit(1);
-
-        if (existingAudit) {
-          duplicatesSkipped.push(item.idempotencyKey);
-          processedIds.push(item.id);
-          continue;
-        }
-
-        const checklist = mf.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST;
-
-        await db
-          .insert(manifests)
-          .values({
-            id: mf.manifestId,
-            manifestNumber: mf.manifestNumber,
-            companyId: session.companyId,
-            driverId: mf.driverId,
-            vehicleId: mf.vehicleId,
-            originCity: mf.originCity,
-            destinationCity: mf.destinationCity,
-            borderCrossing: mf.borderCrossing ?? mf.checkpointName ?? null,
-            tripType: mf.tripType,
-            umrahGroupName: mf.umrahGroupName ?? mf.customerName ?? null,
-            mutamerCount:
-              mf.mutamerCount || (mf.passengers ? mf.passengers.length : 0),
-            groupNationality: mf.groupNationality ?? null,
-            hotelName: mf.hotelName ?? null,
-            flightNumber: mf.flightNumber ?? null,
-            nusukPermitNumber: mf.nusukPermitNumber ?? mf.sealNumber ?? null,
-            luggageCount: mf.luggageCount,
-            checkpointName: mf.checkpointName ?? mf.borderCrossing ?? null,
-            tripDate: mf.tripDate ?? null,
-            tripTime: mf.tripTime ?? null,
-            customerName: mf.customerName ?? mf.umrahGroupName ?? null,
-            operatingCardNumber: mf.operatingCardNumber ?? null,
-            driverCardNumber: mf.driverCardNumber ?? null,
-            notes: mf.notes ?? null,
-            manifestRequest: mf.manifestRequest ?? 'REQUESTED',
-            manifestStatus: mf.manifestStatus ?? mf.status,
-            manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl ?? null,
-            inspectionChecklist: checklist,
-            cargoDescriptionAr:
-              mf.cargoDescriptionAr ||
-              mf.umrahGroupName ||
-              mf.customerName ||
-              'Umrah Group',
-            cargoDescriptionEn:
-              mf.cargoDescriptionEn ??
-              mf.umrahGroupName ??
-              mf.customerName ??
-              null,
-            totalWeightKg: String(mf.totalWeightKg ?? 0),
-            sealNumber: mf.sealNumber ?? mf.nusukPermitNumber ?? null,
-            status: mf.status,
-            sha256Hash: mf.sha256Hash ?? null,
-            pdfBlobUrl: mf.pdfBlobUrl ?? null,
-            signatureBlobUrl: mf.signatureBlobUrl ?? null,
-            updatedAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: manifests.id,
-            set: {
-              status: mf.status,
+          await db
+            .insert(manifests)
+            .values({
+              id: mf.manifestId,
+              manifestNumber: mf.manifestNumber,
+              companyId: session.companyId,
+              driverId: mf.driverId,
+              vehicleId: mf.vehicleId,
+              originCity: mf.originCity,
+              destinationCity: mf.destinationCity,
+              borderCrossing: mf.borderCrossing ?? mf.checkpointName ?? null,
+              tripType: mf.tripType,
+              umrahGroupName: mf.umrahGroupName ?? mf.customerName ?? null,
+              mutamerCount:
+                mf.mutamerCount || (mf.passengers ? mf.passengers.length : 0),
+              groupNationality: mf.groupNationality ?? null,
+              hotelName: mf.hotelName ?? null,
+              flightNumber: mf.flightNumber ?? null,
+              nusukPermitNumber: mf.nusukPermitNumber ?? mf.sealNumber ?? null,
+              luggageCount: mf.luggageCount,
+              checkpointName: mf.checkpointName ?? mf.borderCrossing ?? null,
               tripDate: mf.tripDate ?? null,
               tripTime: mf.tripTime ?? null,
               customerName: mf.customerName ?? mf.umrahGroupName ?? null,
@@ -267,69 +256,107 @@ export async function POST(request: Request) {
               manifestStatus: mf.manifestStatus ?? mf.status,
               manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl ?? null,
               inspectionChecklist: checklist,
+              cargoDescriptionAr:
+                mf.cargoDescriptionAr ||
+                mf.umrahGroupName ||
+                mf.customerName ||
+                'Umrah Group',
+              cargoDescriptionEn:
+                mf.cargoDescriptionEn ??
+                mf.umrahGroupName ??
+                mf.customerName ??
+                null,
+              totalWeightKg: String(mf.totalWeightKg ?? 0),
+              sealNumber: mf.sealNumber ?? mf.nusukPermitNumber ?? null,
+              status: mf.status,
               sha256Hash: mf.sha256Hash ?? null,
               pdfBlobUrl: mf.pdfBlobUrl ?? null,
               signatureBlobUrl: mf.signatureBlobUrl ?? null,
               updatedAt: new Date(),
-            },
+            })
+            .onConflictDoUpdate({
+              target: manifests.id,
+              set: {
+                status: mf.status,
+                tripDate: mf.tripDate ?? null,
+                tripTime: mf.tripTime ?? null,
+                customerName: mf.customerName ?? mf.umrahGroupName ?? null,
+                operatingCardNumber: mf.operatingCardNumber ?? null,
+                driverCardNumber: mf.driverCardNumber ?? null,
+                notes: mf.notes ?? null,
+                manifestRequest: mf.manifestRequest ?? 'REQUESTED',
+                manifestStatus: mf.manifestStatus ?? mf.status,
+                manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl ?? null,
+                inspectionChecklist: checklist,
+                sha256Hash: mf.sha256Hash ?? null,
+                pdfBlobUrl: mf.pdfBlobUrl ?? null,
+                signatureBlobUrl: mf.signatureBlobUrl ?? null,
+                updatedAt: new Date(),
+              },
+            });
+
+          if (Array.isArray(mf.passengers)) {
+            await db
+              .delete(manifestPassengers)
+              .where(eq(manifestPassengers.manifestId, mf.manifestId));
+
+            if (mf.passengers.length > 0) {
+              await db.insert(manifestPassengers).values(
+                mf.passengers.slice(0, 45).map((p, idx) => ({
+                  manifestId: mf.manifestId,
+                  fullName: p.fullName,
+                  passportNo: p.passportNo,
+                  nationality: p.nationality,
+                  visaType: p.visaType || 'UMRAH',
+                  sortOrder: idx + 1,
+                }))
+              );
+            }
+          }
+
+          void mirrorManifestToAppsScript({
+            manifestId: mf.manifestId,
+            manifestNumber: mf.manifestNumber,
+            tripDate: mf.tripDate,
+            tripTime: mf.tripTime,
+            customerName: mf.customerName ?? mf.umrahGroupName,
+            originCity: mf.originCity,
+            destinationCity: mf.destinationCity,
+            driverId: mf.driverId,
+            vehicleId: mf.vehicleId,
+            operatingCardNumber: mf.operatingCardNumber,
+            driverCardNumber: mf.driverCardNumber,
+            notes: mf.notes,
+            manifestRequest: mf.manifestRequest ?? 'REQUESTED',
+            manifestStatus: mf.manifestStatus ?? mf.status,
+            manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl,
+            umrahGroupName: mf.umrahGroupName,
+            mutamerCount:
+              mf.mutamerCount || (mf.passengers ? mf.passengers.length : 0),
+            hotelName: mf.hotelName,
+            inspectionChecklist: checklist,
+            passengers: mf.passengers,
           });
 
-        if (Array.isArray(mf.passengers)) {
           await db
-            .delete(manifestPassengers)
-            .where(eq(manifestPassengers.manifestId, mf.manifestId));
+            .insert(auditLogs)
+            .values({
+              id: item.idempotencyKey,
+              manifestId: mf.manifestId,
+              actorId: session.userId,
+              action: 'SYNCED',
+              timestamp: new Date(item.timestamp),
+            })
+            .onConflictDoNothing();
 
-          if (mf.passengers.length > 0) {
-            await db.insert(manifestPassengers).values(
-              mf.passengers.slice(0, 45).map((p, idx) => ({
-                manifestId: mf.manifestId,
-                fullName: p.fullName,
-                passportNo: p.passportNo,
-                nationality: p.nationality,
-                visaType: p.visaType || 'UMRAH',
-                sortOrder: idx + 1,
-              }))
-            );
-          }
+          processedIds.push(item.id);
         }
-
-        // Optional non-blocking mirror to Google Sheet Apps Script
-        void mirrorManifestToAppsScript({
-          manifestId: mf.manifestId,
-          manifestNumber: mf.manifestNumber,
-          tripDate: mf.tripDate,
-          tripTime: mf.tripTime,
-          customerName: mf.customerName ?? mf.umrahGroupName,
-          originCity: mf.originCity,
-          destinationCity: mf.destinationCity,
-          driverId: mf.driverId,
-          vehicleId: mf.vehicleId,
-          operatingCardNumber: mf.operatingCardNumber,
-          driverCardNumber: mf.driverCardNumber,
-          notes: mf.notes,
-          manifestRequest: mf.manifestRequest ?? 'REQUESTED',
-          manifestStatus: mf.manifestStatus ?? mf.status,
-          manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl,
-          umrahGroupName: mf.umrahGroupName,
-          mutamerCount:
-            mf.mutamerCount || (mf.passengers ? mf.passengers.length : 0),
-          hotelName: mf.hotelName,
-          inspectionChecklist: checklist,
-          passengers: mf.passengers,
+      } catch (itemErr: unknown) {
+        itemErrors.push({
+          id: item.id,
+          error:
+            itemErr instanceof Error ? itemErr.message : 'Item sync failed',
         });
-
-        await db
-          .insert(auditLogs)
-          .values({
-            id: item.idempotencyKey,
-            manifestId: mf.manifestId,
-            actorId: session.userId,
-            action: 'SYNCED',
-            timestamp: new Date(item.timestamp),
-          })
-          .onConflictDoNothing();
-
-        processedIds.push(item.id);
       }
     }
 
@@ -337,6 +364,7 @@ export async function POST(request: Request) {
       ok: true,
       processedIds,
       duplicatesSkipped,
+      itemErrors,
       syncedAt: new Date().toISOString(),
     });
   } catch (err: unknown) {

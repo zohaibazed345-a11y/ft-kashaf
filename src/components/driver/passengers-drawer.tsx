@@ -225,7 +225,20 @@ export function PassengersDrawer({
 
           {/* Passenger List */}
           {passengers.length > 0 && (
-            <ul className="max-h-56 space-y-2 overflow-y-auto">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold text-slate-600">
+                  {passengers.length} {isRtl ? 'راكب' : passengers.length === 1 ? 'Passenger' : 'Passengers'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onChange([])}
+                  className="text-xs font-extrabold text-red-600 underline"
+                >
+                  {isRtl ? 'مسح القائمة' : 'Clear All'}
+                </button>
+              </div>
+              <ul className="max-h-56 space-y-2 overflow-y-auto">
               {passengers.map((p, idx) => {
                 const cleanName = p.fullName.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '').trim();
                 const cleanPassport = p.passportNo.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '').trim();
@@ -253,7 +266,8 @@ export function PassengersDrawer({
                   </li>
                 );
               })}
-            </ul>
+              </ul>
+            </div>
           )}
         </div>
       )}

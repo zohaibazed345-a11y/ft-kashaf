@@ -154,9 +154,10 @@ export default function DriverMinimalPage() {
     }));
   }, [isAuthenticated, driverProfile, assignedVehicle, user]);
 
-  // Pull assigned/dispatched trips on login
+  // Pull assigned/dispatched DRAFT trips for this driver on login
   React.useEffect(() => {
     if (!isAuthenticated) return;
+    const currentDriverId = driverProfile?.id ?? user?.driverId ?? '';
     const loadDispatched = async () => {
       if (isOnline) {
         await runTwoWaySync().catch(() => {});
@@ -164,12 +165,23 @@ export default function DriverMinimalPage() {
       const all = await offlineDb.manifest_store
         .orderBy('updatedAt')
         .reverse()
-        .limit(5)
+        .limit(10)
         .toArray();
-      setAssignedTrips(all.filter((m) => m.status === 'DRAFT' || m.status === 'ISSUED'));
+      setAssignedTrips(
+        all.filter(
+          (m) =>
+            m.status === 'DRAFT' &&
+            (!currentDriverId || m.driverId === currentDriverId)
+        )
+      );
     };
     void loadDispatched();
-  }, [isAuthenticated, isOnline]);
+  }, [isAuthenticated, isOnline, driverProfile, user]);
+
+  const handleDismissAssignedTrip = async (tripId: string) => {
+    await offlineDb.manifest_store.delete(tripId);
+    setAssignedTrips((prev) => prev.filter((t) => t.id !== tripId));
+  };
 
   const updateDraft = React.useCallback((patch: Partial<KashafWizardDraft>) => {
     setDraft((prev) => {
@@ -472,17 +484,29 @@ export default function DriverMinimalPage() {
                 {assignedTrips.map((tr) => {
                   const p = tr.payload as Record<string, unknown>;
                   return (
-                    <button
+                    <div
                       key={tr.id}
-                      type="button"
-                      onClick={() => handlePickAssignedTrip(tr)}
-                      className="min-h-[56px] shrink-0 rounded-xl border-2 border-amber-500 bg-surface-pure px-4 py-2 text-start text-sm font-extrabold text-slate-deep"
+                      className="flex shrink-0 items-center gap-2 rounded-xl border-2 border-amber-500 bg-surface-pure px-3 py-2"
                     >
-                      <div>{String(p.customerName ?? p.umrahGroupName ?? tr.manifestNumber)}</div>
-                      <div className="text-xs font-bold text-slate-500">
-                        {String(p.originCity ?? '')} → {String(p.destinationCity ?? '')}
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePickAssignedTrip(tr)}
+                        className="min-h-[48px] text-start text-sm font-extrabold text-slate-deep"
+                      >
+                        <div>{String(p.customerName ?? p.umrahGroupName ?? tr.manifestNumber)}</div>
+                        <div className="text-xs font-bold text-slate-500">
+                          {String(p.originCity ?? '')} → {String(p.destinationCity ?? '')}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDismissAssignedTrip(tr.id)}
+                        className="rounded-lg px-2 py-1 text-xs font-black text-red-600 hover:bg-red-50"
+                        title={isRtl ? 'إزالة' : 'Dismiss'}
+                      >
+                        ✕
+                      </button>
+                    </div>
                   );
                 })}
               </div>

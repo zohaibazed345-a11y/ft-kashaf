@@ -1,5 +1,6 @@
 'use client';
 
+import * as React from 'react';
 import Link from 'next/link';
 import { LogOut, ShieldCheck, Truck } from 'lucide-react';
 import { useAuth } from '@/components/providers/auth-provider';
@@ -15,6 +16,11 @@ export interface AppHeaderProps {
 export function AppHeader({ portalMode = 'HOME' }: AppHeaderProps) {
   const { t } = useLanguage();
   const { isAuthenticated, user, logout } = useAuth();
+  const [mounted, setMounted] = React.useState(false);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const handleLogout = async () => {
     await clearOfflineWorkspaceForLogout();
@@ -58,9 +64,9 @@ export function AppHeader({ portalMode = 'HOME' }: AppHeaderProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <SyncStatusBadge />
+          {mounted && <SyncStatusBadge />}
           <LanguageSwitcher />
-          {isAuthenticated && user && (
+          {mounted && isAuthenticated && user && (
             <button
               type="button"
               onClick={() => void handleLogout()}
