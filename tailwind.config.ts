@@ -9,21 +9,32 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        navy: {
+          DEFAULT: '#162657',
+          brand: '#263C83',
+          dark: '#0F1B42',
+          light: '#EEF2FF',
+        },
+        orange: {
+          brand: '#F47C20',
+          hover: '#D9650F',
+          light: '#FFF3E8',
+        },
         saudi: {
-          green: '#006C35',
-          'green-dark': '#005128',
-          'green-light': '#E6F4EC',
+          green: '#162657',
+          'green-dark': '#263C83',
+          'green-light': '#EEF2FF',
         },
         slate: {
-          deep: '#0F172A',
+          deep: '#162657',
         },
         surface: {
           pure: '#FFFFFF',
           muted: '#F8FAFC',
         },
         offline: {
-          amber: '#D97706',
-          'amber-light': '#FEF3C7',
+          amber: '#F47C20',
+          'amber-light': '#FFF3E8',
         },
       },
       minHeight: {

@@ -28,12 +28,12 @@ export function AppHeader({ portalMode = 'HOME' }: AppHeaderProps) {
   };
 
   return (
-    <header className="sticky top-0 z-20 border-b-2 border-slate-200 bg-surface-pure/95 backdrop-blur">
+    <header className="sticky top-0 z-20 border-b-2 border-[#162657]/15 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div className="flex items-center gap-3">
           <Link
-            href="/"
-            className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-900 shadow-sm"
+            href="/dashboard"
+            className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#162657] shadow-sm"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
@@ -43,21 +43,19 @@ export function AppHeader({ portalMode = 'HOME' }: AppHeaderProps) {
             />
           </Link>
           <div>
-            <p className="text-xs font-extrabold uppercase tracking-wider text-saudi-green">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#F47C20]">
               {t('brand.company')}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Link
-                href="/"
-                className="text-lg font-extrabold text-slate-deep hover:underline"
+                href="/dashboard"
+                className="text-lg font-extrabold text-[#162657] hover:text-[#263C83] hover:underline"
               >
                 {t('brand.platform')}
               </Link>
               {portalMode !== 'HOME' && (
-                <span className="rounded-md bg-slate-deep px-2 py-0.5 text-xs font-bold text-surface-pure">
-                  {portalMode === 'ADMIN'
-                    ? t('admin.portalTitle')
-                    : t('wizard.title')}
+                <span className="rounded-md bg-[#162657] px-2 py-0.5 text-xs font-bold text-white">
+                  {t('admin.portalTitle')}
                 </span>
               )}
             </div>
@@ -71,9 +69,9 @@ export function AppHeader({ portalMode = 'HOME' }: AppHeaderProps) {
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="inline-flex min-h-[56px] items-center gap-2 rounded-xl border-2 border-slate-300 bg-surface-pure px-4 py-2 text-sm font-bold text-slate-deep hover:bg-surface-muted"
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[#162657] bg-white px-4 py-2 text-sm font-bold text-[#162657] transition-colors hover:bg-[#162657] hover:text-white"
             >
-              <LogOut className="h-5 w-5 text-red-600" />
+              <LogOut className="h-5 w-5 text-[#F47C20]" />
               <span className="hidden md:inline">{t('auth.signOut')}</span>
             </button>
           )}

@@ -88,7 +88,6 @@ export default function AdminDashboardPage() {
 
   const quickLinks = [
     { href: '/fleet', label: t('admin.fleet'), icon: Truck },
-    { href: '/drivers', label: t('admin.drivers'), icon: Users },
     { href: '/manifests', label: t('admin.manifests'), icon: FileText },
     { href: '/routes', label: t('admin.routes'), icon: Route },
     { href: '/settings', label: t('admin.settings'), icon: Settings },

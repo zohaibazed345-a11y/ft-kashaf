@@ -33,7 +33,7 @@ export default function LoginPage() {
       return;
     }
 
-    router.push('/');
+    router.replace('/dashboard');
   };
 
   const handleLogout = async () => {
@@ -77,14 +77,9 @@ export default function LoginPage() {
             )}
 
             <div className="mt-5 flex flex-wrap gap-3">
-              <Link
-                href={user.role === 'ADMIN' ? '/dashboard' : '/driver'}
-                className="flex-1"
-              >
+              <Link href="/dashboard" className="flex-1">
                 <Button variant="primary" className="w-full">
-                  {user.role === 'ADMIN'
-                    ? t('nav.adminPortal')
-                    : t('nav.driverWizard')}
+                  {t('nav.adminPortal')}
                 </Button>
               </Link>
               <Button variant="outline" onClick={() => void handleLogout()}>

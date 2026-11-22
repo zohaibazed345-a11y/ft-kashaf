@@ -21,7 +21,6 @@ import { LanguageSwitcher } from '@/components/ui/language-switcher';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useLanguage } from '@/components/providers/language-provider';
 import { PinLoginScreen } from '@/components/driver/pin-login-screen';
-import { InspectionDrawer } from '@/components/driver/inspection-drawer';
 import { PassengersDrawer } from '@/components/driver/passengers-drawer';
 import { useKashafPdfActions } from '@/hooks/use-kashaf-pdf-actions';
 import { useOfflineStatus } from '@/hooks/use-offline-status';
@@ -792,11 +791,7 @@ export default function DriverMinimalPage() {
             }}
           />
 
-          {/* 16-Point Inspection ("All OK" Default) */}
-          <InspectionDrawer
-            checklist={draft.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST}
-            onChange={(next) => updateDraft({ inspectionChecklist: next })}
-          />
+          {/* 16-Point Inspection hidden from Driver UI (default checklist kept in PDF/sync payload) */}
 
           {formError && (
             <div
@@ -821,7 +816,7 @@ export default function DriverMinimalPage() {
             type="button"
             disabled={submitting || isGenerating || isSaving}
             onClick={() => void handleGenerateAndSend()}
-            className="ft-press flex min-h-[72px] w-full items-center justify-center gap-3 rounded-2xl bg-saudi-green px-6 text-xl font-black text-surface-pure shadow-lg hover:opacity-95 disabled:opacity-60"
+            className="ft-press flex min-h-[72px] w-full items-center justify-center gap-3 rounded-2xl bg-[#F47C20] px-6 text-xl font-black text-white shadow-lg hover:bg-[#D9650F] hover:text-white disabled:opacity-60"
           >
             {submitting || isGenerating ? (
               <FileCheck2 className="h-7 w-7 animate-pulse" />

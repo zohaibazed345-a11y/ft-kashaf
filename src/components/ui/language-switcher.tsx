@@ -19,18 +19,18 @@ export function LanguageSwitcher({ className }: LanguageSwitcherProps) {
       onClick={toggleLocale}
       aria-label={t('nav.switchLanguage')}
       className={cn(
-        'inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-2 rounded-xl border-2 border-slate-deep bg-surface-pure px-3 py-2 text-sm font-extrabold text-slate-deep transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-saudi-green focus-visible:ring-offset-2',
+        'inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-2 rounded-xl border-2 border-[#162657] bg-white px-3 py-2 text-sm font-extrabold text-[#162657] transition-colors hover:bg-[#EEF2FF] hover:text-[#162657] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F47C20] focus-visible:ring-offset-2',
         className
       )}
     >
-      <Globe className="h-4 w-4 shrink-0 text-saudi-green" aria-hidden="true" />
+      <Globe className="h-4 w-4 shrink-0 text-[#F47C20]" aria-hidden="true" />
       <span className="flex items-center gap-1.5" dir="ltr">
         <span
           className={cn(
             'rounded px-1.5 py-0.5',
             isUrdu
-              ? 'bg-saudi-green text-surface-pure'
-              : 'text-slate-500'
+              ? 'bg-[#162657] text-white'
+              : 'text-[#162657]/70'
           )}
         >
           اردو
@@ -42,8 +42,8 @@ export function LanguageSwitcher({ className }: LanguageSwitcherProps) {
           className={cn(
             'rounded px-1.5 py-0.5',
             !isUrdu
-              ? 'bg-saudi-green text-surface-pure'
-              : 'text-slate-500'
+              ? 'bg-[#162657] text-white'
+              : 'text-[#162657]/70'
           )}
         >
           EN
