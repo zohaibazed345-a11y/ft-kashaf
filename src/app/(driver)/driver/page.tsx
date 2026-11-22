@@ -217,6 +217,33 @@ export default function DriverMinimalPage() {
       }
     };
 
+    // Start native Android Foreground Location Service so tracking survives app minimize / swipe-close
+    if (Capacitor.isNativePlatform()) {
+      const session = loadOfflineAuthSession();
+      const ftPlugin = (
+        Capacitor as unknown as {
+          Plugins?: {
+            FtLocationService?: {
+              startTracking: (cfg: Record<string, string>) => Promise<void>;
+              stopTracking: () => Promise<void>;
+            };
+          };
+        }
+      ).Plugins?.FtLocationService;
+      if (ftPlugin && session?.driverSessionId) {
+        void ftPlugin
+          .startTracking({
+            apiBaseUrl: window.location.origin,
+            driverId: activeDriverId,
+            driverSessionId: session.driverSessionId,
+            deviceId: getOrCreateDeviceId(),
+            vehicleId: assignedVehicle?.id ?? '',
+            authToken: session.accessToken ?? '',
+          })
+          .catch(() => {});
+      }
+    }
+
     // Start live watch + 12-second periodic heartbeat fallback
     if (Capacitor.isNativePlatform()) {
       void Geolocation.watchPosition(

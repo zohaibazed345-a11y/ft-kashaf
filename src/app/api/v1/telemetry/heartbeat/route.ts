@@ -1,0 +1,125 @@
+import { NextResponse } from 'next/server';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { db, drivers, driverLocations, driverSessions } from '@/db';
+
+const heartbeatSchema = z.object({
+  driverId: z.string().uuid(),
+  driverSessionId: z.string().uuid().optional(),
+  deviceId: z.string().max(120).optional(),
+  vehicleId: z.string().uuid().optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  speedKmh: z.number().min(0).max(300).optional(),
+  heading: z.number().min(0).max(360).optional(),
+  accuracy: z.number().min(0).optional(),
+  gpsEnabled: z.boolean().default(true),
+  gpsErrorReason: z.enum(['LOCATION_OFF', 'PERMISSION_REVOKED']).optional(),
+  recordedAt: z.union([z.number().int().positive(), z.string()]).optional(),
+});
+
+export async function POST(request: Request) {
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+  }
+
+  const parsed = heartbeatSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: 'Validation failed', details: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  const ping = parsed.data;
+
+  try {
+    // Verify active Admin-approved driver session (also enforces single-device lock)
+    if (ping.driverSessionId) {
+      const [sess] = await db
+        .select()
+        .from(driverSessions)
+        .where(
+          and(
+            eq(driverSessions.id, ping.driverSessionId),
+            eq(driverSessions.driverId, ping.driverId)
+          )
+        )
+        .limit(1);
+
+      if (
+        !sess ||
+        sess.status !== 'APPROVED' ||
+        (sess.deviceId && ping.deviceId && sess.deviceId !== ping.deviceId)
+      ) {
+        return NextResponse.json(
+          { ok: false, sessionStatus: 'CLOSED' },
+          { status: 401 }
+        );
+      }
+    }
+
+    const recordedDate =
+      ping.recordedAt !== undefined ? new Date(ping.recordedAt) : new Date();
+
+    if (!ping.gpsEnabled) {
+      await db
+        .update(drivers)
+        .set({
+          lastSeenAt: recordedDate,
+          trackingStatus: 'LOCATION_OFF',
+        })
+        .where(eq(drivers.id, ping.driverId));
+
+      return NextResponse.json({
+        ok: true,
+        sessionStatus: 'ACTIVE',
+        trackingStatus: 'LOCATION_OFF',
+        recordedAt: recordedDate.toISOString(),
+      });
+    }
+
+    if (ping.latitude !== undefined && ping.longitude !== undefined) {
+      const speed = ping.speedKmh ?? 0;
+      const trackingStatus = speed > 3 ? 'MOVING' : 'IDLE';
+
+      await db.insert(driverLocations).values({
+        driverId: ping.driverId,
+        vehicleId: ping.vehicleId ?? null,
+        manifestId: null,
+        latitude: ping.latitude.toFixed(7),
+        longitude: ping.longitude.toFixed(7),
+        speedKmh: ping.speedKmh !== undefined ? ping.speedKmh.toFixed(2) : null,
+        heading: ping.heading !== undefined ? ping.heading.toFixed(2) : null,
+        recordedAt: recordedDate,
+        sourceMode: 'REALTIME',
+      });
+
+      await db
+        .update(drivers)
+        .set({
+          lastLat: ping.latitude.toFixed(7),
+          lastLng: ping.longitude.toFixed(7),
+          lastSpeedKmh:
+            ping.speedKmh !== undefined ? ping.speedKmh.toFixed(2) : null,
+          lastSeenAt: recordedDate,
+          trackingStatus,
+        })
+        .where(eq(drivers.id, ping.driverId));
+    }
+
+    return NextResponse.json({
+      ok: true,
+      sessionStatus: 'ACTIVE',
+      recordedAt: recordedDate.toISOString(),
+    });
+  } catch {
+    return NextResponse.json(
+      { error: 'Telemetry heartbeat failed' },
+      { status: 500 }
+    );
+  }
+}
