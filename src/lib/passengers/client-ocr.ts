@@ -24,6 +24,61 @@ function getAuthHeaders(): HeadersInit {
 }
 
 /**
+ * Downscales large camera photos on canvas (maxWidth px, JPEG quality) for fast upload & OCR.
+ */
+async function compressImageFile(
+  file: File,
+  maxWidth = 1600,
+  quality = 0.82
+): Promise<File> {
+  if (!file.type.startsWith('image/') || typeof document === 'undefined') {
+    return file;
+  }
+  try {
+    const imgUrl = URL.createObjectURL(file);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = imgUrl;
+    });
+    URL.revokeObjectURL(imgUrl);
+
+    const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+    const width = Math.round(img.width * scale);
+    const height = Math.round(img.height * scale);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', quality)
+    );
+    if (!blob) return file;
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'upload';
+    return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    return file;
+  }
+}
+
+let cachedTesseractWorker: Promise<import('tesseract.js').Worker> | null = null;
+
+async function getReusableTesseractWorker(): Promise<import('tesseract.js').Worker> {
+  if (!cachedTesseractWorker) {
+    cachedTesseractWorker = (async () => {
+      const Tesseract = await import('tesseract.js');
+      return Tesseract.createWorker('eng');
+    })();
+  }
+  return cachedTesseractWorker;
+}
+
+/**
  * Renders up to 3 pages of a scanned PDF to canvas using pdfjs-dist and runs Tesseract OCR.
  */
 async function runScannedPdfOcr(
@@ -111,11 +166,16 @@ export async function extractPassengersFromFile(
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
   try {
-    // 1. Try server-side extraction first (uses Gemini Multimodal when GEMINI_API_KEY is set,
-    //    or deterministic PDF/CSV/TXT parser)
-    onProgress?.('Extracting passengers...');
+    // 1. Compress large camera photos before upload for fast Gemini extraction
+    let uploadFile = file;
+    if (isImage) {
+      onProgress?.('Optimizing image for fast upload...');
+      uploadFile = await compressImageFile(file, 1600, 0.82);
+    }
+
+    onProgress?.('Uploading & extracting...');
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', uploadFile);
 
     const res = await fetch('/api/v1/passengers/extract', {
       method: 'POST',
@@ -149,12 +209,13 @@ export async function extractPassengersFromFile(
       };
     }
 
-    // 2. Fallback: client-side Tesseract OCR for images when no AI key is configured
+    // 2. Fallback: client-side Tesseract OCR (reusing single worker + 1400px downscale)
     if (isImage) {
       onProgress?.('Running on-device OCR...');
       try {
-        const Tesseract = await import('tesseract.js');
-        const result = await Tesseract.recognize(file, 'eng');
+        const ocrFile = await compressImageFile(uploadFile, 1400, 0.82);
+        const worker = await getReusableTesseractWorker();
+        const result = await worker.recognize(ocrFile);
         const ocrText = result.data.text ?? '';
         if (ocrText.trim().length > 0) {
           onProgress?.('Parsing passenger list...');

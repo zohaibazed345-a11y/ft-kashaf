@@ -20,11 +20,12 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 const GEMINI_CANDIDATE_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.0-flash',
   'gemini-2.5-flash',
   'gemini-flash-latest',
+  'gemini-2.0-flash',
 ] as const;
+
+let cachedWinningGeminiModel: string | null = null;
 
 async function discoverAvailableGeminiFlashModels(
   apiKey: string
@@ -204,7 +205,9 @@ async function tryGeminiExtraction(
 
   const errors: string[] = [];
   const tried = new Set<string>();
-  const modelsToTry: string[] = [...GEMINI_CANDIDATE_MODELS];
+  const modelsToTry: string[] = cachedWinningGeminiModel
+    ? [cachedWinningGeminiModel, ...GEMINI_CANDIDATE_MODELS]
+    : [...GEMINI_CANDIDATE_MODELS];
 
   const attemptModel = async (model: string, useJsonMode = true): Promise<{
     status: number;
@@ -270,6 +273,7 @@ async function tryGeminiExtraction(
     try {
       const attempt = await attemptModel(model);
       if (attempt.result) {
+        cachedWinningGeminiModel = model;
         return { result: attempt.result, modelUsed: model };
       }
       if (attempt.status === 401 || attempt.status === 403) {
@@ -294,6 +298,7 @@ async function tryGeminiExtraction(
       try {
         const attempt = await attemptModel(model);
         if (attempt.result) {
+          cachedWinningGeminiModel = model;
           return { result: attempt.result, modelUsed: model };
         }
         if (attempt.status === 401 || attempt.status === 403) {

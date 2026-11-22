@@ -8,6 +8,7 @@ import {
   type PDFPage,
 } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import ArabicReshaper from 'arabic-reshaper';
 import {
   DEFAULT_INSPECTION_CHECKLIST,
   type InspectionChecklist,
@@ -173,6 +174,36 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   return bytes;
 }
 
+const ARABIC_CHAR_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
+const ARABIC_RUN_REGEX =
+  /([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+(?:\s+[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+)*)/g;
+
+/**
+ * Shapes Arabic contextual forms and converts Arabic runs to visual LTR order
+ * for pdf-lib while keeping Latin words, numbers, dates (2026-11-22), and acronyms (TGA, OK)
+ * in exact LTR order.
+ */
+function shapeBidiForPdf(text: string): string {
+  if (!ARABIC_CHAR_REGEX.test(text)) return text;
+
+  const segments = text.split(ARABIC_RUN_REGEX).filter((s) => s.length > 0);
+  const shapedSegments = segments.map((seg) => {
+    if (ARABIC_CHAR_REGEX.test(seg)) {
+      const reshaped = ArabicReshaper.convertArabic(seg);
+      return Array.from(reshaped).reverse().join('');
+    }
+    return seg;
+  });
+
+  // If the line starts with Arabic (RTL paragraph), reverse segment order so RTL flows cleanly
+  const firstNonSpace = text.trim()[0] ?? '';
+  if (ARABIC_CHAR_REGEX.test(firstNonSpace)) {
+    return shapedSegments.reverse().join('');
+  }
+
+  return shapedSegments.join('');
+}
+
 function sanitizeText(
   text: string | null | undefined,
   hasUnicodeFont: boolean
@@ -184,7 +215,7 @@ function sanitizeText(
     .replace(/[•]/g, '|')
     .trim();
   if (!raw) return '-';
-  if (hasUnicodeFont) return raw;
+  if (hasUnicodeFont) return shapeBidiForPdf(raw);
   return raw.replace(/[^\x20-\x7E]/g, '').replace(/\s+/g, ' ').trim() || '-';
 }
 
