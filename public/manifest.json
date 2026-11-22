@@ -4,8 +4,8 @@
   "description": "FT International Services — Umrah Transport & Journey Manifest Platform",
   "start_url": "/driver",
   "display": "standalone",
-  "background_color": "#006C35",
-  "theme_color": "#006C35",
+  "background_color": "#162657",
+  "theme_color": "#162657",
   "icons": [
     {
       "src": "/icons/icon-192.png",

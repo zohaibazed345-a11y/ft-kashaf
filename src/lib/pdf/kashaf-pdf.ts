@@ -139,14 +139,19 @@ const INSPECTION_GROUPS: Array<{
 
 let cachedSemiBoldFont: Uint8Array | null = null;
 let cachedBoldFont: Uint8Array | null = null;
+let cachedStampImage: Uint8Array | null = null;
 
-async function fetchFontBytes(urlPath: string): Promise<Uint8Array | null> {
+async function fetchPublicAssetBytes(
+  urlPath: string,
+  subDir: 'fonts' | 'images',
+  minBytes = 1000
+): Promise<Uint8Array | null> {
   if (typeof window !== 'undefined') {
     try {
       const res = await fetch(urlPath);
       if (res.ok) {
         const buf = new Uint8Array(await res.arrayBuffer());
-        if (buf.length > 10000) return buf;
+        if (buf.length > minBytes) return buf;
       }
     } catch {
       return null;
@@ -154,7 +159,7 @@ async function fetchFontBytes(urlPath: string): Promise<Uint8Array | null> {
     return null;
   }
 
-  // Node / server / test runtime fallback: load directly from public/fonts/
+  // Node / server / test runtime fallback: load directly from public/<subDir>/
   try {
     const fileName = urlPath.split('/').pop();
     if (!fileName) return null;
@@ -163,15 +168,30 @@ async function fetchFontBytes(urlPath: string): Promise<Uint8Array | null> {
     ) => Promise<unknown>;
     const fs = (await dynamicImport('node:fs')) as typeof import('node:fs');
     const path = (await dynamicImport('node:path')) as typeof import('node:path');
-    const fontPath = path.join(process.cwd(), 'public', 'fonts', fileName);
-    if (fs.existsSync(fontPath)) {
-      const buf = new Uint8Array(fs.readFileSync(fontPath));
-      if (buf.length > 10000) return buf;
+    const assetPath = path.join(process.cwd(), 'public', subDir, fileName);
+    if (fs.existsSync(assetPath)) {
+      const buf = new Uint8Array(fs.readFileSync(assetPath));
+      if (buf.length > minBytes) return buf;
     }
   } catch {
     return null;
   }
   return null;
+}
+
+async function fetchFontBytes(urlPath: string): Promise<Uint8Array | null> {
+  return fetchPublicAssetBytes(urlPath, 'fonts', 10000);
+}
+
+async function loadCompanyStampBytes(): Promise<Uint8Array | null> {
+  if (!cachedStampImage) {
+    cachedStampImage = await fetchPublicAssetBytes(
+      '/images/ft-company-stamp.png',
+      'images',
+      1000
+    );
+  }
+  return cachedStampImage;
 }
 
 async function loadBundledArabicFonts(provided?: Uint8Array): Promise<{
@@ -354,11 +374,25 @@ export async function generateKashafPdfBytes(
     }
   }
 
-  const saudiGreen = rgb(0, 0.424, 0.208); // #006C35
-  const deepSlate = rgb(0.059, 0.09, 0.165); // #0F172A
+  let stampImage: PDFImage | null = null;
+  const stampBytes = await loadCompanyStampBytes();
+  if (stampBytes) {
+    try {
+      stampImage = await pdfDoc.embedPng(stampBytes);
+    } catch {
+      stampImage = null;
+    }
+  }
+
+  const brandNavy = rgb(0.086, 0.149, 0.341); // #162657
+  const brandNavyLight = rgb(0.149, 0.235, 0.514); // #263C83
+  const brandOrange = rgb(0.957, 0.486, 0.125); // #F47C20
+  const saudiGreen = brandNavy;
+  const deepSlate = rgb(0.086, 0.149, 0.341); // #162657
   const mutedGray = rgb(0.35, 0.4, 0.48);
-  const borderGray = rgb(0.8, 0.84, 0.88);
-  const lightBg = rgb(0.95, 0.98, 0.96);
+  const borderGray = rgb(0.8, 0.84, 0.9);
+  const lightBg = rgb(0.945, 0.96, 0.99);
+  const statusOkGreen = rgb(0, 0.424, 0.208);
   const dangerRed = rgb(0.75, 0.12, 0.12);
   const white = rgb(1, 1, 1);
 
@@ -446,29 +480,53 @@ export async function generateKashafPdfBytes(
       y: height - headerHeight,
       width,
       height: headerHeight,
-      color: saudiGreen,
+      color: brandNavy,
+    });
+    // Crisp Orange accent bar under Navy header
+    page.drawRectangle({
+      x: 0,
+      y: height - headerHeight - 3,
+      width,
+      height: 3,
+      color: brandOrange,
     });
 
     // Row 1: English Company Name (left) + Arabic Company Name (right)
-    drawEn(page, 'FT INTERNATIONAL SERVICES', margin, height - 22, 11, white, true);
-    drawArRight(page, 'شركة إف تي إنترناشونال سيرفيسز', arRightEdge, height - 22, 10.5, white, true);
+    drawEn(page, 'FT INTERNATIONAL SERVICES', margin, height - 21, 11, white, true);
+    drawArRight(page, 'شركة إف تي إنترناشونال سيرفيسز', arRightEdge, height - 21, 10.5, white, true);
 
     // Row 2: Page EN + Title EN (left) + Title AR + Page AR (right)
-    drawEn(page, `PAGE ${pageNum}/4 - ${titleEn}`, margin, height - 42, 9, rgb(0.9, 0.98, 0.92), true);
-    drawArRight(page, `${titleAr} - صفحة ${pageNum} من 4`, arRightEdge, height - 42, 9, rgb(0.9, 0.98, 0.92), true);
+    drawEn(page, `PAGE ${pageNum}/4 - ${titleEn}`, margin, height - 40, 8.8, rgb(1, 0.88, 0.76), true);
+    drawArRight(page, `${titleAr} - صفحة ${pageNum} من 4`, arRightEdge, height - 40, 8.8, rgb(1, 0.88, 0.76), true);
 
-    // Row 3: Metadata EN (left) + Arabic Unified No (right)
+    // Row 3: Metadata EN (left) + Arabic LLC / Unified No (right)
     drawEn(
       page,
       `Unified No: 7054629014 | TGA: ${input.company.tgaLicenseNumber} | Trip: ${input.manifestNumber} | Date: ${tripDate}`,
       margin,
-      height - 62,
-      7.5,
-      rgb(0.92, 0.97, 0.94),
+      height - 60,
+      7.2,
+      rgb(0.88, 0.92, 0.98),
+      false
+    );
+    drawArRight(
+      page,
+      'شركة ذات مسؤولية محدودة | الرقم الوطني الموحد: 7054629014',
+      arRightEdge,
+      height - 60,
+      7.2,
+      rgb(0.88, 0.92, 0.98),
       false
     );
 
-    // Top-right QR verification code
+    // Top-right QR verification code (white backing for crisp scan)
+    page.drawRectangle({
+      x: qrLeft,
+      y: height - 68,
+      width: 58,
+      height: 58,
+      color: white,
+    });
     page.drawImage(qrImage, {
       x: qrLeft + 2,
       y: height - 66,
@@ -476,31 +534,58 @@ export async function generateKashafPdfBytes(
       height: 54,
     });
 
-    // Footer with Madinah Address
+    // Footer with Company Unified No, Madinah Address, SHA-256 & Page X/4
     page.drawLine({
-      start: { x: margin, y: 38 },
-      end: { x: width - margin, y: 38 },
-      thickness: 0.75,
-      color: borderGray,
+      start: { x: margin, y: 40 },
+      end: { x: width - margin, y: 40 },
+      thickness: 0.9,
+      color: brandOrange,
     });
     drawEn(
       page,
-      'Abdul Mohsin Ibn Abdul Aziz Street 6500, Al Jumuah District, Madinah 42316, Saudi Arabia',
+      'FT INTERNATIONAL SERVICES | Unified No. 7054629014',
       margin,
-      25,
+      28,
       7,
+      brandNavy,
+      true
+    );
+    drawArRight(
+      page,
+      'شركة إف تي إنترناشونال سيرفيسز | الرقم الوطني الموحد 7054629014',
+      width - margin,
+      28,
+      7,
+      brandNavy,
+      true
+    );
+    drawEn(
+      page,
+      'OFFICE: Abdul Mohsin Ibn Abdul Aziz Street 6500, Al Jumuah District, Madinah 42316, Saudi Arabia',
+      margin,
+      18,
+      6.5,
       mutedGray
     );
     drawEn(
       page,
-      `SHA-256: ${sha256Hash.slice(0, 32)}... | Page ${pageNum}/4`,
+      `SHA-256: ${sha256Hash.slice(0, 32)}... | PAGE ${pageNum}/4`,
       margin,
-      14,
+      9,
       6.5,
       mutedGray
     );
+    drawArRight(
+      page,
+      `صفحة ${pageNum} من 4`,
+      width - margin,
+      9,
+      7,
+      brandNavyLight,
+      true
+    );
 
-    return height - headerHeight - 16;
+    return height - headerHeight - 18;
   };
 
   const drawBilingualSection = (
@@ -622,23 +707,38 @@ export async function generateKashafPdfBytes(
   ];
   sigBoxes.forEach((box, idx) => {
     const x = margin + 8 + idx * 176;
-    drawEn(page1, box.en, x, y1 - 4, 8, mutedGray, true);
-    drawArRight(page1, box.ar, x + 160, y1 - 4, 8, mutedGray, true);
+    drawEn(page1, box.en, x, y1 - 4, 8, brandNavy, true);
+    drawArRight(page1, box.ar, x + 160, y1 - 4, 8, brandNavy, true);
     page1.drawRectangle({
       x,
-      y: y1 - 66,
+      y: y1 - 74,
       width: 160,
-      height: 54,
+      height: 62,
       borderColor: borderGray,
-      borderWidth: 0.75,
+      borderWidth: 0.85,
     });
   });
+  // Customer box details
+  drawEn(page1, customerName.slice(0, 26), margin + 14, y1 - 28, 7.8, deepSlate, true);
+  drawArRight(page1, 'معتمد نظاما', margin + 162, y1 - 54, 8, statusOkGreen, true);
+  // Carrier box details + optional driver signature
+  drawEn(page1, 'FT International Services', margin + 190, y1 - 24, 7.5, brandNavy, true);
+  drawEn(page1, 'Unified No: 7054629014', margin + 190, y1 - 35, 7, mutedGray, false);
   if (signatureImage) {
     page1.drawImage(signatureImage, {
-      x: margin + 190,
-      y: y1 - 60,
-      width: 120,
-      height: 42,
+      x: margin + 198,
+      y: y1 - 70,
+      width: 110,
+      height: 32,
+    });
+  }
+  // Company Stamp box — embed circular blue FT International Services stamp
+  if (stampImage) {
+    page1.drawImage(stampImage, {
+      x: margin + 412,
+      y: y1 - 71,
+      width: 56,
+      height: 56,
     });
   }
 
@@ -826,7 +926,7 @@ export async function generateKashafPdfBytes(
     y4 = drawBilingualSection(page4, y4, group.titleEn, group.titleAr);
     for (const item of group.items) {
       const isOk = checklist[item.key];
-      const statusColor = isOk ? saudiGreen : dangerRed;
+      const statusColor = isOk ? statusOkGreen : dangerRed;
 
       page4.drawRectangle({
         x: margin,
@@ -868,16 +968,56 @@ export async function generateKashafPdfBytes(
     page4,
     y4,
     'DRIVER DECLARATION & COMPANY APPROVAL',
-    'إقرار السائق واعتماد الشركة'
+    'إقرار السائق واعتماد الفحص'
   );
-  drawEn(page4, `Driver Declaration: ${sanitizeAscii(input.driver.fullNameEn)}`, margin + 8, y4 - 4, 8, deepSlate, true);
-  drawEn(page4, 'Company Approval: FT International Services', margin + 280, y4 - 4, 8, deepSlate, true);
+  // Left box: Driver Declaration
+  page4.drawRectangle({
+    x: margin,
+    y: y4 - 64,
+    width: 310,
+    height: 62,
+    borderColor: borderGray,
+    borderWidth: 0.85,
+  });
+  drawEn(page4, `Driver: ${sanitizeAscii(input.driver.fullNameEn)}`, margin + 8, y4 - 16, 8, brandNavy, true);
+  drawArRight(
+    page4,
+    'أقر بأنني قمت بفحص المركبة وأنها صالحة للتشغيل',
+    margin + 302,
+    y4 - 30,
+    7.5,
+    mutedGray,
+    false
+  );
   if (signatureImage) {
     page4.drawImage(signatureImage, {
-      x: margin + 8,
-      y: y4 - 52,
-      width: 120,
-      height: 40,
+      x: margin + 10,
+      y: y4 - 60,
+      width: 105,
+      height: 28,
+    });
+  }
+  // Right box: Company Approval + Circular Blue Stamp
+  const compBoxX = margin + 322;
+  const compBoxW = w4 - margin - compBoxX;
+  page4.drawRectangle({
+    x: compBoxX,
+    y: y4 - 64,
+    width: compBoxW,
+    height: 62,
+    borderColor: borderGray,
+    borderWidth: 0.85,
+  });
+  drawEn(page4, 'COMPANY APPROVAL', compBoxX + 8, y4 - 16, 7.5, brandNavy, true);
+  drawArRight(page4, 'اعتماد الشركة', compBoxX + compBoxW - 8, y4 - 16, 7.5, brandNavy, true);
+  drawEn(page4, 'FT International Services', compBoxX + 8, y4 - 30, 7, mutedGray, false);
+  drawEn(page4, '7054629014', compBoxX + 8, y4 - 41, 7, mutedGray, false);
+  if (stampImage) {
+    page4.drawImage(stampImage, {
+      x: compBoxX + compBoxW - 64,
+      y: y4 - 61,
+      width: 54,
+      height: 54,
     });
   }
 
