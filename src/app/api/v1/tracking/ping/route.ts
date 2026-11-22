@@ -7,12 +7,17 @@ import { AuthError, assertRole, canAccessDriverResource } from '@/lib/auth/rbac'
 
 const trackingPingSchema = z.object({
   driverId: z.string().uuid(),
+  driverSessionId: z.string().uuid().optional(),
+  deviceId: z.string().max(120).optional(),
   vehicleId: z.string().uuid().optional(),
   manifestId: z.string().uuid().optional(),
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
   speedKmh: z.number().min(0).max(300).optional(),
   heading: z.number().min(0).max(360).optional(),
+  accuracy: z.number().min(0).optional(),
+  gpsEnabled: z.boolean().default(true),
+  gpsErrorReason: z.enum(['LOCATION_OFF', 'PERMISSION_REVOKED']).optional(),
   recordedAt: z.union([z.number().int().positive(), z.string()]).optional(),
   sourceMode: z.enum(['REALTIME', 'OFFLINE_SYNC']).default('REALTIME'),
 });
@@ -49,6 +54,33 @@ export async function POST(request: Request) {
 
     const recordedDate =
       ping.recordedAt !== undefined ? new Date(ping.recordedAt) : new Date();
+
+    // Instant Location-Off / Permission-Revoked alert — preserve last known coordinates
+    if (!ping.gpsEnabled) {
+      await db
+        .update(drivers)
+        .set({
+          lastSeenAt: recordedDate,
+          trackingStatus: 'LOCATION_OFF',
+        })
+        .where(eq(drivers.id, ping.driverId));
+
+      return NextResponse.json({
+        ok: true,
+        driverId: ping.driverId,
+        trackingStatus: 'LOCATION_OFF',
+        gpsErrorReason: ping.gpsErrorReason ?? 'LOCATION_OFF',
+        recordedAt: recordedDate.toISOString(),
+      });
+    }
+
+    if (ping.latitude === undefined || ping.longitude === undefined) {
+      return NextResponse.json(
+        { error: 'latitude and longitude are required when gpsEnabled is true' },
+        { status: 400 }
+      );
+    }
+
     const speed = ping.speedKmh ?? 0;
     const trackingStatus = speed > 3 ? 'MOVING' : 'IDLE';
 

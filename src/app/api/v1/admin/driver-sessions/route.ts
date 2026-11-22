@@ -38,6 +38,10 @@ export async function GET(request: Request) {
         driverNameEn: drivers.fullNameEn,
         driverNameAr: drivers.fullNameAr,
         mobileNumber: drivers.mobileNumber,
+        trackingStatus: drivers.trackingStatus,
+        lastLat: drivers.lastLat,
+        lastLng: drivers.lastLng,
+        lastSeenAt: drivers.lastSeenAt,
         plateNumberEn: vehicles.plateNumberEn,
         vehicleModel: vehicles.vehicleModel,
       })

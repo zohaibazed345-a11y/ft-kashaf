@@ -15,7 +15,10 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
 import { DEFAULT_INSPECTION_CHECKLIST } from '@/db/schema';
+import { getOrCreateDeviceId, loadOfflineAuthSession } from '@/lib/offline/auth-session';
 import { FtPreloader } from '@/components/common/ft-preloader';
 import { LanguageSwitcher } from '@/components/ui/language-switcher';
 import { useAuth } from '@/components/providers/auth-provider';
@@ -117,6 +120,165 @@ export default function DriverMinimalPage() {
   const [issuedHash, setIssuedHash] = React.useState<string | null>(null);
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [locationBlocked, setLocationBlocked] = React.useState<boolean>(false);
+
+  // Continuous real-time GPS heartbeat + instant Location-Off detection
+  React.useEffect(() => {
+    const activeDriverId = driverProfile?.id ?? user?.driverId ?? '';
+    if (!isAuthenticated || !activeDriverId) return;
+
+    let cancelled = false;
+    let watchId: string | number | null = null;
+    let lastSentMs = 0;
+
+    const sendPing = async (payload: Record<string, unknown>) => {
+      const session = loadOfflineAuthSession();
+      if (!session?.accessToken) return;
+      try {
+        await fetch('/api/v1/tracking/ping', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.accessToken}`,
+          },
+          body: JSON.stringify({
+            driverId: activeDriverId,
+            driverSessionId: session.driverSessionId ?? undefined,
+            deviceId: getOrCreateDeviceId(),
+            vehicleId: assignedVehicle?.id ?? undefined,
+            recordedAt: Date.now(),
+            ...payload,
+          }),
+        });
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+
+    const reportLocationOff = (reason: 'LOCATION_OFF' | 'PERMISSION_REVOKED') => {
+      if (cancelled) return;
+      setLocationBlocked(true);
+      void sendPing({ gpsEnabled: false, gpsErrorReason: reason });
+    };
+
+    const handleCoords = (
+      latitude: number,
+      longitude: number,
+      speed?: number | null,
+      heading?: number | null,
+      accuracy?: number | null
+    ) => {
+      if (cancelled) return;
+      setLocationBlocked(false);
+      const now = Date.now();
+      if (now - lastSentMs < 5000) return;
+      lastSentMs = now;
+      void sendPing({
+        gpsEnabled: true,
+        latitude,
+        longitude,
+        ...(typeof speed === 'number' && speed >= 0 ? { speedKmh: speed * 3.6 } : {}),
+        ...(typeof heading === 'number' && heading >= 0 ? { heading } : {}),
+        ...(typeof accuracy === 'number' && accuracy >= 0 ? { accuracy } : {}),
+      });
+    };
+
+    const pollOnce = async () => {
+      try {
+        if (Capacitor.isNativePlatform()) {
+          const pos = await Geolocation.getCurrentPosition({
+            enableHighAccuracy: true,
+            timeout: 8000,
+          });
+          handleCoords(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            pos.coords.speed,
+            pos.coords.heading,
+            pos.coords.accuracy
+          );
+        } else if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) =>
+              handleCoords(
+                pos.coords.latitude,
+                pos.coords.longitude,
+                pos.coords.speed,
+                pos.coords.heading,
+                pos.coords.accuracy
+              ),
+            (err) =>
+              reportLocationOff(err.code === 1 ? 'PERMISSION_REVOKED' : 'LOCATION_OFF'),
+            { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
+          );
+        }
+      } catch {
+        reportLocationOff('LOCATION_OFF');
+      }
+    };
+
+    // Start live watch + 12-second periodic heartbeat fallback
+    if (Capacitor.isNativePlatform()) {
+      void Geolocation.watchPosition(
+        { enableHighAccuracy: true, timeout: 10000 },
+        (pos, err) => {
+          if (err || !pos) {
+            reportLocationOff('LOCATION_OFF');
+            return;
+          }
+          handleCoords(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            pos.coords.speed,
+            pos.coords.heading,
+            pos.coords.accuracy
+          );
+        }
+      ).then((id) => {
+        watchId = id;
+      });
+    } else if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+      watchId = navigator.geolocation.watchPosition(
+        (pos) =>
+          handleCoords(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            pos.coords.speed,
+            pos.coords.heading,
+            pos.coords.accuracy
+          ),
+        (err) =>
+          reportLocationOff(err.code === 1 ? 'PERMISSION_REVOKED' : 'LOCATION_OFF'),
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      );
+    }
+
+    const heartbeatTimer = window.setInterval(() => {
+      void pollOnce();
+    }, 12000);
+
+    const onResume = () => {
+      if (document.visibilityState === 'visible') {
+        void pollOnce();
+      }
+    };
+    document.addEventListener('visibilitychange', onResume);
+
+    void pollOnce();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(heartbeatTimer);
+      document.removeEventListener('visibilitychange', onResume);
+      if (watchId !== null) {
+        if (Capacitor.isNativePlatform() && typeof watchId === 'string') {
+          void Geolocation.clearWatch({ id: watchId });
+        } else if (typeof watchId === 'number' && 'geolocation' in navigator) {
+          navigator.geolocation.clearWatch(watchId);
+        }
+      }
+    };
+  }, [isAuthenticated, driverProfile?.id, user?.driverId, assignedVehicle?.id]);
 
   // Initialize client-only date, time, and manifestNumber after mount (avoids SSR hydration #418)
   React.useEffect(() => {
@@ -467,6 +629,29 @@ export default function DriverMinimalPage() {
         <FtPreloader label={isRtl ? 'لوڈ ہو رہا ہے...' : 'Loading FT Kashaf...'} />
       ) : !isAuthenticated ? (
         <PinLoginScreen />
+      ) : locationBlocked ? (
+        <div className="mx-auto max-w-md px-4 py-12 text-center">
+          <div className="rounded-3xl border-2 border-red-600 bg-white p-6 shadow-md">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-600">
+              <MapPin className="h-9 w-9" />
+            </div>
+            <h1 className="mt-4 text-xl font-black text-red-700">
+              {isRtl ? 'موبائل لوکیشن بند ہے!' : 'Device Location is Turned Off!'}
+            </h1>
+            <p className="mt-2 text-sm font-semibold text-slate-600">
+              {isRtl
+                ? 'جاری رکھنے کے لیے براہ کرم اپنے فون کی سیٹنگز سے لوکیشن (GPS) آن کریں۔ ایڈمن پینل کو مطلع کر دیا گیا ہے۔'
+                : 'Please re-enable Location (GPS) in your phone settings to continue. The Admin Panel has been notified.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="ft-press mt-6 min-h-[56px] w-full rounded-2xl bg-[#F47C20] px-6 text-base font-black text-white shadow-md hover:bg-[#D9650F] hover:text-white"
+            >
+              {isRtl ? 'لوکیشن دوبارہ چیک کریں' : 'Re-Check Location'}
+            </button>
+          </div>
+        </div>
       ) : (
         <main className="ft-fade-up mx-auto max-w-2xl space-y-4 px-4 py-5 pb-12">
           {/* Top Auto-Filled Driver & Vehicle Banner (No Logout / No Visible GPS Bar) */}

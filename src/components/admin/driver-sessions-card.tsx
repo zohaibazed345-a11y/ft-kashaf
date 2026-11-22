@@ -16,6 +16,10 @@ interface DriverSessionItem {
   driverNameEn: string;
   driverNameAr: string;
   mobileNumber: string;
+  trackingStatus: string | null;
+  lastLat: string | null;
+  lastLng: string | null;
+  lastSeenAt: string | null;
   plateNumberEn: string | null;
   vehicleModel: string | null;
 }
@@ -58,6 +62,10 @@ export function DriverSessionsCard() {
 
   React.useEffect(() => {
     void fetchSessions();
+    const timer = window.setInterval(() => {
+      void fetchSessions();
+    }, 8000);
+    return () => window.clearInterval(timer);
   }, [fetchSessions]);
 
   const handleAction = async (
@@ -194,30 +202,67 @@ export function DriverSessionsCard() {
           </p>
         ) : (
           <div className="space-y-2">
-            {active.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-[#162657]/25 bg-[#EEF2FF] px-4 py-3"
-              >
-                <div>
-                  <p className="text-sm font-extrabold text-[#162657]">
-                    {item.driverNameEn} ({item.iqamaNumber})
-                  </p>
-                  <p className="text-xs font-semibold text-slate-600">
-                    {item.plateNumberEn || 'No Vehicle'} • {item.vehicleModel || 'Umrah Fleet'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={busyId === item.id}
-                  onClick={() => void handleAction('CLOSE', item.id)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#162657] px-4 text-xs font-black text-white hover:bg-red-600 hover:text-white disabled:opacity-60"
+            {active.map((item) => {
+              const lastSeenMs = item.lastSeenAt ? Date.parse(item.lastSeenAt) : NaN;
+              const ageSec = Number.isNaN(lastSeenMs)
+                ? null
+                : Math.max(0, Math.floor((Date.now() - lastSeenMs) / 1000));
+              const isLocationOff = item.trackingStatus === 'LOCATION_OFF';
+              const isDelayed = !isLocationOff && (ageSec === null || ageSec > 45);
+              const coordsLabel =
+                item.lastLat && item.lastLng
+                  ? `${Number(item.lastLat).toFixed(5)}, ${Number(item.lastLng).toFixed(5)}`
+                  : null;
+
+              return (
+                <div
+                  key={item.id}
+                  className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 ${
+                    isLocationOff
+                      ? 'border-red-600 bg-red-50'
+                      : isDelayed
+                        ? 'border-amber-500 bg-amber-50'
+                        : 'border-[#162657]/25 bg-[#EEF2FF]'
+                  }`}
                 >
-                  <PowerOff className="h-4 w-4" />
-                  <span>{isRtl ? 'سیشن بند کریں' : 'Close Session'}</span>
-                </button>
-              </div>
-            ))}
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-extrabold text-[#162657]">
+                        {item.driverNameEn} ({item.iqamaNumber})
+                      </p>
+                      {isLocationOff ? (
+                        <span className="rounded-md bg-red-600 px-2 py-0.5 text-[11px] font-black text-white">
+                          {isRtl ? 'موبائل لوکیشن بند ہے' : 'Location Off'}
+                        </span>
+                      ) : isDelayed ? (
+                        <span className="rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-black text-white">
+                          {isRtl ? 'سگنل تاخیر' : 'Signal Delayed'}
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-black text-white">
+                          {isRtl
+                            ? `لائیو • ${ageSec}s پہلے`
+                            : `LIVE • ${ageSec}s ago`}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs font-semibold text-slate-600">
+                      {item.plateNumberEn || 'No Vehicle'} • {item.vehicleModel || 'Umrah Fleet'}
+                      {coordsLabel ? ` • GPS: ${coordsLabel}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId === item.id}
+                    onClick={() => void handleAction('CLOSE', item.id)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#162657] px-4 text-xs font-black text-white hover:bg-red-600 hover:text-white disabled:opacity-60"
+                  >
+                    <PowerOff className="h-4 w-4" />
+                    <span>{isRtl ? 'سیشن بند کریں' : 'Close Session'}</span>
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
