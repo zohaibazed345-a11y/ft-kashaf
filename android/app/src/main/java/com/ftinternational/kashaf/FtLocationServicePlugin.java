@@ -1,8 +1,12 @@
 package com.ftinternational.kashaf;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.Plugin;
@@ -39,6 +43,21 @@ public class FtLocationServicePlugin extends Plugin {
 
         Intent serviceIntent = new Intent(getContext(), LocationForegroundService.class);
         ContextCompat.startForegroundService(getContext(), serviceIntent);
+
+        // Request battery optimization exemption once if not yet granted so Doze never kills shift tracking
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && getActivity() != null) {
+                PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+                String pkg = getContext().getPackageName();
+                if (pm != null && !pm.isIgnoringBatteryOptimizations(pkg)) {
+                    Intent batteryIntent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    batteryIntent.setData(Uri.parse("package:" + pkg));
+                    getActivity().startActivity(batteryIntent);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
         call.resolve();
     }
 

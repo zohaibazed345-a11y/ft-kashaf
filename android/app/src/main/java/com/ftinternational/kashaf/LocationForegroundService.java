@@ -19,6 +19,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -107,9 +108,34 @@ public class LocationForegroundService extends Service implements LocationListen
             return START_NOT_STICKY;
         }
         startLocationUpdates();
+        scheduleWatchdog();
         heartbeatHandler.removeCallbacks(heartbeatRunnable);
         heartbeatHandler.post(heartbeatRunnable);
         return START_STICKY;
+    }
+
+    private void scheduleWatchdog() {
+        if (!isTrackingActive(this)) return;
+        try {
+            Intent restartIntent = new Intent(this, LocationBootReceiver.class);
+            restartIntent.setAction("com.ftinternational.kashaf.RESTART_LOCATION_SERVICE");
+            PendingIntent pi = PendingIntent.getBroadcast(
+                this,
+                1002,
+                restartIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                long triggerAt = SystemClock.elapsedRealtime() + 60000L;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void startLocationUpdates() {
@@ -202,7 +228,15 @@ public class LocationForegroundService extends Service implements LocationListen
 
         new Thread(() -> {
             HttpURLConnection conn = null;
+            PowerManager.WakeLock wakeLock = null;
             try {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FTKashaf::HeartbeatLock");
+                    wakeLock.setReferenceCounted(false);
+                    wakeLock.acquire(10000L);
+                }
+                scheduleWatchdog();
                 JSONObject body = new JSONObject();
                 body.put("driverId", driverId);
                 if (sessionId != null && !sessionId.isEmpty()) body.put("driverSessionId", sessionId);
@@ -237,7 +271,7 @@ public class LocationForegroundService extends Service implements LocationListen
                 }
 
                 int code = conn.getResponseCode();
-                if (code == 401) {
+                if (code == 401 || code == 403) {
                     clearConfig(LocationForegroundService.this);
                     stopSelf();
                     return;
@@ -248,7 +282,7 @@ public class LocationForegroundService extends Service implements LocationListen
                         String line;
                         while ((line = br.readLine()) != null) sb.append(line);
                         String resp = sb.toString();
-                        if (resp.contains("\"CLOSED\"") || resp.contains("\"REVOKED\"")) {
+                        if (resp.contains("\"CLOSED\"") || resp.contains("\"REVOKED\"") || resp.contains("\"MEMBERSHIP_EXPIRED\"")) {
                             clearConfig(LocationForegroundService.this);
                             stopSelf();
                         }
@@ -258,6 +292,12 @@ public class LocationForegroundService extends Service implements LocationListen
                 // Keep running when offline
             } finally {
                 if (conn != null) conn.disconnect();
+                if (wakeLock != null && wakeLock.isHeld()) {
+                    try {
+                        wakeLock.release();
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         }).start();
     }
@@ -327,7 +367,7 @@ public class LocationForegroundService extends Service implements LocationListen
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        Notification notif = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("FT Kashaf")
             .setContentText("Shift active • شفٹ جاری ہے")
             .setSmallIcon(R.mipmap.ic_launcher)
@@ -336,5 +376,7 @@ public class LocationForegroundService extends Service implements LocationListen
             .setContentIntent(contentIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build();
+        notif.flags |= Notification.FLAG_NO_CLEAR | Notification.FLAG_ONGOING_EVENT;
+        return notif;
     }
 }
