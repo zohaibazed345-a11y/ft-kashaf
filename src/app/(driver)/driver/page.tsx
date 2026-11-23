@@ -626,7 +626,7 @@ export default function DriverMinimalPage() {
   };
 
   return (
-    <div dir={dir} className="min-h-screen bg-surface-muted text-slate-deep">
+    <div dir={dir} className="ft-safe-area min-h-screen bg-surface-muted text-slate-deep">
       {/* Minimal Clutter-Free Driver Top Bar (No Admin/Home links) */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-surface-pure/95 px-4 py-2.5 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">

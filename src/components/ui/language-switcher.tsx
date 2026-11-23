@@ -3,52 +3,52 @@
 import * as React from 'react';
 import { Globe } from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
+import type { SupportedLocale } from '@/locales/i18n';
 import { cn } from '@/lib/utils';
 
 export interface LanguageSwitcherProps {
   className?: string;
 }
 
+const LOCALE_OPTIONS: Array<{ code: SupportedLocale; label: string }> = [
+  { code: 'ur-PK', label: 'اردو' },
+  { code: 'en-US', label: 'EN' },
+  { code: 'ar-SA', label: 'عربي' },
+];
+
 export function LanguageSwitcher({ className }: LanguageSwitcherProps) {
-  const { locale, toggleLocale, t } = useLanguage();
-  const isUrdu = locale === 'ur-PK';
+  const { locale, setLocale, t } = useLanguage();
 
   return (
-    <button
-      type="button"
-      onClick={toggleLocale}
+    <div
+      role="group"
       aria-label={t('nav.switchLanguage')}
+      dir="ltr"
       className={cn(
-        'inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-2 rounded-xl border-2 border-[#162657] bg-white px-3 py-2 text-sm font-extrabold text-[#162657] transition-colors hover:bg-[#EEF2FF] hover:text-[#162657] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F47C20] focus-visible:ring-offset-2',
+        'inline-flex min-h-[44px] items-center gap-1 rounded-xl border-2 border-[#162657] bg-white p-1 text-xs font-extrabold text-[#162657] shadow-sm',
         className
       )}
     >
-      <Globe className="h-4 w-4 shrink-0 text-[#F47C20]" aria-hidden="true" />
-      <span className="flex items-center gap-1.5" dir="ltr">
-        <span
-          className={cn(
-            'rounded px-1.5 py-0.5',
-            isUrdu
-              ? 'bg-[#162657] text-white'
-              : 'text-[#162657]/70'
-          )}
-        >
-          اردو
-        </span>
-        <span className="text-slate-400" aria-hidden="true">
-          |
-        </span>
-        <span
-          className={cn(
-            'rounded px-1.5 py-0.5',
-            !isUrdu
-              ? 'bg-[#162657] text-white'
-              : 'text-[#162657]/70'
-          )}
-        >
-          EN
-        </span>
-      </span>
-    </button>
+      <Globe className="mx-1 h-4 w-4 shrink-0 text-[#F47C20]" aria-hidden="true" />
+      {LOCALE_OPTIONS.map((opt) => {
+        const active = locale === opt.code;
+        return (
+          <button
+            key={opt.code}
+            type="button"
+            onClick={() => setLocale(opt.code)}
+            aria-pressed={active}
+            className={cn(
+              'min-h-[34px] rounded-lg px-2 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F47C20]',
+              active
+                ? 'bg-[#162657] text-white'
+                : 'bg-white text-[#162657] hover:bg-[#EEF2FF] hover:text-[#162657]'
+            )}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }

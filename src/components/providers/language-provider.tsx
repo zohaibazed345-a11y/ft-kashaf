@@ -23,7 +23,7 @@ interface LanguageContextValue {
 const LanguageContext = React.createContext<LanguageContextValue | null>(null);
 
 function isSupportedLocale(value: string | null): value is SupportedLocale {
-  return value === 'ur-PK' || value === 'en-US';
+  return value === 'ur-PK' || value === 'en-US' || value === 'ar-SA';
 }
 
 function applyDocumentDirection(locale: SupportedLocale): void {
@@ -62,7 +62,9 @@ function LanguageStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleLocale = React.useCallback(() => {
-    setLocale(locale === 'ur-PK' ? 'en-US' : 'ur-PK');
+    const next: SupportedLocale =
+      locale === 'ur-PK' ? 'en-US' : locale === 'en-US' ? 'ar-SA' : 'ur-PK';
+    setLocale(next);
   }, [locale, setLocale]);
 
   const dir = getDirectionForLocale(locale);

@@ -54,9 +54,28 @@
   transform: scale(0.97);
 }
 
+@keyframes ftLogoFloat {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.03);
+  }
+}
+
+.ft-logo-float {
+  animation: ftLogoFloat 1.8s ease-in-out infinite;
+}
+
+.ft-safe-area {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: max(2.5rem, env(safe-area-inset-bottom));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ft-fade-up,
-  .ft-pop-in {
+  .ft-pop-in,
+  .ft-logo-float {
     animation: none;
   }
   .ft-press {
