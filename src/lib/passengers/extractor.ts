@@ -207,12 +207,13 @@ export function isValidPassportNo(val: string): boolean {
 export function isValidHumanName(val: string): boolean {
   const cleaned = sanitizeCleanText(val);
   if (cleaned.length < 3 || cleaned.length > 80) return false;
+  if (cleaned.includes('<<<')) return false;
   if (isLikelyGarbageText(cleaned)) return false;
   // Must contain at least 3 alphabetic characters and mostly letters/spaces
   const letters = cleaned.match(/[A-Za-z\u0600-\u06FF]/g)?.length ?? 0;
   if (letters < 3) return false;
   const digits = cleaned.match(/[0-9]/g)?.length ?? 0;
-  if (digits > 2) return false;
+  if (digits > 3) return false;
   return true;
 }
 
@@ -463,13 +464,13 @@ export function parsePassengersAndTripFromText(text: string): {
       const passportNo = normalizePassportNo(matchedRawPassport);
       if (passportNo === '-' || seenPassports.has(passportNo)) continue;
 
+      const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const withoutPassport = line
-        .replace(matchedRawPassport, '')
+        .replace(new RegExp(escapeRe(matchedRawPassport), 'i'), '')
         .replace(/^\d+[.)\-\s]+/, '')
         .trim();
       const nationality = normalizeNationality(detectNationality(withoutPassport));
       const visaType = detectVisaType(withoutPassport);
-      const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       let cleanedName = withoutPassport;
       if (nationality) {
         cleanedName = cleanedName.replace(new RegExp(`\\b${escapeRe(nationality)}\\b`, 'ig'), '');
