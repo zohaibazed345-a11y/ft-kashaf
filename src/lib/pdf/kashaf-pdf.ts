@@ -36,6 +36,8 @@ export interface KashafPdfInput {
     nameEn: string;
     crNumber: string;
     tgaLicenseNumber: string;
+    logoUrl?: string | null;
+    officeAddress?: string | null;
   };
   driver: {
     id: string;
@@ -384,6 +386,50 @@ export async function generateKashafPdfBytes(
     }
   }
 
+  // Embed company custom logo (with fallback to default FT icon) for every page header
+  let companyLogoImage: PDFImage | null = null;
+  const tryEmbedLogoBytes = async (bytes: Uint8Array, isJpg = false): Promise<PDFImage | null> => {
+    try {
+      return isJpg ? await pdfDoc.embedJpg(bytes) : await pdfDoc.embedPng(bytes);
+    } catch {
+      try {
+        return isJpg ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
+      } catch {
+        return null;
+      }
+    }
+  };
+  if (input.company.logoUrl) {
+    try {
+      if (input.company.logoUrl.startsWith('data:')) {
+        const isJpg = input.company.logoUrl.includes('image/jpeg') || input.company.logoUrl.includes('image/jpg');
+        companyLogoImage = await tryEmbedLogoBytes(dataUrlToUint8Array(input.company.logoUrl), isJpg);
+      } else if (typeof window !== 'undefined') {
+        const logoRes = await fetch(input.company.logoUrl);
+        if (logoRes.ok) {
+          const buf = new Uint8Array(await logoRes.arrayBuffer());
+          companyLogoImage = await tryEmbedLogoBytes(buf, input.company.logoUrl.toLowerCase().endsWith('.jpg'));
+        }
+      }
+    } catch {
+      companyLogoImage = null;
+    }
+  }
+  if (!companyLogoImage) {
+    const fallbackLogoBytes = await fetchPublicAssetBytes('/icons/icon-192.png', 'images', 500).catch(() => null);
+    if (fallbackLogoBytes) {
+      companyLogoImage = await tryEmbedLogoBytes(fallbackLogoBytes, false);
+    }
+  }
+
+  const companyNameEnUpper = sanitizeAscii(input.company.nameEn || 'FT International Services').toUpperCase();
+  const companyNameArDisplay = input.company.nameAr || 'شركة إف تي إنترناشونال سيرفيسز';
+  const companyCrDisplay = sanitizeAscii(input.company.crNumber || '7054629014');
+  const companyOfficeDisplay = sanitizeAscii(
+    input.company.officeAddress ||
+      'Abdul Mohsin Ibn Abdul Aziz Street 6500, Al Jumuah District, Madinah 42316, Saudi Arabia'
+  );
+
   const brandNavy = rgb(0.086, 0.149, 0.341); // #162657
   const brandNavyLight = rgb(0.149, 0.235, 0.514); // #263C83
   const brandOrange = rgb(0.957, 0.486, 0.125); // #F47C20
@@ -521,18 +567,35 @@ export async function generateKashafPdfBytes(
       color: brandOrange,
     });
 
-    // Row 1: Prominent Bold Company Name (EN 14pt left + AR 13.5pt right)
-    drawEn(page, 'FT INTERNATIONAL SERVICES', margin, height - 24, 14, white, true);
-    drawArRight(page, 'شركة إف تي إنترناشونال سيرفيسز', arRightEdge, height - 24, 13.5, white, true);
+    const textLeft = companyLogoImage ? margin + 44 : margin;
+    if (companyLogoImage) {
+      page.drawRectangle({
+        x: margin,
+        y: height - 54,
+        width: 36,
+        height: 36,
+        color: white,
+      });
+      page.drawImage(companyLogoImage, {
+        x: margin + 2,
+        y: height - 52,
+        width: 32,
+        height: 32,
+      });
+    }
+
+    // Row 1: Prominent Bold Company Name (EN 13.5pt left + AR 13pt right)
+    drawEn(page, companyNameEnUpper.slice(0, 32), textLeft, height - 24, 13.5, white, true);
+    drawArRight(page, companyNameArDisplay, arRightEdge, height - 24, 13, white, true);
 
     // Row 2: Page EN + Title EN (left) + Title AR + Page AR (right)
-    drawEn(page, `PAGE ${pageNum}/4 - ${titleEn}`, margin, height - 44, 9, rgb(1, 0.88, 0.76), true);
+    drawEn(page, `PAGE ${pageNum}/4 - ${titleEn}`, textLeft, height - 44, 9, rgb(1, 0.88, 0.76), true);
     drawArRight(page, `${titleAr} - صفحة ${pageNum} من 4`, arRightEdge, height - 44, 9, rgb(1, 0.88, 0.76), true);
 
     // Row 3: Metadata EN (left) — dedicated line
     drawEn(
       page,
-      `Unified No: 7054629014 | TGA: ${input.company.tgaLicenseNumber} | Trip: ${input.manifestNumber} | Date: ${tripDate}`,
+      `Unified No: ${companyCrDisplay} | TGA: ${input.company.tgaLicenseNumber} | Trip: ${input.manifestNumber} | Date: ${tripDate}`,
       margin,
       height - 62,
       7.5,
@@ -542,7 +605,7 @@ export async function generateKashafPdfBytes(
     // Row 4: Arabic LLC / Unified No (right) — distinct line so zero collision
     drawArRight(
       page,
-      'شركة ذات مسؤولية محدودة | الرقم الوطني الموحد: 7054629014',
+      `شركة ذات مسؤولية محدودة | الرقم الوطني الموحد: ${companyCrDisplay}`,
       arRightEdge,
       height - 76,
       7.5,
@@ -574,7 +637,7 @@ export async function generateKashafPdfBytes(
     });
     drawEn(
       page,
-      'FT INTERNATIONAL SERVICES | Unified No. 7054629014',
+      `${companyNameEnUpper} | Unified No. ${companyCrDisplay}`,
       margin,
       28,
       7,
@@ -583,7 +646,7 @@ export async function generateKashafPdfBytes(
     );
     drawArRight(
       page,
-      'شركة إف تي إنترناشونال سيرفيسز | الرقم الوطني الموحد 7054629014',
+      `${companyNameArDisplay} | الرقم الوطني الموحد ${companyCrDisplay}`,
       width - margin,
       28,
       7,
@@ -592,7 +655,7 @@ export async function generateKashafPdfBytes(
     );
     drawEn(
       page,
-      'OFFICE: Abdul Mohsin Ibn Abdul Aziz Street 6500, Al Jumuah District, Madinah 42316, Saudi Arabia',
+      `OFFICE: ${companyOfficeDisplay}`,
       margin,
       18,
       6.5,

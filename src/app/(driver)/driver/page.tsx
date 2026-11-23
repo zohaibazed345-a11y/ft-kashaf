@@ -93,11 +93,14 @@ export default function DriverMinimalPage() {
   const {
     user,
     driverProfile,
+    companyProfile,
     assignedVehicle,
+    availableVehicles,
+    selectVehicle,
     isAuthenticated,
     isLoading,
   } = useAuth();
-  const { dir, isRtl, t } = useLanguage();
+  const { locale, dir, isRtl, t } = useLanguage();
   const { isOnline } = useOfflineStatus();
   const {
     isGenerating,
@@ -440,11 +443,13 @@ export default function DriverMinimalPage() {
         status: 'ISSUED',
         issuedAt: new Date().toISOString(),
         company: {
-          id: user?.companyId ?? 'ft-international',
-          nameAr: t('brand.company'),
-          nameEn: 'FT International Services',
-          crNumber: '7054629014',
-          tgaLicenseNumber: '35/00009662',
+          id: companyProfile?.id ?? user?.companyId ?? 'ft-international',
+          nameAr: companyProfile?.nameAr ?? t('brand.company'),
+          nameEn: companyProfile?.nameEn ?? 'FT International Services',
+          crNumber: companyProfile?.crNumber ?? '7054629014',
+          tgaLicenseNumber: companyProfile?.tgaLicenseNumber ?? '35/00009662',
+          logoUrl: companyProfile?.logoUrl ?? null,
+          officeAddress: companyProfile?.officeAddress ?? null,
         },
         driver: {
           id: draft.driverId || user?.driverId || user?.userId || 'driver',
@@ -681,23 +686,48 @@ export default function DriverMinimalPage() {
         </div>
       ) : (
         <main className="ft-fade-up mx-auto max-w-2xl space-y-4 px-4 py-5 pb-12">
-          {/* Top Auto-Filled Driver & Vehicle Banner (No Logout / No Visible GPS Bar) */}
-          <section className="rounded-2xl border-2 border-saudi-green bg-surface-pure p-4 shadow-sm">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-saudi-green text-surface-pure">
-                <Bus className="h-7 w-7" />
+          {/* Top Auto-Filled Driver & Vehicle Banner + Switch Vehicle Selector */}
+          <section className="rounded-2xl border-2 border-[#162657] bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#162657] text-white">
+                  <Bus className="h-7 w-7" />
+                </div>
+                <div>
+                  <h1 className="text-lg font-black text-[#162657]">
+                    {isRtl
+                      ? draft.driverNameAr || draft.driverNameEn || user?.email
+                      : draft.driverNameEn || user?.email}
+                  </h1>
+                  <p className="text-sm font-extrabold text-[#F47C20]">
+                    {draft.plateNumberEn || '6845-STA'} •{' '}
+                    {draft.vehicleModel || 'Hyundai Staria'}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h1 className="text-lg font-black text-slate-deep">
-                  {isRtl
-                    ? draft.driverNameAr || draft.driverNameEn || user?.email
-                    : draft.driverNameEn || user?.email}
-                </h1>
-                <p className="text-sm font-extrabold text-saudi-green-dark">
-                  {draft.plateNumberEn || '6845-STA'} •{' '}
-                  {draft.vehicleModel || 'Hyundai Staria'}
-                </p>
-              </div>
+
+              {availableVehicles.length > 1 && (
+                <div className="w-full sm:w-auto">
+                  <label className="block text-[11px] font-extrabold text-slate-500">
+                    {locale === 'ar-SA'
+                      ? 'تغيير المركبة'
+                      : locale === 'ur-PK'
+                        ? 'گاڑی بدلیں'
+                        : 'Switch Vehicle'}
+                  </label>
+                  <select
+                    value={assignedVehicle?.id ?? ''}
+                    onChange={(e) => selectVehicle(e.target.value)}
+                    className="mt-1 min-h-[42px] w-full rounded-xl border-2 border-[#162657]/30 bg-[#F8FAFC] px-3 text-xs font-extrabold text-[#162657] focus:border-[#F47C20] focus:outline-none"
+                  >
+                    {availableVehicles.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.plateNumberEn} — {v.vehicleModel || v.vehicleType}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           </section>
 

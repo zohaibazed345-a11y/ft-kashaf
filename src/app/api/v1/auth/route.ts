@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { db, appUsers, drivers, driverSessions, vehicles, type UserRole } from '@/db';
+import { db, appUsers, companies, drivers, driverSessions, vehicles, type UserRole } from '@/db';
 import {
   OFFLINE_SESSION_TTL_SECONDS,
   createSessionBundle,
@@ -163,13 +163,26 @@ export async function POST(request: Request) {
       .where(eq(appUsers.driverId, driverRecord.id))
       .limit(1);
 
-    const [assignedVehicle] = driverRecord.assignedVehicleId
-      ? await db
-          .select()
-          .from(vehicles)
-          .where(eq(vehicles.id, driverRecord.assignedVehicleId))
-          .limit(1)
-      : [];
+    const [companyRecord] = await db
+      .select()
+      .from(companies)
+      .where(eq(companies.id, driverRecord.companyId))
+      .limit(1);
+
+    const companyVehicles = await db
+      .select()
+      .from(vehicles)
+      .where(
+        and(
+          eq(vehicles.companyId, driverRecord.companyId),
+          eq(vehicles.status, 'ACTIVE')
+        )
+      );
+
+    const assignedVehicle =
+      companyVehicles.find((v) => v.id === driverRecord.assignedVehicleId) ??
+      companyVehicles[0] ??
+      null;
 
     const bundle = createSessionBundle({
       userId: userRecord?.id ?? driverRecord.id,
@@ -208,6 +221,28 @@ export async function POST(request: Request) {
           null,
         assignedVehicleId: driverRecord.assignedVehicleId,
       },
+      companyProfile: companyRecord
+        ? {
+            id: companyRecord.id,
+            nameEn: companyRecord.nameEn,
+            nameAr: companyRecord.nameAr,
+            crNumber: companyRecord.crNumber,
+            tgaLicenseNumber: companyRecord.tgaLicenseNumber,
+            logoUrl: companyRecord.logoUrl,
+            officeAddress: companyRecord.officeAddress,
+          }
+        : null,
+      availableVehicles: companyVehicles.map((v) => ({
+        id: v.id,
+        plateNumberEn: v.plateNumberEn,
+        plateNumberAr: v.plateNumberAr,
+        vehicleModel: v.vehicleModel,
+        vehicleType: v.vehicleType,
+        seatCapacity: v.seatCapacity,
+        operatingCardNumber: v.operatingCardNumber,
+        chassisNumber: v.chassisNumber,
+        sequenceNumber: v.sequenceNumber,
+      })),
       assignedVehicle: assignedVehicle
         ? {
             id: assignedVehicle.id,
@@ -414,13 +449,26 @@ export async function POST(request: Request) {
         .where(eq(appUsers.driverId, driverRecord.id))
         .limit(1);
 
-      const [assignedVehicle] = driverRecord.assignedVehicleId
-        ? await db
-            .select()
-            .from(vehicles)
-            .where(eq(vehicles.id, driverRecord.assignedVehicleId))
-            .limit(1)
-        : [];
+      const [companyRecord] = await db
+        .select()
+        .from(companies)
+        .where(eq(companies.id, driverRecord.companyId))
+        .limit(1);
+
+      const companyVehicles = await db
+        .select()
+        .from(vehicles)
+        .where(
+          and(
+            eq(vehicles.companyId, driverRecord.companyId),
+            eq(vehicles.status, 'ACTIVE')
+          )
+        );
+
+      const assignedVehicle =
+        companyVehicles.find((v) => v.id === driverRecord.assignedVehicleId) ??
+        companyVehicles[0] ??
+        null;
 
       const bundle = createSessionBundle({
         userId: userRecord?.id ?? driverRecord.id,
@@ -450,7 +498,29 @@ export async function POST(request: Request) {
             null,
           assignedVehicleId: driverRecord.assignedVehicleId,
         },
-        assignedVehicle: assignedVehicle
+        companyProfile: companyRecord
+        ? {
+            id: companyRecord.id,
+            nameEn: companyRecord.nameEn,
+            nameAr: companyRecord.nameAr,
+            crNumber: companyRecord.crNumber,
+            tgaLicenseNumber: companyRecord.tgaLicenseNumber,
+            logoUrl: companyRecord.logoUrl,
+            officeAddress: companyRecord.officeAddress,
+          }
+        : null,
+      availableVehicles: companyVehicles.map((v) => ({
+        id: v.id,
+        plateNumberEn: v.plateNumberEn,
+        plateNumberAr: v.plateNumberAr,
+        vehicleModel: v.vehicleModel,
+        vehicleType: v.vehicleType,
+        seatCapacity: v.seatCapacity,
+        operatingCardNumber: v.operatingCardNumber,
+        chassisNumber: v.chassisNumber,
+        sequenceNumber: v.sequenceNumber,
+      })),
+      assignedVehicle: assignedVehicle
           ? {
               id: assignedVehicle.id,
               plateNumberEn: assignedVehicle.plateNumberEn,

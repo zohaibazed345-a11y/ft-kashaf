@@ -16,6 +16,7 @@ import { AppHeader } from '@/components/layout/app-header';
 import { RoleGate } from '@/components/auth/role-gate';
 import { KpiCard } from '@/components/admin/kpi-card';
 import { DriverSessionsCard } from '@/components/admin/driver-sessions-card';
+import { CompaniesCard } from '@/components/admin/companies-card';
 import {
   AuditLogTable,
   type AuditLogRow,
@@ -122,6 +123,7 @@ export default function AdminDashboardPage() {
           </div>
 
           <DriverSessionsCard />
+          <CompaniesCard />
 
           {error && (
             <div

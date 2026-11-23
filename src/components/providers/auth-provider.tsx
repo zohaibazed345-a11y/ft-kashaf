@@ -27,6 +27,16 @@ export interface CachedDriverProfile {
   assignedVehicleId: string | null;
 }
 
+export interface CachedCompanyProfile {
+  id: string;
+  nameEn: string;
+  nameAr: string;
+  crNumber: string;
+  tgaLicenseNumber: string;
+  logoUrl: string | null;
+  officeAddress: string | null;
+}
+
 export interface CachedAssignedVehicle {
   id: string;
   plateNumberEn: string;
@@ -53,7 +63,10 @@ interface AuthContextValue {
   user: AuthUser | null;
   role: UserRole | null;
   driverProfile: CachedDriverProfile | null;
+  companyProfile: CachedCompanyProfile | null;
   assignedVehicle: CachedAssignedVehicle | null;
+  availableVehicles: CachedAssignedVehicle[];
+  selectVehicle: (vehicleId: string) => void;
   isAuthenticated: boolean;
   isOfflineSessionValid: boolean;
   offlineExpiresAt: string | null;
@@ -72,8 +85,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = React.useState<StoredAuthSession | null>(null);
   const [driverProfile, setDriverProfile] =
     React.useState<CachedDriverProfile | null>(null);
+  const [companyProfile, setCompanyProfile] =
+    React.useState<CachedCompanyProfile | null>(null);
   const [assignedVehicle, setAssignedVehicle] =
     React.useState<CachedAssignedVehicle | null>(null);
+  const [availableVehicles, setAvailableVehicles] = React.useState<
+    CachedAssignedVehicle[]
+  >([]);
   const [isLoading, setIsLoading] = React.useState(true);
 
   React.useEffect(() => {
@@ -84,10 +102,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (rawProfile) {
         const parsed = JSON.parse(rawProfile) as {
           driverProfile?: CachedDriverProfile | null;
+          companyProfile?: CachedCompanyProfile | null;
           assignedVehicle?: CachedAssignedVehicle | null;
+          availableVehicles?: CachedAssignedVehicle[];
         };
         setDriverProfile(parsed.driverProfile ?? null);
+        setCompanyProfile(parsed.companyProfile ?? null);
         setAssignedVehicle(parsed.assignedVehicle ?? null);
+        setAvailableVehicles(parsed.availableVehicles ?? []);
       }
     } catch {
       // ignore corrupted storage
@@ -242,7 +264,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       refreshToken?: string;
       offlineExpiresAt?: string;
       driverProfile?: CachedDriverProfile | null;
+      companyProfile?: CachedCompanyProfile | null;
       assignedVehicle?: CachedAssignedVehicle | null;
+      availableVehicles?: CachedAssignedVehicle[];
     }): boolean => {
       if (
         !data.user ||
@@ -264,13 +288,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       saveOfflineAuthSession(stored);
       setSession(stored);
       setDriverProfile(data.driverProfile ?? null);
+      setCompanyProfile(data.companyProfile ?? null);
       setAssignedVehicle(data.assignedVehicle ?? null);
+      setAvailableVehicles(data.availableVehicles ?? []);
       try {
         window.localStorage.setItem(
           DRIVER_PROFILE_STORAGE_KEY,
           JSON.stringify({
             driverProfile: data.driverProfile ?? null,
+            companyProfile: data.companyProfile ?? null,
             assignedVehicle: data.assignedVehicle ?? null,
+            availableVehicles: data.availableVehicles ?? [],
           })
         );
       } catch {
@@ -279,6 +307,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return true;
     },
     []
+  );
+
+  const selectVehicle = React.useCallback(
+    (vehicleId: string) => {
+      const chosen = availableVehicles.find((v) => v.id === vehicleId);
+      if (!chosen) return;
+      setAssignedVehicle(chosen);
+      try {
+        window.localStorage.setItem(
+          DRIVER_PROFILE_STORAGE_KEY,
+          JSON.stringify({
+            driverProfile,
+            companyProfile,
+            assignedVehicle: chosen,
+            availableVehicles,
+          })
+        );
+      } catch {
+        // ignore
+      }
+    },
+    [availableVehicles, driverProfile, companyProfile]
   );
 
   const iqamaLogin = React.useCallback(
@@ -418,7 +468,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       role,
       driverProfile,
+      companyProfile,
       assignedVehicle,
+      availableVehicles,
+      selectVehicle,
       isAuthenticated: user !== null,
       isOfflineSessionValid,
       offlineExpiresAt: session?.offlineExpiresAt ?? null,
@@ -434,7 +487,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       role,
       driverProfile,
+      companyProfile,
       assignedVehicle,
+      availableVehicles,
+      selectVehicle,
       isOfflineSessionValid,
       session,
       isLoading,

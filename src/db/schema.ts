@@ -87,6 +87,8 @@ export const companies = pgTable('companies', {
   nameEn: varchar('name_en', { length: 255 }).notNull(),
   crNumber: varchar('cr_number', { length: 20 }).notNull().unique(),
   tgaLicenseNumber: varchar('tga_license_number', { length: 50 }).notNull().unique(),
+  logoUrl: text('logo_url'),
+  officeAddress: text('office_address'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
