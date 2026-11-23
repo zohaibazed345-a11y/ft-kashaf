@@ -6,6 +6,42 @@ import type {
   ExtractedTripMetadata,
 } from '@/lib/passengers/extractor';
 
+function clientNeedsReverification(p: ExtractedPassenger): boolean {
+  const passClean = (p.passportNo || '').replace(/[\s\-<]/g, '');
+  const passInvalid = !passClean || passClean === '-' || passClean.length < 5 || !/\d/.test(passClean);
+  const natMissing = !p.nationality || p.nationality.trim() === '' || p.nationality === '-';
+  const visaMissing = !p.visaType || p.visaType.trim() === '' || p.visaType === '-';
+  return passInvalid || natMissing || visaMissing;
+}
+
+function mergeClientVerifiedPassengers(
+  primary: ExtractedPassenger[],
+  verified: ExtractedPassenger[]
+): ExtractedPassenger[] {
+  if (verified.length === 0) return primary;
+  if (primary.length === 0) return verified;
+  return primary.map((p, idx) => {
+    const pPass = (p.passportNo || '').replace(/[\s\-<]/g, '').toUpperCase();
+    const pName = p.fullName.trim().toLowerCase();
+    const match =
+      verified.find(
+        (v) => pPass.length >= 5 && (v.passportNo || '').replace(/[\s\-<]/g, '').toUpperCase() === pPass
+      ) ??
+      verified.find((v) => {
+        const vName = v.fullName.trim().toLowerCase();
+        return vName === pName || (pName.length >= 4 && (vName.includes(pName) || pName.includes(vName)));
+      }) ??
+      (primary.length === 1 && verified.length === 1 ? verified[0] : verified[idx]);
+    if (!match) return p;
+    return {
+      fullName: p.fullName.length < 3 && match.fullName.length >= 3 ? match.fullName : p.fullName,
+      passportNo: p.passportNo && p.passportNo !== '-' ? p.passportNo : match.passportNo,
+      nationality: p.nationality && p.nationality !== '-' ? p.nationality : match.nationality,
+      visaType: p.visaType && p.visaType !== '-' ? p.visaType : match.visaType,
+    };
+  });
+}
+
 export interface ClientExtractResult {
   passengers: ExtractedPassenger[];
   extractedTrip: ExtractedTripMetadata;
@@ -243,9 +279,7 @@ export async function extractPassengersFromFile(
     const hasMissingFields =
       isImage &&
       serverPassengers.length > 0 &&
-      serverPassengers.some(
-        (p) => !p.passportNo || p.passportNo === '-' || !p.nationality || p.nationality === '-'
-      );
+      serverPassengers.some((p) => clientNeedsReverification(p));
 
     if ((serverPassengers.length > 0 && !hasMissingFields) || isAudio) {
       return {
@@ -269,16 +303,7 @@ export async function extractPassengersFromFile(
           onProgress?.('Parsing passenger list...');
           const ocrRes = await parseOcrTextViaApi(ocrText);
           if (serverPassengers.length > 0) {
-            const enriched = serverPassengers.map((sp, i) => {
-              const op = ocrRes.passengers[i] ?? ocrRes.passengers[0];
-              if (!op) return sp;
-              return {
-                fullName: sp.fullName,
-                passportNo: sp.passportNo && sp.passportNo !== '-' ? sp.passportNo : op.passportNo,
-                nationality: sp.nationality && sp.nationality !== '-' ? sp.nationality : op.nationality,
-                visaType: sp.visaType && sp.visaType !== '-' ? sp.visaType : op.visaType,
-              };
-            });
+            const enriched = mergeClientVerifiedPassengers(serverPassengers, ocrRes.passengers);
             return {
               passengers: enriched,
               extractedTrip: data.extractedTrip ?? ocrRes.extractedTrip ?? {},

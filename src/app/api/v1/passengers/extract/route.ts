@@ -3,6 +3,8 @@ import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
 import {
   extractTextFromPdfBuffer,
+  mergeVerifiedPassengers,
+  needsReverification,
   normalizeNationality,
   normalizePassportNo,
   parsePassengersAndTripFromText,
@@ -77,6 +79,15 @@ IMPORTANT:
 - Extract the EXACT passport number (5-12 alphanumeric chars from Passport No / Document No / رقم الجواز / MRZ line 2). Never leave blank if visible.
 - Extract the passenger's OWN nationality ONLY from Nationality / Citizen / الجنسية / MRZ country code (e.g. Tajikistan, Uzbekistan, Pakistan, India, Indonesia, Turkey, Egypt; expand TJK->Tajikistan, UZB->Uzbekistan). NEVER copy Saudi Arabia from the visa header, embassy, sponsor, hotel, or address.
 - Extract the EXACT visa type printed on each passenger's visa (e.g. UMRAH, TOURIST, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL). Return "-" if not printed.
+Return ONLY valid JSON:
+{"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
+
+const REVERIFICATION_PROMPT = `Targeted Verification Pass: Carefully re-read this passport/visa document and verify EACH passenger's exact fields independently.
+RULES:
+1. Check MRZ lines (P<XXX... and Line 2 passport + 3-letter country code) and explicit labels (Passport No / رقم الجواز, Nationality / الجنسية, Visa Type / نوع التأشيرة).
+2. Never copy nationality or visaType from another passenger or from Saudi visa/embassy/hotel headers.
+3. Expand 3-letter ISO codes (TJK->Tajikistan, UZB->Uzbekistan, IDN->Indonesia, PAK->Pakistan, EGY->Egypt, IND->India, TUR->Turkey).
+4. Return "-" ONLY if a field is genuinely absent from the document.
 Return ONLY valid JSON:
 {"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
@@ -203,7 +214,8 @@ function sanitizeAiResult(raw: unknown): {
 
 async function tryGeminiExtraction(
   base64Data: string,
-  mimeType: string
+  mimeType: string,
+  promptText: string = AI_EXTRACTION_PROMPT
 ): Promise<{
   result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
   modelUsed?: string;
@@ -234,7 +246,7 @@ async function tryGeminiExtraction(
           contents: [
             {
               parts: [
-                { text: AI_EXTRACTION_PROMPT },
+                { text: promptText },
                 { inlineData: { mimeType, data: base64Data } },
               ],
             },
@@ -708,11 +720,32 @@ export async function POST(request: Request) {
       const groqVision = await tryGroqVisionExtraction(base64Data, mimeType);
       groqDiagnostic = groqVision.diagnostic;
       if (groqVision.result && groqVision.result.passengers.length > 0) {
+        let finalPassengers = groqVision.result.passengers;
+        let finalMethod = 'groq:llama-4-scout-17b-16e-instruct';
+        let reverified = false;
+
+        if (hasGeminiKey && finalPassengers.some((p) => needsReverification(p))) {
+          const geminiVerify = await tryGeminiExtraction(
+            base64Data,
+            mimeType,
+            REVERIFICATION_PROMPT
+          );
+          if (geminiVerify.result && geminiVerify.result.passengers.length > 0) {
+            finalPassengers = mergeVerifiedPassengers(
+              finalPassengers,
+              geminiVerify.result.passengers
+            );
+            finalMethod = `groq+gemini_verified:${geminiVerify.modelUsed ?? 'flash'}`;
+            reverified = true;
+          }
+        }
+
         return NextResponse.json({
           ok: true,
-          passengers: groqVision.result.passengers,
+          passengers: finalPassengers,
           extractedTrip: groqVision.result.extractedTrip,
-          method: 'groq:llama-4-scout-17b-16e-instruct',
+          method: finalMethod,
+          reverified,
         });
       }
     } else if (mimeType === 'application/pdf') {
@@ -721,11 +754,44 @@ export async function POST(request: Request) {
         const groqPdf = await tryGroqTextExtraction(pdfText);
         groqDiagnostic = groqPdf.diagnostic;
         if (groqPdf.result && groqPdf.result.passengers.length > 0) {
+          let finalPassengers = groqPdf.result.passengers;
+          let finalMethod = `groq:${cachedWinningGroqTextModel ?? 'text'}`;
+          let reverified = false;
+
+          if (finalPassengers.some((p) => needsReverification(p, pdfText))) {
+            const detParsed = parsePassengersAndTripFromText(pdfText);
+            if (detParsed.passengers.length > 0) {
+              finalPassengers = mergeVerifiedPassengers(
+                finalPassengers,
+                detParsed.passengers,
+                pdfText
+              );
+              reverified = true;
+            }
+            if (hasGeminiKey && finalPassengers.some((p) => needsReverification(p, pdfText))) {
+              const geminiVerify = await tryGeminiExtraction(
+                base64Data,
+                mimeType,
+                REVERIFICATION_PROMPT
+              );
+              if (geminiVerify.result && geminiVerify.result.passengers.length > 0) {
+                finalPassengers = mergeVerifiedPassengers(
+                  finalPassengers,
+                  geminiVerify.result.passengers,
+                  pdfText
+                );
+                finalMethod = `${finalMethod}+gemini_verified`;
+                reverified = true;
+              }
+            }
+          }
+
           return NextResponse.json({
             ok: true,
-            passengers: groqPdf.result.passengers,
+            passengers: finalPassengers,
             extractedTrip: groqPdf.result.extractedTrip,
-            method: `groq:${cachedWinningGroqTextModel ?? 'text'}`,
+            method: finalMethod,
+            reverified,
           });
         }
       }
@@ -734,11 +800,25 @@ export async function POST(request: Request) {
       const groqTxt = await tryGroqTextExtraction(rawText);
       groqDiagnostic = groqTxt.diagnostic;
       if (groqTxt.result && groqTxt.result.passengers.length > 0) {
+        let finalPassengers = groqTxt.result.passengers;
+        let reverified = false;
+        if (finalPassengers.some((p) => needsReverification(p, rawText))) {
+          const detParsed = parsePassengersAndTripFromText(rawText);
+          if (detParsed.passengers.length > 0) {
+            finalPassengers = mergeVerifiedPassengers(
+              finalPassengers,
+              detParsed.passengers,
+              rawText
+            );
+            reverified = true;
+          }
+        }
         return NextResponse.json({
           ok: true,
-          passengers: groqTxt.result.passengers,
+          passengers: finalPassengers,
           extractedTrip: groqTxt.result.extractedTrip,
           method: `groq:${cachedWinningGroqTextModel ?? 'text'}`,
+          reverified,
         });
       }
     }

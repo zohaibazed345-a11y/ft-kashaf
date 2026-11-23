@@ -575,3 +575,133 @@ export function parsePassengersAndTripFromText(text: string): {
     extractedTrip,
   };
 }
+
+/**
+ * Determines whether an extracted passenger row has missing, invalid, or
+ * conflicting fields that warrant a targeted second-pass verification.
+ */
+export function needsReverification(
+  passenger: ExtractedPassenger,
+  rawContext?: string
+): boolean {
+  const passportMissingOrInvalid =
+    !passenger.passportNo ||
+    passenger.passportNo === '-' ||
+    !isValidPassportNo(passenger.passportNo);
+  const nationalityMissing =
+    !passenger.nationality || passenger.nationality.trim() === '' || passenger.nationality === '-';
+  const visaMissing =
+    !passenger.visaType || passenger.visaType.trim() === '' || passenger.visaType === '-';
+
+  if (passportMissingOrInvalid || nationalityMissing || visaMissing) {
+    return true;
+  }
+
+  if (rawContext && rawContext.trim().length > 0) {
+    const mrz = extractFromMrz(rawContext);
+    if (
+      mrz.passportNo &&
+      normalizePassportNo(passenger.passportNo) !== normalizePassportNo(mrz.passportNo)
+    ) {
+      return true;
+    }
+    if (
+      mrz.nationality &&
+      normalizeNationality(passenger.nationality).toLowerCase() !==
+        normalizeNationality(mrz.nationality).toLowerCase()
+    ) {
+      return true;
+    }
+    // Flag suspicious Saudi Arabia nationality when document has Saudi visa/hotel boilerplate
+    if (
+      normalizeNationality(passenger.nationality).toLowerCase() === 'saudi arabia' &&
+      UNRELATED_NAT_LINE_RE.test(rawContext)
+    ) {
+      const detected = detectNationality(rawContext);
+      if (detected && detected.toLowerCase() !== 'saudi arabia') {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Merges second-pass verified passenger rows into primary rows without
+ * overwriting clean, already-verified fields or copying across passengers.
+ */
+export function mergeVerifiedPassengers(
+  primary: ExtractedPassenger[],
+  verified: ExtractedPassenger[],
+  rawContext?: string
+): ExtractedPassenger[] {
+  if (verified.length === 0) return primary;
+  if (primary.length === 0) return verified;
+
+  return primary.map((p, idx) => {
+    const pNormPass = normalizePassportNo(p.passportNo);
+    const pNameLower = p.fullName.trim().toLowerCase();
+
+    // Match strictly by passport number first, then by exact/partial name, then same index if 1:1
+    const match =
+      verified.find(
+        (v) =>
+          pNormPass !== '-' &&
+          normalizePassportNo(v.passportNo) === pNormPass
+      ) ??
+      verified.find(
+        (v) =>
+          v.fullName.trim().toLowerCase() === pNameLower ||
+          (pNameLower.length >= 4 &&
+            (v.fullName.trim().toLowerCase().includes(pNameLower) ||
+              pNameLower.includes(v.fullName.trim().toLowerCase())))
+      ) ??
+      (primary.length === 1 && verified.length === 1 ? verified[0] : verified[idx]);
+
+    if (!match) return p;
+
+    const mrz = rawContext ? extractFromMrz(rawContext) : {};
+    const primaryPassValid = p.passportNo && p.passportNo !== '-' && isValidPassportNo(p.passportNo);
+    const verifiedPassValid =
+      match.passportNo && match.passportNo !== '-' && isValidPassportNo(match.passportNo);
+    const mrzPassConflict =
+      Boolean(mrz.passportNo) &&
+      normalizePassportNo(p.passportNo) !== normalizePassportNo(mrz.passportNo ?? '');
+
+    const finalPassport =
+      (!primaryPassValid || mrzPassConflict) && verifiedPassValid
+        ? normalizePassportNo(match.passportNo)
+        : p.passportNo;
+
+    const primaryNatClean = Boolean(p.nationality && p.nationality !== '-');
+    const verifiedNatClean = Boolean(match.nationality && match.nationality !== '-');
+    const mrzNatConflict =
+      Boolean(mrz.nationality) &&
+      normalizeNationality(p.nationality).toLowerCase() !==
+        normalizeNationality(mrz.nationality ?? '').toLowerCase();
+    const saudiBoilerplateConflict =
+      Boolean(rawContext) &&
+      normalizeNationality(p.nationality).toLowerCase() === 'saudi arabia' &&
+      UNRELATED_NAT_LINE_RE.test(rawContext ?? '');
+
+    const finalNationality =
+      (!primaryNatClean || mrzNatConflict || saudiBoilerplateConflict) && verifiedNatClean
+        ? normalizeNationality(match.nationality)
+        : p.nationality;
+
+    const primaryVisaClean = Boolean(p.visaType && p.visaType !== '-');
+    const verifiedVisaClean = Boolean(match.visaType && match.visaType !== '-');
+    const finalVisa = !primaryVisaClean && verifiedVisaClean ? match.visaType : p.visaType;
+
+    const finalName =
+      p.fullName.length < 3 && match.fullName.length >= 3 ? match.fullName : p.fullName;
+
+    return {
+      fullName: finalName,
+      passportNo: finalPassport,
+      nationality: finalNationality,
+      visaType: finalVisa,
+    };
+  });
+}
