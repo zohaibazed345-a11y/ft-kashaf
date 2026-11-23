@@ -53,12 +53,27 @@ export function CompaniesCard() {
 
   const handleLogoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setLogoUrl(reader.result);
+    const imgUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(imgUrl);
+      const maxDim = 512;
+      const scale = Math.max(img.width, img.height) > maxDim
+        ? maxDim / Math.max(img.width, img.height)
+        : 1;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/png');
+      setLogoUrl(dataUrl.length < 380000 ? dataUrl : canvas.toDataURL('image/jpeg', 0.85));
     };
-    reader.readAsDataURL(file);
+    img.onerror = () => URL.revokeObjectURL(imgUrl);
+    img.src = imgUrl;
   };
 
   const startEdit = (c: CompanyRow) => {

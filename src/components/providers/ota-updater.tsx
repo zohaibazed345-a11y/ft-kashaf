@@ -32,7 +32,11 @@ export function OtaUpdater() {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       checking = true;
       try {
-        const res = await fetch(`/api/v1/app-version?t=${Date.now()}`, {
+        const current = window.localStorage.getItem(WEB_VERSION_KEY);
+        const query = current
+          ? `?current=${encodeURIComponent(current)}&t=${Date.now()}`
+          : `?t=${Date.now()}`;
+        const res = await fetch(`/api/v1/ota/manifest${query}`, {
           cache: 'no-store',
         });
         if (!res.ok) return;
@@ -43,13 +47,12 @@ export function OtaUpdater() {
         const latest = data.webVersion?.trim();
         if (!latest) return;
 
-        const current = window.localStorage.getItem(WEB_VERSION_KEY);
         if (!current) {
           window.localStorage.setItem(WEB_VERSION_KEY, latest);
           return;
         }
 
-        if (current !== latest) {
+        if (current !== latest || data.forceReload) {
           window.localStorage.setItem(WEB_VERSION_KEY, latest);
           try {
             window.sessionStorage.setItem(JUST_UPDATED_KEY, '1');
@@ -57,15 +60,21 @@ export function OtaUpdater() {
             // ignore
           }
 
-          // Clear stale WebView / CacheStorage entries while preserving localStorage & cookies
-          if (typeof caches !== 'undefined') {
-            const keys = await caches.keys();
-            await Promise.all(keys.map((k) => caches.delete(k)));
-          }
-          if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-            const regs = await navigator.serviceWorker.getRegistrations();
-            await Promise.all(regs.map((r) => r.update().catch(() => {})));
-          }
+          // Bounded 2s timeout on cache/SW cleanup so reload is never blocked
+          const cleanup = (async () => {
+            if (typeof caches !== 'undefined') {
+              const keys = await caches.keys();
+              await Promise.all(keys.map((k) => caches.delete(k)));
+            }
+            if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+              const regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map((r) => r.update().catch(() => {})));
+            }
+          })();
+          await Promise.race([
+            cleanup.catch(() => {}),
+            new Promise((resolve) => window.setTimeout(resolve, 2000)),
+          ]);
 
           window.location.reload();
         }

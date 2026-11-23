@@ -46,6 +46,7 @@ const QUICK_ROUTES = [
     id: 'jed-mkh',
     labelEn: 'Jeddah Airport → Makkah',
     labelUr: 'جدہ ایئرپورٹ ← مکہ مکرمہ',
+    labelAr: 'مطار جدة ← مكة المكرمة',
     origin: 'Jeddah — KAIA Airport',
     destination: 'Makkah — Haram & Hotels',
     checkpoint: 'Al-Shumaysi Checkpoint (Makkah Entry)',
@@ -55,6 +56,7 @@ const QUICK_ROUTES = [
     id: 'mkh-med',
     labelEn: 'Makkah → Madinah',
     labelUr: 'مکہ مکرمہ ← مدینہ منورہ',
+    labelAr: 'مكة المكرمة ← المدينة المنورة',
     origin: 'Makkah — Haram & Hotels',
     destination: 'Madinah — Prophet Mosque & Hotels',
     checkpoint: 'Al-Nawarriyah Checkpoint (Makkah–Madinah)',
@@ -64,6 +66,7 @@ const QUICK_ROUTES = [
     id: 'med-jed',
     labelEn: 'Madinah → Jeddah Airport',
     labelUr: 'مدینہ منورہ ← جدہ ایئرپورٹ',
+    labelAr: 'المدينة المنورة ← مطار جدة',
     origin: 'Madinah — Prophet Mosque & Hotels',
     destination: 'Jeddah — KAIA Airport',
     checkpoint: 'Al-Hijrah Highway TGA Checkpoint',
@@ -73,6 +76,7 @@ const QUICK_ROUTES = [
     id: 'mkh-zry',
     labelEn: 'Makkah Ziyarah',
     labelUr: 'زیارات مکہ مکرمہ',
+    labelAr: 'مزارات مكة المكرمة',
     origin: 'Makkah — Haram & Hotels',
     destination: 'Makkah — Ziyarah Sites',
     checkpoint: '',
@@ -82,6 +86,7 @@ const QUICK_ROUTES = [
     id: 'med-zry',
     labelEn: 'Madinah Ziyarah',
     labelUr: 'زیارات مدینہ منورہ',
+    labelAr: 'مزارات المدينة المنورة',
     origin: 'Madinah — Prophet Mosque & Hotels',
     destination: 'Madinah — Ziyarah Sites (Quba / Uhud)',
     checkpoint: '',
@@ -119,7 +124,6 @@ export default function DriverMinimalPage() {
   );
   const [customerIndex, setCustomerIndex] = React.useState<number>(0);
   const [assignedTrips, setAssignedTrips] = React.useState<OfflineManifestRecord[]>([]);
-  const [showCustomRoute, setShowCustomRoute] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [issuedHash, setIssuedHash] = React.useState<string | null>(null);
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
@@ -461,7 +465,7 @@ export default function DriverMinimalPage() {
           identityNumber: draft.identityNumber || '-',
           nationality: draft.nationality || 'Pakistan',
           licenseNumber: draft.licenseNumber || '-',
-          licenseExpiryDate: '2028-12-31',
+          licenseExpiryDate: '-',
           mobileNumber: driverProfile?.mobileNumber ?? null,
           driverCardNumber: draft.driverCardNumber || null,
         },
@@ -469,8 +473,8 @@ export default function DriverMinimalPage() {
           id: draft.vehicleId || 'vehicle',
           plateNumberAr: draft.plateNumberAr || draft.plateNumberEn || '-',
           plateNumberEn: draft.plateNumberEn || '-',
-          plateType: draft.vehicleModel || 'Hyundai Staria',
-          vehicleModel: draft.vehicleModel || 'Hyundai Staria',
+          plateType: draft.vehicleModel || '-',
+          vehicleModel: draft.vehicleModel || '-',
           operatingCardNumber: draft.operatingCardNumber || null,
           chassisNumber: draft.chassisNumber || '-',
           sequenceNumber: draft.sequenceNumber || '-',
@@ -499,7 +503,7 @@ export default function DriverMinimalPage() {
         gps: gps ?? null,
       };
     },
-    [draft, t, user]
+    [draft, t, user, effectiveCustomerName, combinedNotes, companyProfile, driverProfile]
   );
 
   const handleGenerateAndSend = async () => {
@@ -728,8 +732,8 @@ export default function DriverMinimalPage() {
                       : draft.driverNameEn || user?.email}
                   </h1>
                   <p className="text-sm font-extrabold text-[#F47C20]">
-                    {draft.plateNumberEn || '6845-STA'} •{' '}
-                    {draft.vehicleModel || 'Hyundai Staria'}
+                    {draft.plateNumberEn || '-'} •{' '}
+                    {draft.vehicleModel || '-'}
                   </p>
                 </div>
               </div>
@@ -874,7 +878,7 @@ export default function DriverMinimalPage() {
                         : 'border-slate-300 bg-surface-muted text-slate-deep hover:border-saudi-green'
                     }`}
                   >
-                    {isRtl ? r.labelUr : r.labelEn}
+                    {locale === 'ar-SA' ? r.labelAr : locale === 'ur-PK' ? r.labelUr : r.labelEn}
                   </button>
                 );
               })}

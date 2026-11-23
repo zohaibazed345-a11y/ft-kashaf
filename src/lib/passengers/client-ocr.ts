@@ -73,8 +73,13 @@ let cachedTesseractWorker: Promise<import('tesseract.js').Worker> | null = null;
 async function getReusableTesseractWorker(): Promise<import('tesseract.js').Worker> {
   if (!cachedTesseractWorker) {
     cachedTesseractWorker = (async () => {
-      const Tesseract = await import('tesseract.js');
-      return Tesseract.createWorker('eng');
+      try {
+        const Tesseract = await import('tesseract.js');
+        return await Tesseract.createWorker('eng');
+      } catch (err) {
+        cachedTesseractWorker = null;
+        throw err;
+      }
     })();
   }
   return cachedTesseractWorker;
@@ -251,7 +256,7 @@ export async function extractPassengersFromFile(
           };
         }
       } catch {
-        // Ignore OCR error
+        cachedTesseractWorker = null;
       }
     }
 
@@ -268,6 +273,10 @@ export async function extractPassengersFromFile(
               method: 'POST',
               headers: getAuthHeaders(),
               body: fd,
+              signal:
+                typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+                  ? AbortSignal.timeout(15000)
+                  : undefined,
             })
               .then((r) => r.json())
               .catch(() => ({ passengers: [] }));
@@ -329,9 +338,15 @@ export async function extractPassengersFromFiles(
       .map((p) => p.passportNo.trim().toUpperCase())
       .filter((p) => p && p !== '-')
   );
+  const seenNameNat = new Set<string>(
+    existingPassengers.map(
+      (p) => `${p.fullName.trim().toLowerCase()}|${p.nationality.trim().toLowerCase()}`
+    )
+  );
   const mergedTrip: ExtractedTripMetadata = {};
   const methods: string[] = [];
   let lastDiagnostic: string | undefined;
+  let failedCount = 0;
 
   const CONCURRENCY = Math.min(5, Math.max(1, files.length));
   let nextIndex = 0;
@@ -353,14 +368,23 @@ export async function extractPassengersFromFiles(
 
       try {
         const res = await extractPassengersFromFile(file);
+        if (res.error && res.passengers.length === 0) {
+          failedCount += 1;
+        }
         if (res.method) methods.push(res.method);
         if (res.diagnostic) lastDiagnostic = res.diagnostic;
 
         let addedAny = false;
         for (const p of res.passengers) {
           const key = p.passportNo.trim().toUpperCase();
-          if (key && key !== '-' && seenPassports.has(key)) continue;
-          if (key && key !== '-') seenPassports.add(key);
+          const nameNatKey = `${p.fullName.trim().toLowerCase()}|${p.nationality.trim().toLowerCase()}`;
+          if (key && key !== '-') {
+            if (seenPassports.has(key)) continue;
+            seenPassports.add(key);
+          } else {
+            if (seenNameNat.has(nameNatKey)) continue;
+          }
+          seenNameNat.add(nameNatKey);
           merged.push(p);
           addedAny = true;
           if (merged.length >= 45) break;
@@ -386,7 +410,7 @@ export async function extractPassengersFromFiles(
           onIncrementalPassengers([...merged.slice(0, 45)]);
         }
       } catch {
-        // Resilient: continue extracting remaining files even if one fails
+        failedCount += 1;
       } finally {
         completed += 1;
         onProgress?.(`${completed} / ${total}`, completed, total);
@@ -396,10 +420,13 @@ export async function extractPassengersFromFiles(
 
   await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
 
+  const allFailed = total > 0 && failedCount >= total && merged.length === existingPassengers.length;
+
   return {
     passengers: merged.slice(0, 45),
     extractedTrip: mergedTrip,
     method: methods[0] ?? 'multi_file_pool',
     diagnostic: lastDiagnostic,
+    ...(allFailed ? { error: lastDiagnostic ?? 'Failed to extract passengers from uploaded file(s).' } : {}),
   };
 }

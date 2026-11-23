@@ -44,12 +44,18 @@ public class FtLocationServicePlugin extends Plugin {
         Intent serviceIntent = new Intent(getContext(), LocationForegroundService.class);
         ContextCompat.startForegroundService(getContext(), serviceIntent);
 
-        // Request battery optimization exemption once if not yet granted so Doze never kills shift tracking
+        // Request battery optimization exemption at most once per device so Doze never kills shift tracking
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && getActivity() != null) {
+                android.content.SharedPreferences prefs = getContext().getSharedPreferences(
+                    LocationForegroundService.PREFS_NAME,
+                    Context.MODE_PRIVATE
+                );
+                boolean alreadyPrompted = prefs.getBoolean("battery_prompted", false);
                 PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
                 String pkg = getContext().getPackageName();
-                if (pm != null && !pm.isIgnoringBatteryOptimizations(pkg)) {
+                if (!alreadyPrompted && pm != null && !pm.isIgnoringBatteryOptimizations(pkg)) {
+                    prefs.edit().putBoolean("battery_prompted", true).apply();
                     Intent batteryIntent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
                     batteryIntent.setData(Uri.parse("package:" + pkg));
                     getActivity().startActivity(batteryIntent);

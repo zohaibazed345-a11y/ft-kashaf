@@ -115,10 +115,34 @@ export function PassengersDrawer({
           });
         });
         setExtracting(true);
-        setExtractStatus(`Extracting ${converted.length} shared file(s)...`);
-        const res = await extractPassengersFromFiles(converted, passengers, (m) =>
-          setExtractStatus(m)
+        setBatchProgress({ done: 0, total: converted.length });
+        setExtractStatus(
+          locale === 'ar-SA'
+            ? `جاري استخراج ${converted.length} ملف مشترك...`
+            : locale === 'ur-PK'
+              ? `${converted.length} شیئر شدہ فائلوں سے ڈیٹا نکالا جا رہا ہے...`
+              : `Extracting ${converted.length} shared file(s)...`
         );
+        const res = await extractPassengersFromFiles(
+          converted,
+          passengers,
+          (m, done, total) => {
+            if (typeof done === 'number' && typeof total === 'number') {
+              setBatchProgress({ done, total });
+              setExtractStatus(
+                locale === 'ar-SA'
+                  ? `تمت معالجة ${done} من ${total} ملفات...`
+                  : locale === 'ur-PK'
+                    ? `${total} میں سے ${done} فائلیں مکمل...`
+                    : `Processed ${done} of ${total} files...`
+              );
+            } else {
+              setExtractStatus(m);
+            }
+          },
+          (incremental) => onChange(incremental)
+        );
+        setBatchProgress(null);
         setExtracting(false);
         if (res.passengers.length > 0) {
           onChange(res.passengers);

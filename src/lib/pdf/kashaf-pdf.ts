@@ -336,7 +336,7 @@ export async function generateKashafPdfBytes(
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(`FT_Journey_Manifest_${input.manifestNumber}`);
   pdfDoc.setAuthor(input.company.nameEn);
-  pdfDoc.setSubject('FT International Services — Official 4-Page Bilingual Umrah Journey Manifest');
+  pdfDoc.setSubject(`${sanitizeAscii(input.company.nameEn || 'FT International Services')} — Official 4-Page Bilingual Umrah Journey Manifest`);
 
   const enRegular: PDFFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const enBold: PDFFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
@@ -732,7 +732,7 @@ export async function generateKashafPdfBytes(
   // Legal Preamble (EN left + AR right, separated cleanly)
   drawEn(
     page1,
-    'Pursuant to Articles (39) and (40) of the Saudi Transport General Authority (TGA) Regulations for Specialized Passenger Transport, this Road Transport Contract is executed between FT International Services (Carrier) and the Customer below.',
+    `Pursuant to Articles (39) and (40) of the Saudi Transport General Authority (TGA) Regulations for Specialized Passenger Transport, this Road Transport Contract is executed between ${companyNameEnUpper} (Carrier) and the Customer below.`,
     margin + 4,
     y1,
     8,
@@ -816,8 +816,8 @@ export async function generateKashafPdfBytes(
   drawEn(page1, customerName.slice(0, 26), margin + 14, y1 - 28, 7.8, deepSlate, true);
   drawArRight(page1, 'معتمد نظاما', margin + 162, y1 - 56, 8, statusOkGreen, true);
   // Carrier box details + optional driver signature
-  drawEn(page1, 'FT International Services', margin + 190, y1 - 24, 7.5, brandNavy, true);
-  drawEn(page1, 'Unified No: 7054629014', margin + 190, y1 - 36, 7, mutedGray, false);
+  drawEn(page1, companyNameEnUpper.slice(0, 26), margin + 190, y1 - 24, 7.5, brandNavy, true);
+  drawEn(page1, `Unified No: ${companyCrDisplay}`, margin + 190, y1 - 36, 7, mutedGray, false);
   if (signatureImage) {
     page1.drawImage(signatureImage, {
       x: margin + 198,
@@ -984,9 +984,19 @@ export async function generateKashafPdfBytes(
     });
     drawEn(page3, String(idx + 1), colX[0], y3, 7.5, mutedGray, true);
     if (p) {
-      drawEn(page3, sanitizeAscii(p.fullName).slice(0, 36), colX[1], y3, 7.5, deepSlate);
+      const hasArName = /[\u0600-\u06FF]/.test(p.fullName);
+      if (hasArName && hasArabicFont) {
+        drawArRight(page3, p.fullName.slice(0, 36), colX[2] - 8, y3, 7.5, deepSlate);
+      } else {
+        drawEn(page3, sanitizeAscii(p.fullName).slice(0, 36), colX[1], y3, 7.5, deepSlate);
+      }
       drawEn(page3, sanitizeAscii(p.passportNo).slice(0, 18), colX[2], y3, 7.5, deepSlate);
-      drawEn(page3, sanitizeAscii(p.nationality).slice(0, 16), colX[3], y3, 7.5, deepSlate);
+      const hasArNat = /[\u0600-\u06FF]/.test(p.nationality);
+      if (hasArNat && hasArabicFont) {
+        drawArRight(page3, p.nationality.slice(0, 16), colX[4] - 8, y3, 7.5, deepSlate);
+      } else {
+        drawEn(page3, sanitizeAscii(p.nationality).slice(0, 16), colX[3], y3, 7.5, deepSlate);
+      }
       drawEn(page3, sanitizeAscii(p.visaType || 'UMRAH').slice(0, 14), colX[4], y3, 7.5, deepSlate);
     }
     y3 -= rowHeight;
@@ -1104,8 +1114,8 @@ export async function generateKashafPdfBytes(
   });
   drawEn(page4, 'COMPANY APPROVAL', compBoxX + 8, y4 - 16, 7.5, brandNavy, true);
   drawArRight(page4, 'اعتماد الشركة', compBoxX + compBoxW - 64, y4 - 16, 7.5, brandNavy, true);
-  drawEn(page4, 'FT International Services', compBoxX + 8, y4 - 32, 7, mutedGray, false);
-  drawEn(page4, 'Unified No: 7054629014', compBoxX + 8, y4 - 44, 7, mutedGray, false);
+  drawEn(page4, companyNameEnUpper.slice(0, 26), compBoxX + 8, y4 - 32, 7, mutedGray, false);
+  drawEn(page4, `Unified No: ${companyCrDisplay}`, compBoxX + 8, y4 - 44, 7, mutedGray, false);
   if (stampImage) {
     page4.drawImage(stampImage, {
       x: compBoxX + compBoxW - 58,

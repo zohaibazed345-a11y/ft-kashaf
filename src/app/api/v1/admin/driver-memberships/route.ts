@@ -128,6 +128,14 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'EXPIRE_NOW') {
+      const [drv] = await db
+        .select({ id: drivers.id })
+        .from(drivers)
+        .where(eq(drivers.id, body.driverId))
+        .limit(1);
+      if (!drv) {
+        return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
+      }
       const expired = new Date(Date.now() - 1000);
       await db
         .update(drivers)
@@ -138,6 +146,29 @@ export async function POST(request: Request) {
         .set({ status: 'CLOSED', closedAt: now })
         .where(eq(driverSessions.driverId, body.driverId));
       return NextResponse.json({ ok: true });
+    }
+
+    const [drv] = await db
+      .select({ id: drivers.id })
+      .from(drivers)
+      .where(eq(drivers.id, body.driverId))
+      .limit(1);
+    if (!drv) {
+      return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
+    }
+
+    if (body.assignedVehicleId) {
+      const [veh] = await db
+        .select({ id: vehicles.id, companyId: vehicles.companyId })
+        .from(vehicles)
+        .where(eq(vehicles.id, body.assignedVehicleId))
+        .limit(1);
+      if (!veh || veh.companyId !== body.companyId) {
+        return NextResponse.json(
+          { error: 'Selected vehicle does not belong to the assigned company' },
+          { status: 400 }
+        );
+      }
     }
 
     await db

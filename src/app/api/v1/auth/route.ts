@@ -217,13 +217,14 @@ export async function POST(request: Request) {
       companyVehicles[0] ??
       null;
 
+    const fallbackDomain = isOtherCompany ? 'driver.kashaf.local' : 'ftinternational.sa';
     const bundle = createSessionBundle({
       userId: userRecord?.id ?? driverRecord.id,
       companyId: driverRecord.companyId,
       driverId: driverRecord.id,
       email:
         userRecord?.email ??
-        `iqama-${driverRecord.identityNumber}@ftinternational.sa`,
+        `iqama-${driverRecord.identityNumber}@${fallbackDomain}`,
       role: 'DRIVER',
     });
 
@@ -477,106 +478,38 @@ export async function POST(request: Request) {
         );
       }
 
-      const [userRecord] = await db
+      const [approvedSession] = await db
         .select()
-        .from(appUsers)
-        .where(eq(appUsers.driverId, driverRecord.id))
-        .limit(1);
-
-      const [companyRecord] = await db
-        .select()
-        .from(companies)
-        .where(eq(companies.id, driverRecord.companyId))
-        .limit(1);
-
-      const companyVehicles = await db
-        .select()
-        .from(vehicles)
+        .from(driverSessions)
         .where(
           and(
-            eq(vehicles.companyId, driverRecord.companyId),
-            eq(vehicles.status, 'ACTIVE')
+            eq(driverSessions.driverId, driverRecord.id),
+            eq(driverSessions.status, 'APPROVED')
           )
-        );
+        )
+        .orderBy(desc(driverSessions.approvedAt))
+        .limit(1);
 
-      const assignedVehicle =
-        companyVehicles.find((v) => v.id === driverRecord.assignedVehicleId) ??
-        companyVehicles[0] ??
-        null;
+      const sessionRow =
+        approvedSession ??
+        (
+          await db
+            .insert(driverSessions)
+            .values({
+              driverId: driverRecord.id,
+              companyId: driverRecord.companyId,
+              iqamaNumber: driverRecord.identityNumber,
+              status: 'APPROVED',
+              approvedAt: new Date(),
+              deviceInfo: 'PIN Login',
+            })
+            .returning()
+        )[0];
 
-      const bundle = createSessionBundle({
-        userId: userRecord?.id ?? driverRecord.id,
-        companyId: driverRecord.companyId,
-        driverId: driverRecord.id,
-        email:
-          userRecord?.email ?? `driver${normalizedPin}@ftinternational.sa`,
-        role: 'DRIVER',
-      });
-
-      const response = NextResponse.json({
-        ...bundle,
-        driverProfile: {
-          id: driverRecord.id,
-          fullNameEn: driverRecord.fullNameEn,
-          fullNameAr: driverRecord.fullNameAr,
-          mobileNumber: driverRecord.mobileNumber,
-          identityNumber: driverRecord.identityNumber,
-          identityType: driverRecord.identityType,
-          nationality: driverRecord.nationality,
-          licenseNumber: driverRecord.licenseNumber,
-          driverPin: driverRecord.driverPin,
-          driverCardNumber: driverRecord.driverCardNumber,
-          operatingCardNumber:
-            driverRecord.operatingCardNumber ??
-            assignedVehicle?.operatingCardNumber ??
-            null,
-          assignedVehicleId: driverRecord.assignedVehicleId,
-        },
-        companyProfile: companyRecord
-        ? {
-            id: companyRecord.id,
-            nameEn: companyRecord.nameEn,
-            nameAr: companyRecord.nameAr,
-            crNumber: companyRecord.crNumber,
-            tgaLicenseNumber: companyRecord.tgaLicenseNumber,
-            logoUrl: companyRecord.logoUrl,
-            officeAddress: companyRecord.officeAddress,
-          }
-        : null,
-      availableVehicles: companyVehicles.map((v) => ({
-        id: v.id,
-        plateNumberEn: v.plateNumberEn,
-        plateNumberAr: v.plateNumberAr,
-        vehicleModel: v.vehicleModel,
-        vehicleType: v.vehicleType,
-        seatCapacity: v.seatCapacity,
-        operatingCardNumber: v.operatingCardNumber,
-        chassisNumber: v.chassisNumber,
-        sequenceNumber: v.sequenceNumber,
-      })),
-      assignedVehicle: assignedVehicle
-          ? {
-              id: assignedVehicle.id,
-              plateNumberEn: assignedVehicle.plateNumberEn,
-              plateNumberAr: assignedVehicle.plateNumberAr,
-              vehicleModel: assignedVehicle.vehicleModel,
-              vehicleType: assignedVehicle.vehicleType,
-              seatCapacity: assignedVehicle.seatCapacity,
-              operatingCardNumber: assignedVehicle.operatingCardNumber,
-              chassisNumber: assignedVehicle.chassisNumber,
-              sequenceNumber: assignedVehicle.sequenceNumber,
-            }
-          : null,
-      });
-
-      response.cookies.set(SESSION_COOKIE_NAME, bundle.refreshToken, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        path: '/',
-        maxAge: OFFLINE_SESSION_TTL_SECONDS,
-      });
-      return response;
+      return await buildApprovedDriverResponse(
+        driverRecord,
+        sessionRow?.id ?? driverRecord.id
+      );
     } catch {
       return NextResponse.json(
         { error: 'Driver PIN authentication unavailable' },

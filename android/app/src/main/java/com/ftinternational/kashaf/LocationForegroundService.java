@@ -29,6 +29,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 public class LocationForegroundService extends Service implements LocationListener {
@@ -44,11 +46,14 @@ public class LocationForegroundService extends Service implements LocationListen
     private static final String CHANNEL_ID = "ft_kashaf_shift_silent_v2";
     private static final int NOTIFICATION_ID = 4201;
     private static final long HEARTBEAT_MS = 12000L;
+    private static final long MIN_POST_INTERVAL_MS = 5000L;
 
+    private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
     private LocationManager locationManager;
     private Handler heartbeatHandler;
     private Runnable heartbeatRunnable;
     private Location lastLocation;
+    private long lastPostMs = 0L;
 
     public static void saveConfig(
         Context ctx,
@@ -195,6 +200,9 @@ public class LocationForegroundService extends Service implements LocationListen
     public void onLocationChanged(Location location) {
         if (location == null) return;
         lastLocation = location;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastPostMs < MIN_POST_INTERVAL_MS) return;
+        lastPostMs = now;
         postTelemetry(location, true, null);
     }
 
@@ -217,7 +225,8 @@ public class LocationForegroundService extends Service implements LocationListen
 
     private void postTelemetry(Location loc, boolean gpsEnabled, String errorReason) {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String apiBase = prefs.getString(KEY_API_BASE, "https://ft-kashaf-app.vercel.app");
+        String rawBase = prefs.getString(KEY_API_BASE, "https://ft-kashaf-app.vercel.app");
+        String apiBase = rawBase != null ? rawBase.replaceAll("/+$", "") : "https://ft-kashaf-app.vercel.app";
         String driverId = prefs.getString(KEY_DRIVER_ID, null);
         String sessionId = prefs.getString(KEY_SESSION_ID, null);
         String deviceId = prefs.getString(KEY_DEVICE_ID, null);
@@ -226,7 +235,7 @@ public class LocationForegroundService extends Service implements LocationListen
 
         if (driverId == null || driverId.isEmpty()) return;
 
-        new Thread(() -> {
+        networkExecutor.execute(() -> {
             HttpURLConnection conn = null;
             PowerManager.WakeLock wakeLock = null;
             try {
@@ -299,7 +308,7 @@ public class LocationForegroundService extends Service implements LocationListen
                     }
                 }
             }
-        }).start();
+        });
     }
 
     @Override
@@ -369,7 +378,7 @@ public class LocationForegroundService extends Service implements LocationListen
 
         Notification notif = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("FT Kashaf")
-            .setContentText("Shift active • شفٹ جاری ہے")
+            .setContentText("Shift active • شفٹ جاری ہے • الوردية نشطة")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
             .setSilent(true)

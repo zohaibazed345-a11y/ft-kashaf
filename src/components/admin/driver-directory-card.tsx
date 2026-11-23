@@ -34,12 +34,15 @@ interface SimpleVehicle {
 }
 
 export function DriverDirectoryCard() {
-  const { isRtl } = useLanguage();
+  const { locale } = useLanguage();
+  const tr = (ur: string, en: string, ar: string) =>
+    locale === 'ar-SA' ? ar : locale === 'ur-PK' ? ur : en;
   const [ftDrivers, setFtDrivers] = React.useState<DriverDirRow[]>([]);
   const [otherDrivers, setOtherDrivers] = React.useState<DriverDirRow[]>([]);
   const [companies, setCompanies] = React.useState<SimpleCompany[]>([]);
   const [vehicles, setVehicles] = React.useState<SimpleVehicle[]>([]);
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
 
   const authHeaders = React.useCallback((): Record<string, string> => {
     const session = loadOfflineAuthSession();
@@ -75,13 +78,21 @@ export function DriverDirectoryCard() {
 
   const runAction = async (payload: Record<string, unknown>, id: string) => {
     setBusyId(id);
+    setActionError(null);
     try {
-      await fetch('/api/v1/admin/driver-memberships', {
+      const res = await fetch('/api/v1/admin/driver-memberships', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify(payload),
       });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => ({}))) as { error?: string };
+        setActionError(j.error ?? `Update failed (HTTP ${res.status})`);
+        return;
+      }
       await loadDirectory();
+    } catch {
+      setActionError('Network error while updating driver');
     } finally {
       setBusyId(null);
     }
@@ -140,7 +151,12 @@ export function DriverDirectoryCard() {
               disabled={busyId === d.id}
               onChange={(e) =>
                 void runAction(
-                  { action: 'ASSIGN_COMPANY_VEHICLE', driverId: d.id, companyId: e.target.value },
+                  {
+                    action: 'ASSIGN_COMPANY_VEHICLE',
+                    driverId: d.id,
+                    companyId: e.target.value,
+                    assignedVehicleId: null,
+                  },
                   d.id
                 )
               }
@@ -168,12 +184,14 @@ export function DriverDirectoryCard() {
               }
               className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-[#162657]"
             >
-              <option value="">No Vehicle</option>
-              {vehicles.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.plateNumberEn} — {v.vehicleModel || 'Fleet'}
-                </option>
-              ))}
+              <option value="">{tr('کوئی گاڑی نہیں', 'No Vehicle', 'بدون مركبة')}</option>
+              {vehicles
+                .filter((v) => v.companyId === d.companyId)
+                .map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.plateNumberEn} — {v.vehicleModel || 'Fleet'}
+                  </option>
+                ))}
             </select>
           </div>
         </div>
@@ -216,11 +234,18 @@ export function DriverDirectoryCard() {
       <div className="flex items-center gap-2.5">
         <Users className="h-5 w-5 text-[#F47C20]" />
         <h2 className="text-lg font-extrabold text-[#162657]">
-          {isRtl
-            ? 'ڈرائیورز (ایف ٹی انٹرنیشنل بمقابلہ دیگر کمپنیاں)'
-            : 'Drivers Directory (FT International vs. Other Companies)'}
+          {tr(
+            'ڈرائیورز (ایف ٹی انٹرنیشنل بمقابلہ دیگر کمپنیاں)',
+            'Drivers Directory (FT International vs. Other Companies)',
+            'دليل السائقين (إف تي إنترناشونال مقابل الشركات الأخرى)'
+          )}
         </h2>
       </div>
+      {actionError && (
+        <p role="alert" className="rounded-xl border border-red-600 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+          {actionError}
+        </p>
+      )}
 
       {/* Section 1: FT International Services Drivers */}
       <div className="space-y-2">

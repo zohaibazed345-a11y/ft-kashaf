@@ -198,7 +198,7 @@ export default function AdminDashboardPage() {
           </section>
 
           {/* Quick Navigation */}
-          <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {quickLinks.map((item) => {
               const Icon = item.icon;
               return (

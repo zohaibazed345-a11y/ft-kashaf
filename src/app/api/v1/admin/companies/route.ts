@@ -5,13 +5,24 @@ import { db, companies } from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
 
+const logoUrlSchema = z
+  .string()
+  .max(400000)
+  .refine(
+    (val) =>
+      val.startsWith('https://') ||
+      val.startsWith('/') ||
+      /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(val),
+    { message: 'Logo must be an https:// URL, / path, or base64 PNG/JPEG/WebP data URI' }
+  );
+
 const companyUpsertSchema = z.object({
   id: z.string().uuid().optional(),
   nameEn: z.string().trim().min(2).max(255),
   nameAr: z.string().trim().min(2).max(255),
   crNumber: z.string().trim().min(4).max(20),
   tgaLicenseNumber: z.string().trim().min(3).max(50),
-  logoUrl: z.string().max(400000).nullable().optional(),
+  logoUrl: logoUrlSchema.nullable().optional(),
   officeAddress: z.string().max(400).nullable().optional(),
 });
 
@@ -71,6 +82,9 @@ export async function POST(request: Request) {
         })
         .where(eq(companies.id, data.id))
         .returning();
+      if (!updated) {
+        return NextResponse.json({ error: 'Company not found' }, { status: 404 });
+      }
       return NextResponse.json({ ok: true, company: updated });
     }
 
@@ -87,10 +101,19 @@ export async function POST(request: Request) {
       .returning();
 
     return NextResponse.json({ ok: true, company: created }, { status: 201 });
-  } catch {
+  } catch (err: unknown) {
+    const pgCode =
+      (err as { code?: string; cause?: { code?: string } })?.code ??
+      (err as { cause?: { code?: string } })?.cause?.code;
+    if (pgCode === '23505') {
+      return NextResponse.json(
+        { error: 'CR number or TGA license number already exists' },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
-      { error: 'Failed to save company (CR or TGA number may already exist)' },
-      { status: 409 }
+      { error: 'Failed to save company due to a server error' },
+      { status: 500 }
     );
   }
 }
