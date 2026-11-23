@@ -441,6 +441,7 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
       ]
     : [...GROQ_TEXT_MODELS];
 
+  let lastDiagnostic: string | undefined;
   for (const model of candidates) {
     try {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -471,6 +472,7 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
         const errBody = (await res.json().catch(() => ({}))) as {
           error?: { message?: string; code?: string };
         };
+        lastDiagnostic = `Groq text ${model} (${res.status}): ${errBody.error?.message ?? 'request failed'}`;
         if (
           res.status === 404 ||
           res.status === 400 ||
@@ -481,7 +483,7 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
           }
           continue;
         }
-        return { result: null };
+        return { result: null, diagnostic: lastDiagnostic };
       }
 
       const json = (await res.json()) as {
@@ -494,18 +496,15 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
       cachedWinningGroqTextModel = model;
       return {
         result: sanitized,
-        diagnostic:
-          sanitized.passengers.length === 0
-            ? undefined
-            : undefined,
+        diagnostic: undefined,
       };
-    } catch {
+    } catch (err: unknown) {
+      lastDiagnostic = `Groq text ${model}: ${err instanceof Error ? err.message : 'timeout/network'}`;
       continue;
     }
   }
 
-  // Silently fall back to Gemini / deterministic parser instead of surfacing raw 404 errors
-  return { result: null };
+  return { result: null, diagnostic: lastDiagnostic };
 }
 
 async function tryGroqWhisperTranscription(
@@ -609,13 +608,14 @@ export async function POST(request: Request) {
     if (typeof ocrText === 'string' && ocrText.trim().length > 0 && !(file instanceof File)) {
       const groqOcr = await tryGroqTextExtraction(ocrText);
       if (groqOcr.result && groqOcr.result.passengers.length > 0) {
+        const activeMethod = `groq:${cachedWinningGroqTextModel ?? 'text'}`;
         return NextResponse.json({
           ok: true,
           passengers: groqOcr.result.passengers,
           extractedTrip: groqOcr.result.extractedTrip,
-          method: 'groq:llama-3.3-70b-versatile',
+          method: activeMethod,
           debug: {
-            method: 'groq:llama-3.3-70b-versatile',
+            method: activeMethod,
             hasGroqKey,
             hasGeminiKey,
             ocrTextLength: ocrText.trim().length,
@@ -659,7 +659,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            'Unsupported file type. Upload JPEG, PNG, WebP, PDF, CSV, or TXT.',
+            'Unsupported file type. Upload JPEG, PNG, WebP, PDF, CSV, TXT, OGG, MP3, M4A, WAV, or WEBM.',
         },
         { status: 415 }
       );
@@ -725,7 +725,7 @@ export async function POST(request: Request) {
             ok: true,
             passengers: groqPdf.result.passengers,
             extractedTrip: groqPdf.result.extractedTrip,
-            method: 'groq:llama-3.3-70b-versatile',
+            method: `groq:${cachedWinningGroqTextModel ?? 'text'}`,
           });
         }
       }

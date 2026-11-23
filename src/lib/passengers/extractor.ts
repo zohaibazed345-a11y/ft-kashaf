@@ -433,47 +433,55 @@ export function parsePassengersAndTripFromText(text: string): {
         );
         if (
           nameCandidate &&
-          passportCandidate &&
-          !seenPassports.has(passportCandidate.toUpperCase())
+          passportCandidate
         ) {
-          seenPassports.add(passportCandidate.toUpperCase());
-          passengers.push({
-            fullName: nameCandidate,
-            passportNo: passportCandidate.toUpperCase(),
-            nationality: parts[2] && !isLikelyGarbageText(parts[2]) ? parts[2] : detectNationality(line),
-            visaType: parts[3] ? detectVisaType(parts[3]) : detectVisaType(line),
-          });
+          const normPassport = normalizePassportNo(passportCandidate);
+          if (normPassport !== '-' && !seenPassports.has(normPassport)) {
+            seenPassports.add(normPassport);
+            const rawNat = parts[2] && !isLikelyGarbageText(parts[2]) ? parts[2] : detectNationality(line);
+            const rawVisa = parts[3] ? detectVisaType(parts[3]) || sanitizeCleanText(parts[3]).toUpperCase() : detectVisaType(line);
+            passengers.push({
+              fullName: nameCandidate,
+              passportNo: normPassport,
+              nationality: normalizeNationality(rawNat) || '-',
+              visaType: rawVisa || '-',
+            });
+          }
         }
         continue;
       }
     }
 
     // 2. Freeform line containing a valid passport number + valid human name
-    const passportMatch = line.match(/\b([A-Z]{1,2}\d{6,9})\b/);
-    if (passportMatch && isValidPassportNo(passportMatch[1])) {
-      const passportNo = passportMatch[1].toUpperCase();
-      if (seenPassports.has(passportNo)) continue;
+    const passportCandidates = line.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
+    const matchedRawPassport = passportCandidates.find((tok) => isValidPassportNo(tok));
+    if (matchedRawPassport) {
+      const passportNo = normalizePassportNo(matchedRawPassport);
+      if (passportNo === '-' || seenPassports.has(passportNo)) continue;
 
       const withoutPassport = line
-        .replace(passportMatch[0], '')
+        .replace(matchedRawPassport, '')
         .replace(/^\d+[.)\-\s]+/, '')
         .trim();
-      const nationality = detectNationality(withoutPassport);
+      const nationality = normalizeNationality(detectNationality(withoutPassport));
       const visaType = detectVisaType(withoutPassport);
-      const fullName = sanitizeCleanText(
-        withoutPassport
-          .replace(new RegExp(nationality, 'ig'), '')
-          .replace(new RegExp(visaType, 'ig'), '')
-          .replace(/[\-|,:]+/g, ' ')
-      );
+      const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let cleanedName = withoutPassport;
+      if (nationality) {
+        cleanedName = cleanedName.replace(new RegExp(`\\b${escapeRe(nationality)}\\b`, 'ig'), '');
+      }
+      if (visaType) {
+        cleanedName = cleanedName.replace(new RegExp(`\\b${escapeRe(visaType)}\\b`, 'ig'), '');
+      }
+      const fullName = sanitizeCleanText(cleanedName.replace(/[\-|,:]+/g, ' '));
 
       if (isValidHumanName(fullName)) {
         seenPassports.add(passportNo);
         passengers.push({
           fullName,
           passportNo,
-          nationality,
-          visaType,
+          nationality: nationality || '-',
+          visaType: visaType || '-',
         });
       }
     }
