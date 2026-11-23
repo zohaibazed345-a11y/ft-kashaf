@@ -3,18 +3,34 @@ import { db } from './index';
 import { appUsers, companies, drivers, vehicles } from './schema';
 import { hashPassword } from '@/lib/auth/session';
 
-const FLEET_SEED_DRIVERS = [
+const FLEET_SEED_DRIVERS: ReadonlyArray<{
+  pin: string | null;
+  fullNameEn: string;
+  fullNameAr: string;
+  plateEn: string;
+  plateAr: string;
+  chassisNumber: string;
+  sequenceNumber: string;
+  identityNumber: string;
+  driverCardNumber?: string | null;
+  operatingCardNumber?: string | null;
+  licenseNumber: string;
+  mobileNumber: string;
+  email: string;
+}> = [
   {
-    pin: '1',
+    pin: null,
     fullNameEn: 'Asif Khan Tanoli Abdul Hannan',
     fullNameAr: 'آصف خان تنولي عبدالمنان',
     plateEn: '6845-STA',
     plateAr: '٦٨٤٥ أ ط س',
     chassisNumber: 'KMHSTARIA00006845',
     sequenceNumber: '1000684501',
-    identityNumber: '2500000001',
+    identityNumber: '2625590191',
+    driverCardNumber: '2625590191',
+    operatingCardNumber: '538241320',
     licenseNumber: 'DL-FT-0001',
-    mobileNumber: '+966500000001',
+    mobileNumber: '0535529206',
     email: 'driver1@ftinternational.sa',
   },
   {
@@ -26,34 +42,40 @@ const FLEET_SEED_DRIVERS = [
     chassisNumber: 'KMHSTARIA00002670',
     sequenceNumber: '1000267002',
     identityNumber: '2500000002',
+    driverCardNumber: null,
+    operatingCardNumber: null,
     licenseNumber: 'DL-FT-0002',
     mobileNumber: '+966500000002',
     email: 'driver2@ftinternational.sa',
   },
   {
-    pin: '3',
+    pin: null,
     fullNameEn: 'Sheraz Kayani',
     fullNameAr: 'شيراز كياني',
     plateEn: '3957-ATA',
     plateAr: '٣٩٥٧ أ ط أ',
     chassisNumber: 'KMHSTARIA00003957',
     sequenceNumber: '1000395703',
-    identityNumber: '2500000003',
+    identityNumber: '2588729703',
+    driverCardNumber: '2588729703',
+    operatingCardNumber: '882355220',
     licenseNumber: 'DL-FT-0003',
-    mobileNumber: '+966500000003',
+    mobileNumber: '0590808893',
     email: 'driver3@ftinternational.sa',
   },
   {
-    pin: '4',
+    pin: null,
     fullNameEn: 'Muhammad Talha Abdullah',
     fullNameAr: 'محمد طلحة عبدالله',
     plateEn: '6846-STA',
     plateAr: '٦٨٤٦ أ ط س',
     chassisNumber: 'KMHSTARIA00006846',
     sequenceNumber: '1000684604',
-    identityNumber: '2500000004',
+    identityNumber: '2549946610',
+    driverCardNumber: '2549946610',
+    operatingCardNumber: '148241320',
     licenseNumber: 'DL-FT-0004',
-    mobileNumber: '+966500000004',
+    mobileNumber: '0540649138',
     email: 'driver4@ftinternational.sa',
   },
   {
@@ -65,11 +87,13 @@ const FLEET_SEED_DRIVERS = [
     chassisNumber: 'KMHSTARIA00008117',
     sequenceNumber: '1000811705',
     identityNumber: '2500000005',
+    driverCardNumber: null,
+    operatingCardNumber: null,
     licenseNumber: 'DL-FT-0005',
     mobileNumber: '+966500000005',
     email: 'driver5@ftinternational.sa',
   },
-] as const;
+];
 
 /**
  * Operator & Fleet Bootstrap Script
@@ -153,6 +177,7 @@ export async function bootstrapOperatorAccount(): Promise<void> {
         plateType: 'PUBLIC_TRANSPORT',
         vehicleType: 'H1_VAN',
         vehicleModel: 'Hyundai Staria',
+        operatingCardNumber: item.operatingCardNumber ?? null,
         seatCapacity: 9,
         chassisNumber: item.chassisNumber,
         sequenceNumber: item.sequenceNumber,
@@ -180,6 +205,8 @@ export async function bootstrapOperatorAccount(): Promise<void> {
         licenseExpiryDate: '2028-12-31',
         iqamaExpiryDate: '2028-12-31',
         driverPin: item.pin,
+        driverCardNumber: item.driverCardNumber ?? null,
+        operatingCardNumber: item.operatingCardNumber ?? null,
         assignedVehicleId: vehicle?.id ?? null,
         trackingStatus: 'OFFLINE',
       })
