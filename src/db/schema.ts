@@ -138,6 +138,8 @@ export const drivers = pgTable('drivers', {
   trackingStatus: varchar('tracking_status', { length: 20 })
     .default('OFFLINE')
     .notNull(),
+  membershipRateSar: integer('membership_rate_sar').default(50).notNull(),
+  membershipExpiresAt: timestamp('membership_expires_at', { withTimezone: true }),
 });
 
 // 4. Manifests (Umrah Transport Kashaf)

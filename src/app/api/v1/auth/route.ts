@@ -169,6 +169,39 @@ export async function POST(request: Request) {
       .where(eq(companies.id, driverRecord.companyId))
       .limit(1);
 
+    const isOtherCompany = Boolean(
+      companyRecord &&
+        companyRecord.crNumber !== '7054629014' &&
+        !companyRecord.nameEn.toLowerCase().includes('ft international')
+    );
+    const expiresAtDate = driverRecord.membershipExpiresAt ?? null;
+    const daysRemaining = expiresAtDate
+      ? Math.ceil((expiresAtDate.getTime() - Date.now()) / (24 * 60 * 60 * 1000))
+      : null;
+
+    if (isOtherCompany && daysRemaining !== null && daysRemaining < 0) {
+      return NextResponse.json(
+        {
+          status: 'CLOSED',
+          reason: 'MEMBERSHIP_EXPIRED',
+          error: 'Membership expired (50 SAR/month). Please contact Admin to renew.',
+        },
+        { status: 403 }
+      );
+    }
+
+    const membership = {
+      isOtherCompany,
+      rateSar: driverRecord.membershipRateSar ?? 50,
+      expiresAt: expiresAtDate ? expiresAtDate.toISOString() : null,
+      daysRemaining,
+      showExpiryWarning:
+        isOtherCompany &&
+        daysRemaining !== null &&
+        daysRemaining >= 0 &&
+        daysRemaining <= 7,
+    };
+
     const companyVehicles = await db
       .select()
       .from(vehicles)
@@ -232,6 +265,7 @@ export async function POST(request: Request) {
             officeAddress: companyRecord.officeAddress,
           }
         : null,
+      membership,
       availableVehicles: companyVehicles.map((v) => ({
         id: v.id,
         plateNumberEn: v.plateNumberEn,

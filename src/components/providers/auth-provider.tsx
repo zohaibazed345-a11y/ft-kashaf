@@ -27,6 +27,14 @@ export interface CachedDriverProfile {
   assignedVehicleId: string | null;
 }
 
+export interface CachedMembershipStatus {
+  isOtherCompany: boolean;
+  rateSar: number;
+  expiresAt: string | null;
+  daysRemaining: number | null;
+  showExpiryWarning: boolean;
+}
+
 export interface CachedCompanyProfile {
   id: string;
   nameEn: string;
@@ -64,6 +72,7 @@ interface AuthContextValue {
   role: UserRole | null;
   driverProfile: CachedDriverProfile | null;
   companyProfile: CachedCompanyProfile | null;
+  membership: CachedMembershipStatus | null;
   assignedVehicle: CachedAssignedVehicle | null;
   availableVehicles: CachedAssignedVehicle[];
   selectVehicle: (vehicleId: string) => void;
@@ -87,6 +96,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     React.useState<CachedDriverProfile | null>(null);
   const [companyProfile, setCompanyProfile] =
     React.useState<CachedCompanyProfile | null>(null);
+  const [membership, setMembership] =
+    React.useState<CachedMembershipStatus | null>(null);
   const [assignedVehicle, setAssignedVehicle] =
     React.useState<CachedAssignedVehicle | null>(null);
   const [availableVehicles, setAvailableVehicles] = React.useState<
@@ -128,13 +139,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           deviceId: getOrCreateDeviceId(),
         }),
       })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { status?: string } | null) => {
-          if (data && (data.status === 'CLOSED' || data.status === 'REJECTED')) {
+        .then(async (r) => {
+          const data = (await r.json().catch(() => null)) as {
+            status?: string;
+            membership?: CachedMembershipStatus | null;
+          } | null;
+          if (data?.membership) {
+            setMembership(data.membership);
+          }
+          if (r.status === 403 || (data && (data.status === 'CLOSED' || data.status === 'REJECTED'))) {
             clearOfflineAuthSession();
             setSession(null);
             setDriverProfile(null);
             setAssignedVehicle(null);
+            setMembership(null);
             try {
               window.localStorage.removeItem(DRIVER_PROFILE_STORAGE_KEY);
             } catch {
@@ -469,6 +487,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       role,
       driverProfile,
       companyProfile,
+      membership,
       assignedVehicle,
       availableVehicles,
       selectVehicle,
@@ -488,6 +507,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       role,
       driverProfile,
       companyProfile,
+      membership,
       assignedVehicle,
       availableVehicles,
       selectVehicle,

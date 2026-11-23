@@ -94,6 +94,7 @@ export default function DriverMinimalPage() {
     user,
     driverProfile,
     companyProfile,
+    membership,
     assignedVehicle,
     availableVehicles,
     selectVehicle,
@@ -124,6 +125,7 @@ export default function DriverMinimalPage() {
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [locationBlocked, setLocationBlocked] = React.useState<boolean>(false);
+  const [expiryDismissed, setExpiryDismissed] = React.useState<boolean>(false);
 
   // Continuous real-time GPS heartbeat + instant Location-Off detection
   React.useEffect(() => {
@@ -686,6 +688,32 @@ export default function DriverMinimalPage() {
         </div>
       ) : (
         <main className="ft-fade-up mx-auto max-w-2xl space-y-4 px-4 py-5 pb-12">
+          {/* 1-Week Pre-Expiry Warning Popup on Every App Open (Other Companies: 50 SAR/mo) */}
+          {membership?.showExpiryWarning && !expiryDismissed && (
+            <div className="ft-pop-in rounded-2xl border-2 border-[#F47C20] bg-[#FFF3E8] p-4 shadow-md">
+              <p className="text-sm font-black text-[#162657]">
+                {locale === 'ar-SA'
+                  ? `تنبيه انتهاء العضوية: متبقي ${membership.daysRemaining} أيام`
+                  : locale === 'ur-PK'
+                    ? `ممبرشپ ختم ہونے کا انتباہ: ${membership.daysRemaining} دن باقی`
+                    : `Membership Expiring Soon: ${membership.daysRemaining} day(s) left`}
+              </p>
+              <p className="mt-1 text-xs font-bold text-slate-700">
+                {locale === 'ar-SA'
+                  ? `ستنتهي عضويتك الشهرية (${membership.rateSar} ريال) قريباً. يرجى التجديد لدى الإدارة حتى لا يتوقف حسابك.`
+                  : locale === 'ur-PK'
+                    ? `آپ کی ماہانہ ممبرشپ (${membership.rateSar} ریال) جلد ختم ہو جائے گی۔ رسائی برقرار رکھنے کے لیے ایڈمن سے تجدید کروائیں۔`
+                    : `Your ${membership.rateSar} SAR/month membership expires soon. Please renew with Admin so your access does not end.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => setExpiryDismissed(true)}
+                className="mt-3 rounded-xl bg-[#F47C20] px-4 py-2 text-xs font-black text-white hover:bg-[#D9650F] hover:text-white"
+              >
+                {locale === 'ar-SA' ? 'حسناً' : locale === 'ur-PK' ? 'سمجھ گیا' : 'OK, Got It'}
+              </button>
+            </div>
+          )}
           {/* Top Auto-Filled Driver & Vehicle Banner + Switch Vehicle Selector */}
           <section className="rounded-2xl border-2 border-[#162657] bg-white p-4 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3">
