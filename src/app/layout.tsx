@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { LanguageProvider } from '@/components/providers/language-provider';
 import { AuthProvider } from '@/components/providers/auth-provider';
+import { OtaUpdater } from '@/components/providers/ota-updater';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -31,7 +32,10 @@ export default function RootLayout({
     <html lang="ur" dir="rtl" suppressHydrationWarning>
       <body className="bg-surface-pure text-slate-deep antialiased">
         <LanguageProvider>
-          <AuthProvider>{children}</AuthProvider>
+          <AuthProvider>
+            <OtaUpdater />
+            {children}
+          </AuthProvider>
         </LanguageProvider>
       </body>
     </html>
