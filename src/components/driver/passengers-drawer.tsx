@@ -56,7 +56,7 @@ export function PassengersDrawer({
   onChange,
   onTripMetadataDetected,
 }: PassengersDrawerProps) {
-  const { isRtl } = useLanguage();
+  const { locale, isRtl } = useLanguage();
   const [open, setOpen] = React.useState(false);
   const [bulkText, setBulkText] = React.useState('');
   const [fullName, setFullName] = React.useState('');
@@ -64,6 +64,7 @@ export function PassengersDrawer({
   const [nationality, setNationality] = React.useState('');
   const [extracting, setExtracting] = React.useState(false);
   const [extractStatus, setExtractStatus] = React.useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = React.useState<{ done: number; total: number } | null>(null);
   const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
   const [editDraft, setEditDraft] = React.useState<PassengerDraftRow>({
     fullName: '',
@@ -180,9 +181,29 @@ export function PassengersDrawer({
         : `Extracting ${files.length} file(s)...`
     );
     const prevCount = passengers.length;
-    const res = await extractPassengersFromFiles(files, passengers, (msg) =>
-      setExtractStatus(msg)
+    setBatchProgress({ done: 0, total: files.length });
+    const res = await extractPassengersFromFiles(
+      files,
+      passengers,
+      (msg, done, total) => {
+        if (typeof done === 'number' && typeof total === 'number') {
+          setBatchProgress({ done, total });
+          const label =
+            locale === 'ar-SA'
+              ? `تمت معالجة ${done} من ${total} ملفات...`
+              : locale === 'ur-PK'
+                ? `${total} میں سے ${done} فائلیں مکمل...`
+                : `Processed ${done} of ${total} files...`;
+          setExtractStatus(label);
+        } else {
+          setExtractStatus(msg);
+        }
+      },
+      (incremental) => {
+        onChange(incremental);
+      }
     );
+    setBatchProgress(null);
     setExtracting(false);
     if (res.error) {
       setExtractStatus(res.error);
@@ -344,6 +365,18 @@ export function PassengersDrawer({
               />
             </label>
           </div>
+          {batchProgress && batchProgress.total > 1 && (
+            <div className="space-y-1">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full rounded-full bg-[#F47C20] transition-all duration-200"
+                  style={{
+                    width: `${Math.min(100, Math.round((batchProgress.done / batchProgress.total) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
           {extractStatus && (
             <p className="text-center text-xs font-extrabold text-saudi-green-dark">
               {extractStatus}

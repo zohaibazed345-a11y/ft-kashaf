@@ -45,7 +45,8 @@ async function compressImageFile(
     });
     URL.revokeObjectURL(imgUrl);
 
-    const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+    const maxDim = Math.max(img.width, img.height);
+    const scale = maxDim > maxWidth ? maxWidth / maxDim : 1;
     const width = Math.round(img.width * scale);
     const height = Math.round(img.height * scale);
 
@@ -182,7 +183,7 @@ export async function extractPassengersFromFile(
     let uploadFile = file;
     if (isImage) {
       onProgress?.('Compressing & uploading...');
-      uploadFile = await compressImageFile(file, 1024, 0.72);
+      uploadFile = await compressImageFile(file, 1600, 0.82);
     }
 
     onProgress?.(
@@ -195,6 +196,10 @@ export async function extractPassengersFromFile(
       method: 'POST',
       headers: getAuthHeaders(),
       body: formData,
+      signal:
+        typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+          ? AbortSignal.timeout(12000)
+          : undefined,
     });
 
     const data = (await res.json()) as {
@@ -308,13 +313,15 @@ export async function extractPassengersFromFile(
 }
 
 /**
- * Processes multiple uploaded files (e.g., 4 family visa PDFs or passport photos)
- * sequentially, deduplicates by passport number (up to 45 max), and merges trip metadata.
+ * Processes multiple uploaded files using a bounded-concurrency worker pool (5 concurrent),
+ * deduplicates by passport number (up to 45 max), streams progressive UI updates as each file finishes,
+ * and continues cleanly if any individual file fails.
  */
 export async function extractPassengersFromFiles(
   files: File[],
   existingPassengers: ExtractedPassenger[] = [],
-  onProgress?: (status: string) => void
+  onProgress?: (status: string, completed?: number, total?: number) => void,
+  onIncrementalPassengers?: (passengers: ExtractedPassenger[]) => void
 ): Promise<ClientExtractResult> {
   const merged: ExtractedPassenger[] = [...existingPassengers];
   const seenPassports = new Set<string>(
@@ -326,60 +333,73 @@ export async function extractPassengersFromFiles(
   const methods: string[] = [];
   let lastDiagnostic: string | undefined;
 
-  // Process files in parallel batches of 4 for super-fast multi-document extraction
-  const BATCH_SIZE = 4;
-  for (let start = 0; start < files.length; start += BATCH_SIZE) {
-    const batch = files.slice(start, start + BATCH_SIZE);
-    onProgress?.(
-      files.length > 1
-        ? `Extracting files ${start + 1}-${Math.min(start + BATCH_SIZE, files.length)} of ${files.length}...`
-        : 'Compressing & extracting with Groq AI...'
-    );
+  const CONCURRENCY = Math.min(5, Math.max(1, files.length));
+  let nextIndex = 0;
+  let completed = 0;
+  const total = files.length;
 
-    const results = await Promise.all(
-      batch.map((file) => extractPassengersFromFile(file))
-    );
+  onProgress?.(
+    total > 1 ? `0 / ${total}` : 'Extracting...',
+    0,
+    total
+  );
 
-    for (const res of results) {
-      if (res.method) methods.push(res.method);
-      if (res.diagnostic) lastDiagnostic = res.diagnostic;
+  const worker = async () => {
+    while (nextIndex < total && merged.length < 45) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      const file = files[idx];
+      if (!file) continue;
 
-      for (const p of res.passengers) {
-        const key = p.passportNo.trim().toUpperCase();
-        if (key && key !== '-' && seenPassports.has(key)) {
-          continue;
+      try {
+        const res = await extractPassengersFromFile(file);
+        if (res.method) methods.push(res.method);
+        if (res.diagnostic) lastDiagnostic = res.diagnostic;
+
+        let addedAny = false;
+        for (const p of res.passengers) {
+          const key = p.passportNo.trim().toUpperCase();
+          if (key && key !== '-' && seenPassports.has(key)) continue;
+          if (key && key !== '-') seenPassports.add(key);
+          merged.push(p);
+          addedAny = true;
+          if (merged.length >= 45) break;
         }
-        if (key && key !== '-') seenPassports.add(key);
-        merged.push(p);
-        if (merged.length >= 45) break;
-      }
 
-      if (res.extractedTrip.customerName && !mergedTrip.customerName) {
-        mergedTrip.customerName = res.extractedTrip.customerName;
-      }
-      if (res.extractedTrip.originCity && !mergedTrip.originCity) {
-        mergedTrip.originCity = res.extractedTrip.originCity;
-      }
-      if (res.extractedTrip.destinationCity && !mergedTrip.destinationCity) {
-        mergedTrip.destinationCity = res.extractedTrip.destinationCity;
-      }
-      if (res.extractedTrip.tripDate && !mergedTrip.tripDate) {
-        mergedTrip.tripDate = res.extractedTrip.tripDate;
-      }
-      if (res.extractedTrip.tripTime && !mergedTrip.tripTime) {
-        mergedTrip.tripTime = res.extractedTrip.tripTime;
-      }
+        if (res.extractedTrip.customerName && !mergedTrip.customerName) {
+          mergedTrip.customerName = res.extractedTrip.customerName;
+        }
+        if (res.extractedTrip.originCity && !mergedTrip.originCity) {
+          mergedTrip.originCity = res.extractedTrip.originCity;
+        }
+        if (res.extractedTrip.destinationCity && !mergedTrip.destinationCity) {
+          mergedTrip.destinationCity = res.extractedTrip.destinationCity;
+        }
+        if (res.extractedTrip.tripDate && !mergedTrip.tripDate) {
+          mergedTrip.tripDate = res.extractedTrip.tripDate;
+        }
+        if (res.extractedTrip.tripTime && !mergedTrip.tripTime) {
+          mergedTrip.tripTime = res.extractedTrip.tripTime;
+        }
 
-      if (merged.length >= 45) break;
+        if (addedAny && onIncrementalPassengers) {
+          onIncrementalPassengers([...merged.slice(0, 45)]);
+        }
+      } catch {
+        // Resilient: continue extracting remaining files even if one fails
+      } finally {
+        completed += 1;
+        onProgress?.(`${completed} / ${total}`, completed, total);
+      }
     }
+  };
 
-    if (merged.length >= 45) break;
-  }
+  await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
 
   return {
     passengers: merged.slice(0, 45),
     extractedTrip: mergedTrip,
-    method: methods[0] ?? 'multi_file',
+    method: methods[0] ?? 'multi_file_pool',
     diagnostic: lastDiagnostic,
   };
 }
