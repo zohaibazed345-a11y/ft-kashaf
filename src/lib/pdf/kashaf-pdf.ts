@@ -547,8 +547,11 @@ export async function generateKashafPdfBytes(
     titleAr: string
   ): number => {
     const { width, height } = page.getSize();
-    const headerHeight = 90;
-    const qrLeft = width - margin - 58;
+    const headerHeight = 100;
+    const badgeSize = 56;
+    const badgeInner = 52;
+    const badgeY = height - 78;
+    const qrLeft = width - margin - badgeSize;
     const arRightEdge = qrLeft - 12;
 
     page.drawRectangle({
@@ -567,65 +570,67 @@ export async function generateKashafPdfBytes(
       color: brandOrange,
     });
 
-    const textLeft = companyLogoImage ? margin + 44 : margin;
+    // Equal-sized Company Logo container (56x56, 52x52 inner) on the top-left
+    const textLeft = companyLogoImage ? margin + badgeSize + 12 : margin;
     if (companyLogoImage) {
       page.drawRectangle({
         x: margin,
-        y: height - 54,
-        width: 36,
-        height: 36,
+        y: badgeY,
+        width: badgeSize,
+        height: badgeSize,
         color: white,
       });
       page.drawImage(companyLogoImage, {
         x: margin + 2,
-        y: height - 52,
-        width: 32,
-        height: 32,
+        y: badgeY + 2,
+        width: badgeInner,
+        height: badgeInner,
       });
     }
 
-    // Row 1: Prominent Bold Company Name (EN 13.5pt left + AR 13pt right)
-    drawEn(page, companyNameEnUpper.slice(0, 32), textLeft, height - 24, 13.5, white, true);
-    drawArRight(page, companyNameArDisplay, arRightEdge, height - 24, 13, white, true);
+    // Row 1: Identical 12.5pt Bold Company Name (EN left + AR right)
+    drawEn(page, companyNameEnUpper.slice(0, 26), textLeft, height - 26, 12.5, white, true);
+    drawArRight(page, companyNameArDisplay, arRightEdge, height - 26, 12.5, white, true);
 
     // Row 2: Page EN + Title EN (left) + Title AR + Page AR (right)
-    drawEn(page, `PAGE ${pageNum}/4 - ${titleEn}`, textLeft, height - 44, 9, rgb(1, 0.88, 0.76), true);
-    drawArRight(page, `${titleAr} - صفحة ${pageNum} من 4`, arRightEdge, height - 44, 9, rgb(1, 0.88, 0.76), true);
+    drawEn(page, `PAGE ${pageNum}/4 - ${titleEn}`, textLeft, height - 46, 8.5, rgb(1, 0.88, 0.76), true);
+    drawArRight(page, `${titleAr} - صفحة ${pageNum} من 4`, arRightEdge, height - 46, 8.5, rgb(1, 0.88, 0.76), true);
 
-    // Row 3: Metadata EN (left) — dedicated line
+    // Row 3: Metadata EN (strictly bounded between Logo & QR)
     drawEn(
       page,
       `Unified No: ${companyCrDisplay} | TGA: ${input.company.tgaLicenseNumber} | Trip: ${input.manifestNumber} | Date: ${tripDate}`,
-      margin,
-      height - 62,
-      7.5,
+      textLeft,
+      height - 64,
+      7.2,
       rgb(0.88, 0.92, 0.98),
-      false
+      false,
+      arRightEdge - textLeft
     );
-    // Row 4: Arabic LLC / Unified No (right) — distinct line so zero collision
+    // Row 4: Arabic LLC / Unified No (distinct line, right-aligned before QR)
     drawArRight(
       page,
       `شركة ذات مسؤولية محدودة | الرقم الوطني الموحد: ${companyCrDisplay}`,
       arRightEdge,
-      height - 76,
+      height - 80,
       7.5,
       rgb(0.88, 0.92, 0.98),
       false
     );
 
-    // Top-right QR verification code (white backing for crisp scan)
+    // Equal-sized Top-right QR verification code (56x56, 52x52 inner)
     page.drawRectangle({
       x: qrLeft,
-      y: height - 74,
-      width: 58,
-      height: 58,
+      y: badgeY,
+      width: badgeSize,
+      height: badgeSize,
       color: white,
     });
     page.drawImage(qrImage, {
       x: qrLeft + 2,
-      y: height - 72,
-      width: 54,
-      height: 54,
+      y: badgeY + 2,
+      width: badgeInner,
+      height: badgeInner,
     });
 
     // Footer with Company Unified No, Madinah Address, SHA-256 & Page X/4
