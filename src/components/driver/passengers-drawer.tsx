@@ -2,7 +2,6 @@
 
 import * as React from 'react';
 import {
-  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -10,7 +9,7 @@ import {
   Plus,
   Star,
   Trash2,
-  Users,
+  Upload,
   X,
 } from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
@@ -335,104 +334,129 @@ export function PassengersDrawer({
   };
 
   return (
-    <section className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-4">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex min-h-[56px] w-full items-center justify-between gap-3 text-start"
-      >
-        <div className="flex items-center gap-3">
-          <Users className="h-7 w-7 shrink-0 text-saudi-green" />
-          <div>
-            <p className="text-base font-extrabold text-[#162657]">
-              {passengers.length > 0
-                ? isRtl
-                  ? `2 · ${passengers.length} مسافر تیار ہیں`
-                  : `2 · ${passengers.length} Passengers Ready`
-                : isRtl
-                  ? '2 · پاسپورٹ یا ویزا شامل کریں'
-                  : '2 · Add passports or visas'}
-            </p>
-            <p className="text-xs font-bold text-slate-500">
-              {isRtl ? 'فی سفر 45 مسافروں تک' : 'Up to 45 passengers per trip'}
-            </p>
+    <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <h2 className="text-base font-black text-[#162657]">
+          {locale === 'ar-SA'
+            ? '2 · إضافة الجوازات أو التأشيرات'
+            : locale === 'ur-PK'
+              ? '2 · پاسپورٹ یا ویزا شامل کریں'
+              : '2 · Add passports or visas'}
+        </h2>
+        {passengers.length > 0 && (
+          <span className="rounded-full bg-[#EEF2FF] px-3 py-1 text-xs font-extrabold text-[#162657]">
+            {passengers.length}{' '}
+            {locale === 'ar-SA'
+              ? 'راكب'
+              : locale === 'ur-PK'
+                ? 'مسافر'
+                : passengers.length === 1
+                  ? 'Passenger'
+                  : 'Passengers'}
+          </span>
+        )}
+      </div>
+
+      {/* Direct Screenshot-Style Dashed Upload Dropzone */}
+      <label className="ft-press flex cursor-pointer flex-col items-center justify-center rounded-2xl border-[1.5px] border-dashed border-slate-300 bg-[#FAFBFD] px-6 py-8 text-center transition-colors hover:border-[#F47C20] hover:bg-[#FFF9F4]">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-[#162657] shadow-sm">
+          <Upload className="h-5 w-5" />
+        </div>
+        <p className="mt-3 text-base font-extrabold text-[#162657]">
+          {extracting
+            ? locale === 'ar-SA'
+              ? 'جاري استخراج البيانات...'
+              : locale === 'ur-PK'
+                ? 'ڈیٹا نکالا جا رہا ہے...'
+                : 'Extracting...'
+            : locale === 'ar-SA'
+              ? 'رفع صور الجوازات أو ملفات التأشيرات PDF'
+              : locale === 'ur-PK'
+                ? 'پاسپورٹ کی تصاویر یا ویزا PDF اپ لوڈ کریں'
+                : 'Upload passport photos or visa PDFs'}
+        </p>
+        <p className="mt-1 text-xs font-semibold text-slate-500">
+          {locale === 'ar-SA'
+            ? 'اضغط لاختيار الملفات — يتم قراءة الأسماء تلقائياً'
+            : locale === 'ur-PK'
+              ? 'فائلیں منتخب کرنے کے لیے ٹیپ کریں — نام خودکار پڑھے جائیں گے'
+              : 'Tap to choose files — names are read automatically'}
+        </p>
+        <input
+          type="file"
+          multiple
+          accept="image/*,application/pdf,.csv,.txt"
+          disabled={extracting}
+          onChange={(e) => void handleFileUpload(e)}
+          className="hidden"
+        />
+      </label>
+
+      {batchProgress && batchProgress.total > 1 && (
+        <div className="mt-3 space-y-1">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+            <div
+              className="h-full rounded-full bg-[#F47C20] transition-all duration-200"
+              style={{
+                width: `${Math.min(100, Math.round((batchProgress.done / batchProgress.total) * 100))}%`,
+              }}
+            />
           </div>
         </div>
-        <span className="flex items-center gap-1 rounded-xl border border-slate-300 bg-surface-muted px-3 py-2 text-xs font-extrabold text-slate-deep">
-          <span>{isRtl ? 'شامل / پیسٹ' : 'Add / Paste'}</span>
+      )}
+      {extractStatus && (
+        <p className="mt-2.5 text-center text-xs font-extrabold text-[#162657]">
+          {extractStatus}
+        </p>
+      )}
+
+      {/* Optional Paste / Manual Add Toggle (keeps card clean like screenshot) */}
+      <div className="mt-3 flex justify-center">
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[#F1F5FA] px-3.5 py-2 text-xs font-extrabold text-[#162657] hover:bg-[#EEF2FF]"
+        >
+          <span>
+            {locale === 'ar-SA'
+              ? 'لصق نص واتساب أو إضافة يدوية'
+              : locale === 'ur-PK'
+                ? 'واٹس ایپ ٹیکسٹ پیسٹ / دستی اندراج'
+                : 'Paste WhatsApp text or add manually'}
+          </span>
           {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-        </span>
-      </button>
+        </button>
+      </div>
 
       {open && (
         <div className="ft-pop-in mt-4 space-y-4 border-t border-slate-200 pt-4">
-          {/* Smart Upload: Multi-File Images & PDFs */}
-          <div>
-            <label className="flex min-h-[54px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-saudi-green px-4 text-sm font-black text-white">
-              <Camera className="h-5 w-5 shrink-0" />
-              <span>
-                {extracting
-                  ? isRtl
-                    ? 'ڈیٹا نکالا جا رہا ہے...'
-                    : 'Extracting...'
-                  : isRtl
-                    ? 'تصاویر / اسکرین شاٹس / PDF اپ لوڈ کریں'
-                    : 'Upload Images / Screenshots / PDFs'}
-              </span>
-              <input
-                type="file"
-                multiple
-                accept="image/*,application/pdf,.csv,.txt"
-                disabled={extracting}
-                onChange={(e) => void handleFileUpload(e)}
-                className="hidden"
-              />
-            </label>
-          </div>
-          {batchProgress && batchProgress.total > 1 && (
-            <div className="space-y-1">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                <div
-                  className="h-full rounded-full bg-[#F47C20] transition-all duration-200"
-                  style={{
-                    width: `${Math.min(100, Math.round((batchProgress.done / batchProgress.total) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
-          {extractStatus && (
-            <p className="text-center text-xs font-extrabold text-saudi-green-dark">
-              {extractStatus}
-            </p>
-          )}
-          <p className="text-center text-[11px] font-semibold text-slate-500">
-            {isRtl
-              ? 'واٹس ایپ ٹپ: 1 PDF یا متعدد تصاویر براہ راست FT Kashaf پر شیئر کریں، یا یہاں سے متعدد PDFs منتخب کریں۔'
-              : 'WhatsApp tip: Share 1 PDF or multiple images directly to FT Kashaf, or tap Images / PDFs above to pick multiple PDFs at once.'}
-          </p>
-
           {/* Quick Paste Box */}
           <div>
-            <label className="block text-sm font-bold text-slate-deep">
-              {isRtl
-                ? 'مسافروں کی فہرست پیسٹ کریں (نام، پاسپورٹ، قومیت، ویزا)'
-                : 'Paste Passengers (Name, Passport, Nationality, Visa)'}
+            <label className="block text-xs font-extrabold text-[#162657]">
+              {locale === 'ar-SA'
+                ? 'لصق قائمة الركاب (الاسم، الجواز، الجنسية، التأشيرة)'
+                : locale === 'ur-PK'
+                  ? 'مسافروں کی فہرست پیسٹ کریں (نام، پاسپورٹ، قومیت، ویزا)'
+                  : 'Paste Passengers (Name, Passport, Nationality, Visa)'}
             </label>
             <textarea
               rows={3}
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
               placeholder="Ahmed Ali, AB123456, Pakistan, UMRAH"
-              className="mt-1.5 w-full rounded-xl border-2 border-slate-300 bg-surface-pure p-3 text-sm font-semibold text-slate-deep focus:border-saudi-green focus:outline-none"
+              className="mt-1.5 w-full rounded-2xl border border-slate-200/80 bg-[#F1F5FA] p-3 text-sm font-semibold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
             />
             <button
               type="button"
               disabled={extracting}
               onClick={() => void handleBulkImport()}
-              className="mt-2 min-h-[48px] w-full rounded-xl bg-slate-800 px-4 text-sm font-extrabold text-white disabled:opacity-60"
+              className="mt-2 min-h-[48px] w-full rounded-2xl bg-[#162657] px-4 text-sm font-extrabold text-white hover:bg-[#263C83] disabled:opacity-60"
             >
-              {isRtl ? 'واٹس ایپ میسج سے نکالیں (AI)' : 'Extract WhatsApp Text (AI)'}
+              {locale === 'ar-SA'
+                ? 'استخراج من رسالة واتساب (AI)'
+                : locale === 'ur-PK'
+                  ? 'واٹس ایپ میسج سے نکالیں (AI)'
+                  : 'Extract WhatsApp Text (AI)'}
             </button>
           </div>
 
@@ -442,49 +466,58 @@ export function PassengersDrawer({
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder={isRtl ? 'مسافر کا نام' : 'Full Name'}
-              className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
+              placeholder={locale === 'ar-SA' ? 'اسم الراكب' : locale === 'ur-PK' ? 'مسافر کا نام' : 'Full Name'}
+              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#F1F5FA] px-3 text-sm font-bold text-[#162657]"
             />
             <input
               type="text"
               value={passportNo}
               onChange={(e) => setPassportNo(e.target.value)}
-              placeholder={isRtl ? 'پاسپورٹ نمبر' : 'Passport No.'}
-              className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
+              placeholder={locale === 'ar-SA' ? 'رقم الجواز' : locale === 'ur-PK' ? 'پاسپورٹ نمبر' : 'Passport No.'}
+              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#F1F5FA] px-3 text-sm font-bold text-[#162657]"
             />
             <input
               type="text"
               value={nationality}
               onChange={(e) => setNationality(e.target.value)}
-              placeholder={isRtl ? 'قومیت' : 'Nationality'}
-              className="min-h-[52px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
+              placeholder={locale === 'ar-SA' ? 'الجنسية' : locale === 'ur-PK' ? 'قومیت' : 'Nationality'}
+              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#F1F5FA] px-3 text-sm font-bold text-[#162657]"
             />
             <button
               type="button"
               onClick={handleAddSingle}
-              className="flex min-h-[52px] items-center justify-center gap-1.5 rounded-xl bg-saudi-green px-3 text-sm font-extrabold text-white"
+              className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-[#F47C20] px-3 text-sm font-extrabold text-white hover:bg-[#D9650F]"
             >
               <Plus className="h-4 w-4" />
-              <span>{isRtl ? 'شامل کریں' : 'Add'}</span>
+              <span>{locale === 'ar-SA' ? 'إضافة' : locale === 'ur-PK' ? 'شامل کریں' : 'Add'}</span>
             </button>
           </div>
+        </div>
+      )}
 
-          {/* Passenger List */}
-          {passengers.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-slate-600">
-                  {passengers.length} {isRtl ? 'مسافر' : passengers.length === 1 ? 'Passenger' : 'Passengers'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onChange([])}
-                  className="text-xs font-extrabold text-red-600 underline"
-                >
-                  {isRtl ? 'سب صاف کریں' : 'Clear All'}
-                </button>
-              </div>
-              <ul className="max-h-72 space-y-2 overflow-y-auto">
+      {/* Always-visible Passenger List once passengers are added/extracted */}
+      {passengers.length > 0 && (
+        <div className="mt-4 space-y-2 border-t border-slate-200 pt-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold text-slate-600">
+              {passengers.length}{' '}
+              {locale === 'ar-SA'
+                ? 'راكب'
+                : locale === 'ur-PK'
+                  ? 'مسافر'
+                  : passengers.length === 1
+                    ? 'Passenger'
+                    : 'Passengers'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onChange([])}
+              className="text-xs font-extrabold text-red-600 underline"
+            >
+              {locale === 'ar-SA' ? 'مسح الكل' : locale === 'ur-PK' ? 'سب صاف کریں' : 'Clear All'}
+            </button>
+          </div>
+          <ul className="max-h-72 space-y-2 overflow-y-auto">
               {passengers.map((p, idx) => {
                 const cleanName = p.fullName.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '').trim();
                 const cleanPassport = p.passportNo.replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '').trim();
@@ -495,7 +528,7 @@ export function PassengersDrawer({
                   return (
                     <li
                       key={`edit-${idx}`}
-                      className="space-y-2 rounded-xl border-2 border-saudi-green bg-surface-pure p-3 text-sm"
+                      className="space-y-2 rounded-2xl border border-[#F47C20] bg-white p-3.5 text-sm shadow-sm"
                     >
                       <div className="grid gap-2 sm:grid-cols-2">
                         <input
@@ -504,8 +537,8 @@ export function PassengersDrawer({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, fullName: e.target.value }))
                           }
-                          placeholder={isRtl ? 'پورا نام' : 'Full Name'}
-                          className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold"
+                          placeholder={locale === 'ar-SA' ? 'الاسم الكامل' : locale === 'ur-PK' ? 'پورا نام' : 'Full Name'}
+                          className="min-h-[44px] rounded-xl border border-slate-200 bg-[#EEF2F7] px-3 text-sm font-bold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                         />
                         <input
                           type="text"
@@ -513,8 +546,8 @@ export function PassengersDrawer({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, passportNo: e.target.value }))
                           }
-                          placeholder={isRtl ? 'پاسپورٹ نمبر' : 'Passport No.'}
-                          className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold uppercase"
+                          placeholder={locale === 'ar-SA' ? 'رقم الجواز' : locale === 'ur-PK' ? 'پاسپورٹ نمبر' : 'Passport No.'}
+                          className="min-h-[44px] rounded-xl border border-slate-200 bg-[#EEF2F7] px-3 text-sm font-bold uppercase text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                         />
                         <input
                           type="text"
@@ -522,8 +555,8 @@ export function PassengersDrawer({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, nationality: e.target.value }))
                           }
-                          placeholder={isRtl ? 'قومیت' : 'Nationality'}
-                          className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold"
+                          placeholder={locale === 'ar-SA' ? 'الجنسية' : locale === 'ur-PK' ? 'قومیت' : 'Nationality'}
+                          className="min-h-[44px] rounded-xl border border-slate-200 bg-[#EEF2F7] px-3 text-sm font-bold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                         />
                         <input
                           type="text"
@@ -531,26 +564,26 @@ export function PassengersDrawer({
                           onChange={(e) =>
                             setEditDraft((prev) => ({ ...prev, visaType: e.target.value }))
                           }
-                          placeholder={isRtl ? 'ویزا کی قسم' : 'Visa Type'}
-                          className="min-h-[44px] rounded-lg border-2 border-slate-300 px-3 text-sm font-bold uppercase"
+                          placeholder={locale === 'ar-SA' ? 'نوع التأشيرة' : locale === 'ur-PK' ? 'ویزا کی قسم' : 'Visa Type'}
+                          className="min-h-[44px] rounded-xl border border-slate-200 bg-[#EEF2F7] px-3 text-sm font-bold uppercase text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                         />
                       </div>
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => setEditingIndex(null)}
-                          className="flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-extrabold text-slate-700"
+                          className="flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-extrabold text-[#162657] hover:bg-[#EEF2F7]"
                         >
                           <X className="h-3.5 w-3.5" />
-                          <span>{isRtl ? 'منسوخ' : 'Cancel'}</span>
+                          <span>{locale === 'ar-SA' ? 'إلغاء' : locale === 'ur-PK' ? 'منسوخ' : 'Cancel'}</span>
                         </button>
                         <button
                           type="button"
                           onClick={saveEdit}
-                          className="flex min-h-[40px] items-center gap-1 rounded-lg bg-saudi-green px-3 text-xs font-extrabold text-white"
+                          className="flex min-h-[40px] items-center gap-1 rounded-xl bg-[#162657] px-3.5 text-xs font-extrabold text-white hover:bg-[#263C83]"
                         >
                           <Check className="h-3.5 w-3.5" />
-                          <span>{isRtl ? 'محفوظ کریں' : 'Save'}</span>
+                          <span>{locale === 'ar-SA' ? 'حفظ' : locale === 'ur-PK' ? 'محفوظ کریں' : 'Save'}</span>
                         </button>
                       </div>
                     </li>
@@ -560,15 +593,15 @@ export function PassengersDrawer({
                 return (
                   <li
                     key={`${cleanName}-${idx}`}
-                    className={`rounded-xl border-2 px-3 py-2.5 text-sm ${
+                    className={`rounded-2xl border px-3.5 py-3 text-sm ${
                       isCustomer
-                        ? 'border-saudi-green bg-saudi-green-light/50'
-                        : 'border-slate-200 bg-surface-muted'
+                        ? 'border-[#F47C20] bg-[#FFF9F4]'
+                        : 'border-slate-200/80 bg-[#EEF2F7]/60'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="break-words font-extrabold leading-snug text-slate-deep">
+                        <p className="break-words font-extrabold leading-snug text-[#162657]">
                           {idx + 1}. {cleanName}
                         </p>
                         <p className="mt-0.5 break-words text-xs font-semibold text-slate-600">
@@ -579,9 +612,9 @@ export function PassengersDrawer({
                         <button
                           type="button"
                           onClick={() => startEditing(idx)}
-                          className="rounded-lg p-2 text-slate-700 hover:bg-slate-200"
+                          className="rounded-lg p-2 text-[#162657] hover:bg-white"
                           aria-label="Edit passenger"
-                          title={isRtl ? 'ترمیم' : 'Edit'}
+                          title={locale === 'ar-SA' ? 'تعديل' : locale === 'ur-PK' ? 'ترمیم' : 'Edit'}
                         >
                           <Pencil className="h-4 w-4" />
                         </button>
@@ -590,7 +623,7 @@ export function PassengersDrawer({
                           onClick={() => handleRemove(idx)}
                           className="rounded-lg p-2 text-red-600 hover:bg-red-50"
                           aria-label="Remove passenger"
-                          title={isRtl ? 'حذف کریں' : 'Remove'}
+                          title={locale === 'ar-SA' ? 'حذف' : locale === 'ur-PK' ? 'حذف کریں' : 'Remove'}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -602,21 +635,25 @@ export function PassengersDrawer({
                         <button
                           type="button"
                           onClick={() => onSelectCustomer(idx)}
-                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                          className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold transition-colors ${
                             isCustomer
-                              ? 'bg-saudi-green text-white'
-                              : 'border border-slate-300 bg-surface-pure text-slate-700 hover:border-saudi-green'
+                              ? 'bg-[#162657] text-white'
+                              : 'border border-slate-200 bg-white text-[#162657] hover:border-[#F47C20] hover:text-[#D9650F]'
                           }`}
                         >
-                          <Star className={`h-3.5 w-3.5 ${isCustomer ? 'fill-current' : ''}`} />
+                          <Star className={`h-3.5 w-3.5 ${isCustomer ? 'fill-current text-[#F47C20]' : ''}`} />
                           <span>
                             {isCustomer
-                              ? isRtl
-                                ? 'بطور کسٹمر منتخب ✓'
-                                : 'Selected as Customer ✓'
-                              : isRtl
-                                ? 'بطور کسٹمر منتخب کریں'
-                                : 'As a Customer'}
+                              ? locale === 'ar-SA'
+                                ? 'العميل المختار ✓'
+                                : locale === 'ur-PK'
+                                  ? 'بطور کسٹمر منتخب ✓'
+                                  : 'Selected as Customer ✓'
+                              : locale === 'ar-SA'
+                                ? 'تعيين كعميل'
+                                : locale === 'ur-PK'
+                                  ? 'بطور کسٹمر منتخب کریں'
+                                  : 'As a Customer'}
                           </span>
                         </button>
                       </div>
@@ -627,8 +664,6 @@ export function PassengersDrawer({
               </ul>
             </div>
           )}
-        </div>
-      )}
     </section>
   );
 }

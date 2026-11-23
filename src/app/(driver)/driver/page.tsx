@@ -3,6 +3,7 @@
 import * as React from 'react';
 import {
   ArrowLeftRight,
+  ArrowUpDown,
   Bus,
   CheckCircle2,
   Download,
@@ -637,7 +638,7 @@ export default function DriverMinimalPage() {
   };
 
   return (
-    <div dir={dir} className="ft-safe-area min-h-screen bg-surface-muted text-slate-deep">
+    <div dir={dir} className="ft-safe-area min-h-screen bg-[#F5F7FB] text-[#162657]">
       {/* Minimal Clutter-Free Driver Top Bar (No Admin/Home links) */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-surface-pure/95 px-4 py-2.5 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">
@@ -719,19 +720,19 @@ export default function DriverMinimalPage() {
             </div>
           )}
           {/* Top Auto-Filled Driver & Vehicle Banner + Switch Vehicle Selector */}
-          <section className="rounded-2xl border-2 border-[#162657] bg-white p-4 shadow-sm">
+          <section className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#162657] text-white">
-                  <Bus className="h-7 w-7" />
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#162657] text-white shadow-sm">
+                  <Bus className="h-6 w-6" />
                 </div>
                 <div>
-                  <h1 className="text-lg font-black text-[#162657]">
+                  <h1 className="text-base font-black text-[#162657]">
                     {isRtl
                       ? draft.driverNameAr || draft.driverNameEn || user?.email
                       : draft.driverNameEn || user?.email}
                   </h1>
-                  <p className="text-sm font-extrabold text-[#F47C20]">
+                  <p className="text-xs font-extrabold text-[#F47C20]">
                     {draft.plateNumberEn || '-'} •{' '}
                     {draft.vehicleModel || '-'}
                   </p>
@@ -750,7 +751,7 @@ export default function DriverMinimalPage() {
                   <select
                     value={assignedVehicle?.id ?? ''}
                     onChange={(e) => selectVehicle(e.target.value)}
-                    className="mt-1 min-h-[42px] w-full rounded-xl border-2 border-[#162657]/30 bg-[#F8FAFC] px-3 text-xs font-extrabold text-[#162657] focus:border-[#F47C20] focus:outline-none"
+                    className="mt-1 min-h-[42px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3 text-xs font-extrabold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                   >
                     {availableVehicles.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -807,54 +808,27 @@ export default function DriverMinimalPage() {
             </section>
           )}
 
-          {/* Section 1 · Trip details */}
-          <section className="rounded-2xl border-2 border-[#162657]/15 bg-white p-4 shadow-sm">
-            <div className="mb-3 flex items-center justify-between">
-              <label className="flex items-center gap-2 text-sm font-black uppercase tracking-wide text-[#162657]">
-                <MapPin className="h-4 w-4 text-[#F47C20]" />
-                <span>{isRtl ? '1 · سفر کی تفصیلات' : '1 · Trip details'}</span>
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  const now = new Date();
-                  updateDraft({
-                    tripDate: now.toISOString().slice(0, 10),
-                    tripTime: now.toTimeString().slice(0, 5),
-                  });
-                }}
-                className="rounded-lg bg-[#FFF3E8] px-3 py-1.5 text-xs font-black text-[#F47C20] hover:bg-[#F47C20] hover:text-white"
-              >
-                {isRtl ? 'ابھی / Now' : 'Now'}
-              </button>
+          {/* Section 1 · Trip details (Screenshot Layout) */}
+          <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
+            <div className="mb-3.5 flex items-center justify-between gap-2">
+              <h2 className="text-base font-black text-[#162657]">
+                {locale === 'ar-SA'
+                  ? '1 · تفاصيل الرحلة'
+                  : locale === 'ur-PK'
+                    ? '1 · سفر کی تفصیلات'
+                    : '1 · Trip details'}
+              </h2>
+              <span className="text-xs font-bold text-slate-400">
+                {locale === 'ar-SA'
+                  ? 'مسار بلمسة واحدة'
+                  : locale === 'ur-PK'
+                    ? '1-ٹیپ روٹ'
+                    : '1-tap route'}
+              </span>
             </div>
 
-            <div className="mb-3 grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-extrabold text-slate-500">
-                  {isRtl ? 'سفر کی تاریخ' : 'Journey date'}
-                </label>
-                <input
-                  type="date"
-                  value={normalizeIsoDate(draft.tripDate)}
-                  onChange={(e) => updateDraft({ tripDate: normalizeIsoDate(e.target.value) })}
-                  className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-extrabold text-[#162657] focus:border-[#F47C20] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-extrabold text-slate-500">
-                  {isRtl ? 'سفر کا وقت' : 'Journey time'}
-                </label>
-                <input
-                  type="time"
-                  value={draft.tripTime}
-                  onChange={(e) => updateDraft({ tripTime: e.target.value })}
-                  className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-extrabold text-[#162657] focus:border-[#F47C20] focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {/* Horizontal scrollable 1-tap route pills */}
+            <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
               {QUICK_ROUTES.map((r) => {
                 const active =
                   draft.originCity === r.origin &&
@@ -872,10 +846,10 @@ export default function DriverMinimalPage() {
                         tripType: r.tripType,
                       })
                     }
-                    className={`min-h-[58px] rounded-xl border-2 px-4 py-2 text-start text-base font-extrabold transition-colors ${
+                    className={`shrink-0 whitespace-nowrap rounded-full px-4 py-2.5 text-xs font-extrabold transition-colors ${
                       active
-                        ? 'border-saudi-green bg-saudi-green text-surface-pure shadow-sm'
-                        : 'border-slate-300 bg-surface-muted text-slate-deep hover:border-saudi-green'
+                        ? 'bg-[#111C44] text-white shadow-sm'
+                        : 'border border-slate-200 bg-white text-[#111C44] hover:bg-[#EEF2F7]'
                     }`}
                   >
                     {locale === 'ar-SA' ? r.labelAr : locale === 'ur-PK' ? r.labelUr : r.labelEn}
@@ -884,46 +858,133 @@ export default function DriverMinimalPage() {
               })}
             </div>
 
-            {/* Primary Route Origin / Swap / Destination */}
-            <div className="mt-3 grid grid-cols-1 items-center gap-2 sm:grid-cols-[1fr_auto_1fr]">
-              <input
-                type="text"
-                value={draft.originCity}
-                onChange={(e) => updateDraft({ originCity: e.target.value })}
-                placeholder={isRtl ? 'روانگی کا مقام (پک اپ)' : 'Pick-up / Origin'}
-                className="min-h-[54px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3.5 text-sm font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  updateDraft({
-                    originCity: draft.destinationCity,
-                    destinationCity: draft.originCity,
-                  })
-                }
-                className="flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-xl border-2 border-saudi-green bg-saudi-green-light px-3 text-xs font-black text-saudi-green-dark transition-transform active:scale-95"
-                title={isRtl ? 'روانگی اور منزل تبدیل کریں' : 'Swap Origin & Destination'}
-                aria-label="Swap Origin and Destination"
-              >
-                <ArrowLeftRight className="h-5 w-5" />
-                <span className="sm:hidden">{isRtl ? 'تبدیل کریں' : 'Swap'}</span>
-              </button>
-              <input
-                type="text"
-                value={draft.destinationCity}
-                onChange={(e) => updateDraft({ destinationCity: e.target.value })}
-                placeholder={isRtl ? 'منزل (ڈراپ آف)' : 'Drop-off / Destination'}
-                className="min-h-[54px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-3.5 text-sm font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
-              />
+            {/* Stacked Pick-up & Drop-off with Floating Edge Swap Button */}
+            <div className="relative space-y-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-extrabold text-[#162657]">
+                  {locale === 'ar-SA'
+                    ? 'نقطة الانطلاق'
+                    : locale === 'ur-PK'
+                      ? 'روانگی کا مقام'
+                      : 'Pick-up location'}
+                </label>
+                <input
+                  type="text"
+                  value={draft.originCity}
+                  onChange={(e) => updateDraft({ originCity: e.target.value })}
+                  placeholder={
+                    locale === 'ar-SA'
+                      ? 'مطار جدة'
+                      : locale === 'ur-PK'
+                        ? 'روانگی کا مقام درج کریں'
+                        : 'Pick-up location'
+                  }
+                  className="min-h-[54px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="relative">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="block text-xs font-extrabold text-[#162657]">
+                    {locale === 'ar-SA'
+                      ? 'نقطة الوصول'
+                      : locale === 'ur-PK'
+                        ? 'منزل کا مقام'
+                        : 'Drop-off location'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateDraft({
+                        originCity: draft.destinationCity,
+                        destinationCity: draft.originCity,
+                      })
+                    }
+                    className="ft-press -mb-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-[#162657] shadow-sm hover:border-[#F47C20] hover:text-[#F47C20]"
+                    title={
+                      locale === 'ar-SA'
+                        ? 'تبديل الانطلاق والوصول'
+                        : locale === 'ur-PK'
+                          ? 'روانگی اور منزل تبدیل کریں'
+                          : 'Swap Pick-up & Drop-off'
+                    }
+                    aria-label="Swap Origin and Destination"
+                  >
+                    <ArrowUpDown className="h-4 w-4" />
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={draft.destinationCity}
+                  onChange={(e) => updateDraft({ destinationCity: e.target.value })}
+                  placeholder={
+                    locale === 'ar-SA'
+                      ? 'مكة المكرمة'
+                      : locale === 'ur-PK'
+                        ? 'منزل درج کریں'
+                        : 'Drop-off location'
+                  }
+                  className="min-h-[54px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Bottom Two-Column Row: Journey Date + Journey Time & Now Badge */}
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-extrabold text-[#162657]">
+                  {locale === 'ar-SA'
+                    ? 'تاريخ الرحلة'
+                    : locale === 'ur-PK'
+                      ? 'سفر کی تاریخ'
+                      : 'Journey date'}
+                </label>
+                <input
+                  type="date"
+                  value={normalizeIsoDate(draft.tripDate)}
+                  onChange={(e) => updateDraft({ tripDate: normalizeIsoDate(e.target.value) })}
+                  className="min-h-[50px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-extrabold text-[#111C44] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-1">
+                  <label className="truncate text-xs font-extrabold text-[#162657]">
+                    {locale === 'ar-SA'
+                      ? 'وقت الرحلة'
+                      : locale === 'ur-PK'
+                        ? 'سفر کا وقت'
+                        : 'Journey time'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date();
+                      updateDraft({
+                        tripDate: now.toISOString().slice(0, 10),
+                        tripTime: now.toTimeString().slice(0, 5),
+                      });
+                    }}
+                    className="shrink-0 rounded-lg bg-[#FFEBD6] px-2.5 py-0.5 text-xs font-bold text-[#D9650F] transition-colors hover:bg-[#F47C20] hover:text-white"
+                  >
+                    {locale === 'ar-SA' ? 'الآن' : locale === 'ur-PK' ? 'ابھی' : 'Now'}
+                  </button>
+                </div>
+                <input
+                  type="time"
+                  value={draft.tripTime}
+                  onChange={(e) => updateDraft({ tripTime: e.target.value })}
+                  className="min-h-[50px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-extrabold text-[#111C44] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                />
+              </div>
             </div>
 
             {/* Additional Multi-Leg Routes */}
             {(draft.extraRoutes ?? []).length > 0 && (
-              <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">
+              <div className="mt-4 space-y-2.5 border-t border-slate-200/80 pt-4">
                 {(draft.extraRoutes ?? []).map((leg, idx) => (
                   <div
                     key={`leg-${idx}`}
-                    className="ft-pop-in grid grid-cols-1 items-center gap-2 rounded-xl border border-slate-200 bg-surface-muted p-2.5 sm:grid-cols-[1fr_auto_1fr_auto]"
+                    className="ft-pop-in grid grid-cols-1 items-center gap-2 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-3 sm:grid-cols-[1fr_auto_1fr_auto]"
                   >
                     <input
                       type="text"
@@ -933,8 +994,14 @@ export default function DriverMinimalPage() {
                         next[idx] = { ...leg, origin: e.target.value };
                         updateDraft({ extraRoutes: next });
                       }}
-                      placeholder={isRtl ? `روانگی ${idx + 2}` : `Leg ${idx + 2} Origin`}
-                      className="min-h-[48px] w-full rounded-lg border-2 border-slate-300 bg-surface-pure px-3 text-sm font-bold"
+                      placeholder={
+                        locale === 'ar-SA'
+                          ? `نقطة انطلاق ${idx + 2}`
+                          : locale === 'ur-PK'
+                            ? `روانگی ${idx + 2}`
+                            : `Leg ${idx + 2} Origin`
+                      }
+                      className="min-h-[48px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                     />
                     <button
                       type="button"
@@ -943,7 +1010,7 @@ export default function DriverMinimalPage() {
                         next[idx] = { origin: leg.destination, destination: leg.origin };
                         updateDraft({ extraRoutes: next });
                       }}
-                      className="flex min-h-[44px] items-center justify-center rounded-lg border border-saudi-green bg-surface-pure px-2.5 text-saudi-green-dark"
+                      className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-[#162657] shadow-sm hover:border-[#F47C20] hover:text-[#F47C20]"
                       aria-label="Swap route leg"
                     >
                       <ArrowLeftRight className="h-4 w-4" />
@@ -956,8 +1023,14 @@ export default function DriverMinimalPage() {
                         next[idx] = { ...leg, destination: e.target.value };
                         updateDraft({ extraRoutes: next });
                       }}
-                      placeholder={isRtl ? `منزل ${idx + 2}` : `Leg ${idx + 2} Destination`}
-                      className="min-h-[48px] w-full rounded-lg border-2 border-slate-300 bg-surface-pure px-3 text-sm font-bold"
+                      placeholder={
+                        locale === 'ar-SA'
+                          ? `نقطة وصول ${idx + 2}`
+                          : locale === 'ur-PK'
+                            ? `منزل ${idx + 2}`
+                            : `Leg ${idx + 2} Destination`
+                      }
+                      className="min-h-[48px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                     />
                     <button
                       type="button"
@@ -965,7 +1038,7 @@ export default function DriverMinimalPage() {
                         const next = (draft.extraRoutes ?? []).filter((_, i) => i !== idx);
                         updateDraft({ extraRoutes: next });
                       }}
-                      className="flex min-h-[44px] items-center justify-center rounded-lg p-2 text-red-600 hover:bg-red-50"
+                      className="flex h-10 w-10 items-center justify-center rounded-full text-red-600 hover:bg-red-50"
                       aria-label="Remove route leg"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -989,10 +1062,16 @@ export default function DriverMinimalPage() {
                   ],
                 });
               }}
-              className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-saudi-green bg-saudi-green-light/30 px-4 text-sm font-extrabold text-saudi-green-dark hover:bg-saudi-green-light/60"
+              className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-slate-300 bg-[#FAFBFD] px-4 text-xs font-extrabold text-[#162657] transition-colors hover:border-[#F47C20] hover:bg-[#FFF9F4] hover:text-[#D9650F]"
             >
               <Plus className="h-4 w-4" />
-              <span>{isRtl ? 'مزید روٹ شامل کریں' : 'Add Another Route'}</span>
+              <span>
+                {locale === 'ar-SA'
+                  ? 'إضافة مسار إضافي'
+                  : locale === 'ur-PK'
+                    ? 'مزید روٹ شامل کریں'
+                    : 'Add Another Route'}
+              </span>
             </button>
           </section>
 
@@ -1092,9 +1171,9 @@ export default function DriverMinimalPage() {
 
           {/* Post-Issue Success & One-Tap WhatsApp Share / View PDF */}
           {statusMessage && (
-            <div className="space-y-3 rounded-2xl border-2 border-saudi-green bg-saudi-green-light p-4">
-              <div className="flex items-center gap-2 text-base font-black text-saudi-green-dark">
-                <CheckCircle2 className="h-6 w-6 shrink-0" />
+            <div className="space-y-3 rounded-3xl border border-[#162657]/20 bg-white p-5 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
+              <div className="flex items-center gap-2 text-base font-black text-[#162657]">
+                <CheckCircle2 className="h-6 w-6 shrink-0 text-[#F47C20]" />
                 <span>{statusMessage}</span>
               </div>
 
