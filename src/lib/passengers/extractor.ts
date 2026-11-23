@@ -21,7 +21,61 @@ export interface ExtractionResult {
   method: string;
 }
 
+const ISO_NATIONALITY_MAP: Record<string, string> = {
+  TJK: 'Tajikistan',
+  UZB: 'Uzbekistan',
+  KAZ: 'Kazakhstan',
+  KGZ: 'Kyrgyzstan',
+  TKM: 'Turkmenistan',
+  AZE: 'Azerbaijan',
+  PAK: 'Pakistan',
+  IND: 'India',
+  IDN: 'Indonesia',
+  MYS: 'Malaysia',
+  TUR: 'Turkey',
+  EGY: 'Egypt',
+  BGD: 'Bangladesh',
+  MAR: 'Morocco',
+  DZA: 'Algeria',
+  JOR: 'Jordan',
+  YEM: 'Yemen',
+  SDN: 'Sudan',
+  NGA: 'Nigeria',
+  GBR: 'United Kingdom',
+  USA: 'USA',
+  CAN: 'Canada',
+  SAU: 'Saudi Arabia',
+  ARE: 'UAE',
+  KWT: 'Kuwait',
+  QAT: 'Qatar',
+  BHR: 'Bahrain',
+  OMN: 'Oman',
+  AFG: 'Afghanistan',
+  RUS: 'Russia',
+  FRA: 'France',
+  DEU: 'Germany',
+  AUS: 'Australia',
+  PHL: 'Philippines',
+  LKA: 'Sri Lanka',
+  NPL: 'Nepal',
+  TUN: 'Tunisia',
+  IRQ: 'Iraq',
+  SYR: 'Syria',
+  LBN: 'Lebanon',
+  PSE: 'Palestine',
+  SOM: 'Somalia',
+  ZAF: 'South Africa',
+};
+
 const KNOWN_NATIONALITIES = [
+  'Tajikistan',
+  'Tajik',
+  'Uzbekistan',
+  'Uzbek',
+  'Kazakhstan',
+  'Kyrgyzstan',
+  'Turkmenistan',
+  'Azerbaijan',
   'Pakistan',
   'Pakistani',
   'India',
@@ -48,6 +102,9 @@ const KNOWN_NATIONALITIES = [
   'Sudanese',
   'Nigeria',
   'Nigerian',
+  'Afghanistan',
+  'Russia',
+  'Russian',
   'United Kingdom',
   'British',
   'UK',
@@ -62,9 +119,54 @@ const KNOWN_NATIONALITIES = [
   'Qatar',
   'Bahrain',
   'Oman',
+  'Tunisia',
+  'Iraq',
+  'Syria',
+  'Lebanon',
+  'Palestine',
+  'Somalia',
+  'South Africa',
+  'France',
+  'Germany',
+  'Australia',
+  'Philippines',
+  'Sri Lanka',
+  'Nepal',
 ];
 
-const VISA_TYPES = ['UMRAH', 'HAJJ', 'VISIT', 'TOURIST', 'RESIDENT', 'IQAMA'];
+const VISA_TYPES = [
+  'FAMILY VISIT',
+  'PERSONAL VISIT',
+  'BUSINESS',
+  'TOURIST',
+  'UMRAH',
+  'HAJJ',
+  'TRANSIT',
+  'MEDICAL',
+  'WORK',
+  'EMPLOYMENT',
+  'COMMERCIAL',
+  'VISIT',
+  'RESIDENT',
+  'IQAMA',
+];
+
+export function normalizeNationality(raw: string | null | undefined): string {
+  const cleaned = sanitizeCleanText(raw);
+  if (!cleaned || cleaned === '-') return '';
+  const upper = cleaned.toUpperCase();
+  if (ISO_NATIONALITY_MAP[upper]) return ISO_NATIONALITY_MAP[upper];
+  return cleaned;
+}
+
+export function normalizePassportNo(raw: string | null | undefined): string {
+  const cleaned = sanitizeCleanText(raw).toUpperCase().replace(/[\s-]+/g, '');
+  if (!cleaned || cleaned === '-') return '-';
+  if (cleaned.length >= 6 && cleaned.length <= 12 && /[0-9]/.test(cleaned) && /^[A-Z0-9]+$/.test(cleaned)) {
+    return cleaned;
+  }
+  return '-';
+}
 
 const PDF_SYNTAX_PATTERN =
   /(\/Type|\/Font|\/Page|\/Filter|FlateDecode|endobj|endstream|xref|trailer|startxref|BT\s|ET\s|\bTf\b|\bTd\b|\bTj\b|\bTJ\b)/i;
@@ -97,9 +199,9 @@ export function isLikelyGarbageText(text: string): boolean {
 }
 
 export function isValidPassportNo(val: string): boolean {
-  const cleaned = sanitizeCleanText(val).toUpperCase();
+  const cleaned = sanitizeCleanText(val).toUpperCase().replace(/[\s-]+/g, '');
   if (cleaned.length < 6 || cleaned.length > 12) return false;
-  return /^[A-Z]{1,3}[0-9]{5,9}$/.test(cleaned) || /^[0-9]{8,10}$/.test(cleaned);
+  return /[0-9]/.test(cleaned) && /^[A-Z0-9]{6,12}$/.test(cleaned);
 }
 
 export function isValidHumanName(val: string): boolean {
@@ -161,10 +263,26 @@ export function extractTextFromPdfBuffer(buffer: Buffer): string {
 }
 
 function detectNationality(text: string): string {
+  // Check labeled nationality first (e.g. Nationality: Tajikistan or MRZ P<TJK...)
+  const mrzMatch = text.match(/P<([A-Z]{3})/i);
+  if (mrzMatch?.[1]) {
+    const mapped = ISO_NATIONALITY_MAP[mrzMatch[1].toUpperCase()];
+    if (mapped) return mapped;
+  }
+  const labelMatch = text.match(/(?:Nationality|Country|الجنسية)\s*[:\-]?\s*([A-Za-z][A-Za-z ]{1,28})/i);
+  if (labelMatch?.[1]) {
+    const norm = normalizeNationality(labelMatch[1]);
+    if (norm) return norm;
+  }
   const lower = text.toLowerCase();
   for (const nat of KNOWN_NATIONALITIES) {
     if (lower.includes(nat.toLowerCase())) {
       return nat;
+    }
+  }
+  for (const [iso, country] of Object.entries(ISO_NATIONALITY_MAP)) {
+    if (new RegExp(`\\b${iso}\\b`).test(text)) {
+      return country;
     }
   }
   return 'Pakistan';

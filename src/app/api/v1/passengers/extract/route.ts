@@ -3,6 +3,8 @@ import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
 import {
   extractTextFromPdfBuffer,
+  normalizeNationality,
+  normalizePassportNo,
   parsePassengersAndTripFromText,
   sanitizeCleanText,
   type ExtractedPassenger,
@@ -63,9 +65,13 @@ async function discoverAvailableGeminiFlashModels(
   }
 }
 
-const AI_EXTRACTION_PROMPT = `Extract Umrah/Saudi Visa/Passport passengers (up to 45; if 1 visa/passport return exactly 1, never pad).
+const AI_EXTRACTION_PROMPT = `Extract ALL passenger records from this Passport, Visa, or Travel Document (up to 45; if 1 document return 1, never pad).
+IMPORTANT:
+- Extract the EXACT passport number (alphanumeric 6-10 chars from Passport No / Document No / MRZ line). Do not leave blank if visible.
+- Extract the EXACT nationality printed on the document (e.g. Tajikistan, Uzbekistan, Pakistan, India, Indonesia, Turkey, Egypt; expand 3-letter codes like TJK->Tajikistan, UZB->Uzbekistan). Never force Pakistan.
+- Extract the EXACT visa type printed on each passenger's visa (e.g. UMRAH, TOURIST, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL). Only use UMRAH if no other visa type is printed.
 Return ONLY valid JSON:
-{"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"UMRAH"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
+{"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
 function inferMimeType(file: File): string {
   const rawType = (file.type || '').trim().toLowerCase();
@@ -150,17 +156,21 @@ function sanitizeAiResult(raw: unknown): {
         item.passport_number ??
         item.passport ??
         item.documentNo ??
-        '-';
+        '';
       const rawNationality =
-        item.nationality ?? item.country ?? 'Pakistan';
+        item.nationality ?? item.country ?? '';
       const rawVisa =
-        item.visaType ?? item.visa_type ?? item.visa ?? 'UMRAH';
+        item.visaType ?? item.visa_type ?? item.visa ?? '';
+
+      const normPassport = normalizePassportNo(String(rawPassport));
+      const normNat = normalizeNationality(String(rawNationality));
+      const normVisa = sanitizeCleanText(String(rawVisa)).toUpperCase();
 
       return {
         fullName: sanitizeCleanText(String(rawName)),
-        passportNo: sanitizeCleanText(String(rawPassport)).toUpperCase() || '-',
-        nationality: sanitizeCleanText(String(rawNationality)) || 'Pakistan',
-        visaType: sanitizeCleanText(String(rawVisa)).toUpperCase() || 'UMRAH',
+        passportNo: normPassport,
+        nationality: normNat || 'Pakistan',
+        visaType: normVisa || 'UMRAH',
       };
     })
     .filter((p) => p.fullName.length >= 2);
