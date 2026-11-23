@@ -3,8 +3,6 @@
 import * as React from 'react';
 import {
   Check,
-  ChevronDown,
-  ChevronUp,
   Pencil,
   Plus,
   Star,
@@ -56,7 +54,6 @@ export function PassengersDrawer({
   onTripMetadataDetected,
 }: PassengersDrawerProps) {
   const { locale, isRtl } = useLanguage();
-  const [open, setOpen] = React.useState(false);
   const [bulkText, setBulkText] = React.useState('');
   const [fullName, setFullName] = React.useState('');
   const [passportNo, setPassportNo] = React.useState('');
@@ -102,7 +99,6 @@ export function PassengersDrawer({
       files?: Array<{ name: string; mimeType: string; base64: string }>;
     }) => {
       if (!detail) return;
-      setOpen(true);
 
       if (Array.isArray(detail.files) && detail.files.length > 0) {
         const converted: File[] = detail.files.map((f) => {
@@ -410,26 +406,8 @@ export function PassengersDrawer({
         </p>
       )}
 
-      {/* Optional Paste / Manual Add Toggle (keeps card clean like screenshot) */}
-      <div className="mt-3 flex justify-center">
-        <button
-          type="button"
-          onClick={() => setOpen((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-[#F1F5FA] px-3.5 py-2 text-xs font-extrabold text-[#162657] hover:bg-[#EEF2FF]"
-        >
-          <span>
-            {locale === 'ar-SA'
-              ? 'لصق نص واتساب أو إضافة يدوية'
-              : locale === 'ur-PK'
-                ? 'واٹس ایپ ٹیکسٹ پیسٹ / دستی اندراج'
-                : 'Paste WhatsApp text or add manually'}
-          </span>
-          {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-        </button>
-      </div>
-
-      {open && (
-        <div className="ft-pop-in mt-4 space-y-4 border-t border-slate-200 pt-4">
+      {/* Always-visible WhatsApp Paste & Quick Single Add (zero accordions) */}
+      <div className="mt-4 space-y-4 border-t border-slate-200/80 pt-4">
           {/* Quick Paste Box */}
           <div>
             <label className="block text-xs font-extrabold text-[#162657]">
@@ -444,7 +422,7 @@ export function PassengersDrawer({
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
               placeholder="Ahmed Ali, AB123456, Pakistan, UMRAH"
-              className="mt-1.5 w-full rounded-2xl border border-slate-200/80 bg-[#F1F5FA] p-3 text-sm font-semibold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+              className="mt-1.5 w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] p-3.5 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
             />
             <button
               type="button"
@@ -467,21 +445,21 @@ export function PassengersDrawer({
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder={locale === 'ar-SA' ? 'اسم الراكب' : locale === 'ur-PK' ? 'مسافر کا نام' : 'Full Name'}
-              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#F1F5FA] px-3 text-sm font-bold text-[#162657]"
+              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
             />
             <input
               type="text"
               value={passportNo}
               onChange={(e) => setPassportNo(e.target.value)}
               placeholder={locale === 'ar-SA' ? 'رقم الجواز' : locale === 'ur-PK' ? 'پاسپورٹ نمبر' : 'Passport No.'}
-              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#F1F5FA] px-3 text-sm font-bold text-[#162657]"
+              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
             />
             <input
               type="text"
               value={nationality}
               onChange={(e) => setNationality(e.target.value)}
               placeholder={locale === 'ar-SA' ? 'الجنسية' : locale === 'ur-PK' ? 'قومیت' : 'Nationality'}
-              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#F1F5FA] px-3 text-sm font-bold text-[#162657]"
+              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
             />
             <button
               type="button"
@@ -492,8 +470,7 @@ export function PassengersDrawer({
               <span>{locale === 'ar-SA' ? 'إضافة' : locale === 'ur-PK' ? 'شامل کریں' : 'Add'}</span>
             </button>
           </div>
-        </div>
-      )}
+      </div>
 
       {/* Always-visible Passenger List once passengers are added/extracted */}
       {passengers.length > 0 && (
