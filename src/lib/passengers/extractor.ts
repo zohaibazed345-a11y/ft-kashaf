@@ -334,11 +334,14 @@ function tryExtractSingleVisaDocument(lines: string[], fullText: string): Extrac
 
     if (!passportNo && /(passport\s*(no|number|#)?|document\s*no)\s*[:\-]/i.test(line)) {
       const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
-      const m = val.match(/\b([A-Z]{1,3}\d{5,9}|\d{8,10})\b/i);
-      if (m && isValidPassportNo(m[1])) passportNo = m[1].toUpperCase();
-      else {
-        const mNext = nextLine.match(/\b([A-Z]{1,3}\d{5,9}|\d{8,10})\b/i);
-        if (mNext && isValidPassportNo(mNext[1])) passportNo = mNext[1].toUpperCase();
+      const candidates = val.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
+      const hit = candidates.find((c) => isValidPassportNo(c));
+      if (hit) {
+        passportNo = normalizePassportNo(hit);
+      } else {
+        const nextCandidates = nextLine.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
+        const hitNext = nextCandidates.find((c) => isValidPassportNo(c));
+        if (hitNext) passportNo = normalizePassportNo(hitNext);
       }
     }
 
@@ -349,24 +352,25 @@ function tryExtractSingleVisaDocument(lines: string[], fullText: string): Extrac
 
     if (/^visa\s*type\s*[:\-]/i.test(line)) {
       const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
-      if (val.length >= 2) visaType = detectVisaType(val);
+      if (val.length >= 2) visaType = detectVisaType(val) || val.toUpperCase();
     }
   }
 
   // Fallback passport match anywhere in document if name was found
   if (fullName && !passportNo) {
-    const anyPassport = fullText.match(/\b([A-Z]{1,2}\d{6,9})\b/);
-    if (anyPassport && isValidPassportNo(anyPassport[1])) {
-      passportNo = anyPassport[1].toUpperCase();
+    const anyCandidates = fullText.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
+    const hitAny = anyCandidates.find((c) => isValidPassportNo(c));
+    if (hitAny) {
+      passportNo = normalizePassportNo(hitAny);
     }
   }
 
-  if (fullName && passportNo) {
+  if (fullName && passportNo && passportNo !== '-') {
     return {
       fullName,
       passportNo,
-      nationality: nationality || detectNationality(fullText),
-      visaType,
+      nationality: normalizeNationality(nationality || detectNationality(fullText)) || '-',
+      visaType: visaType || '-',
     };
   }
 

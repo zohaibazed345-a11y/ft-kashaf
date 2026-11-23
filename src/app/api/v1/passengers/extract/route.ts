@@ -738,7 +738,7 @@ export async function POST(request: Request) {
           ok: true,
           passengers: groqTxt.result.passengers,
           extractedTrip: groqTxt.result.extractedTrip,
-          method: 'groq:llama-3.3-70b-versatile',
+          method: `groq:${cachedWinningGroqTextModel ?? 'text'}`,
         });
       }
     }
