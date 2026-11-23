@@ -799,40 +799,45 @@ export async function generateKashafPdfBytes(
     { en: 'CARRIER', ar: 'اعتماد الناقل' },
     { en: 'COMPANY STAMP', ar: 'ختم الشركة' },
   ];
+  const boxGap = 12;
+  const boxW = (w1 - margin * 2 - boxGap * 2) / 3;
   sigBoxes.forEach((box, idx) => {
-    const x = margin + 8 + idx * 176;
-    drawEn(page1, box.en, x, y1 - 2, 8, brandNavy, true);
-    drawArRight(page1, box.ar, x + 160, y1 - 2, 8, brandNavy, true);
+    const x = margin + idx * (boxW + boxGap);
+    drawEn(page1, box.en, x + 2, y1 - 2, 7.5, brandNavy, true);
+    drawArRight(page1, box.ar, x + boxW - 2, y1 - 2, 7.5, brandNavy, true);
     page1.drawRectangle({
       x,
       y: y1 - 76,
-      width: 160,
+      width: boxW,
       height: 66,
       borderColor: borderGray,
       borderWidth: 0.85,
     });
   });
+  const col0X = margin;
+  const col1X = margin + (boxW + boxGap);
+  const col2X = margin + 2 * (boxW + boxGap);
   // Customer box details
-  drawEn(page1, customerName.slice(0, 26), margin + 14, y1 - 28, 7.8, deepSlate, true);
-  drawArRight(page1, 'معتمد نظاما', margin + 162, y1 - 56, 8, statusOkGreen, true);
+  drawEn(page1, customerName.slice(0, 24), col0X + 8, y1 - 28, 7.8, deepSlate, true);
+  drawArRight(page1, 'معتمد نظاما', col0X + boxW - 8, y1 - 56, 8, statusOkGreen, true);
   // Carrier box details + optional driver signature
-  drawEn(page1, companyNameEnUpper.slice(0, 26), margin + 190, y1 - 24, 7.5, brandNavy, true);
-  drawEn(page1, `Unified No: ${companyCrDisplay}`, margin + 190, y1 - 36, 7, mutedGray, false);
+  drawEn(page1, companyNameEnUpper.slice(0, 24), col1X + 8, y1 - 24, 7.4, brandNavy, true);
+  drawEn(page1, `Unified No: ${companyCrDisplay}`, col1X + 8, y1 - 36, 7, mutedGray, false);
   if (signatureImage) {
     page1.drawImage(signatureImage, {
-      x: margin + 198,
+      x: col1X + 12,
       y: y1 - 72,
       width: 110,
       height: 30,
     });
   }
-  // Company Stamp box — embed circular blue FT International Services stamp
+  // Company Stamp box — center circular blue FT International Services stamp cleanly
   if (stampImage) {
     page1.drawImage(stampImage, {
-      x: margin + 412,
-      y: y1 - 71,
-      width: 56,
-      height: 56,
+      x: col2X + (boxW - 54) / 2,
+      y: y1 - 70,
+      width: 54,
+      height: 54,
     });
   }
 
@@ -970,8 +975,9 @@ export async function generateKashafPdfBytes(
   drawEn(page3, 'VISA', colX[4], y3 - 11, 7.5, white, true);
   y3 -= 29;
 
-  const rowHeight = 13.7;
-  for (let idx = 0; idx < 45; idx++) {
+  const rowHeight = 14.5;
+  const rowCount = Math.max(1, passengers.length);
+  for (let idx = 0; idx < rowCount; idx++) {
     const p = passengers[idx];
     page3.drawRectangle({
       x: margin,
@@ -982,22 +988,24 @@ export async function generateKashafPdfBytes(
       borderColor: borderGray,
       borderWidth: 0.4,
     });
-    drawEn(page3, String(idx + 1), colX[0], y3, 7.5, mutedGray, true);
     if (p) {
+      drawEn(page3, String(idx + 1), colX[0], y3 + 0.5, 7.5, mutedGray, true);
       const hasArName = /[\u0600-\u06FF]/.test(p.fullName);
       if (hasArName && hasArabicFont) {
-        drawArRight(page3, p.fullName.slice(0, 36), colX[2] - 8, y3, 7.5, deepSlate);
+        drawArRight(page3, p.fullName.slice(0, 36), colX[2] - 8, y3 + 0.5, 7.5, deepSlate);
       } else {
-        drawEn(page3, sanitizeAscii(p.fullName).slice(0, 36), colX[1], y3, 7.5, deepSlate);
+        drawEn(page3, sanitizeAscii(p.fullName).slice(0, 36), colX[1], y3 + 0.5, 7.5, deepSlate);
       }
-      drawEn(page3, sanitizeAscii(p.passportNo).slice(0, 18), colX[2], y3, 7.5, deepSlate);
+      drawEn(page3, sanitizeAscii(p.passportNo).slice(0, 18), colX[2], y3 + 0.5, 7.5, deepSlate);
       const hasArNat = /[\u0600-\u06FF]/.test(p.nationality);
       if (hasArNat && hasArabicFont) {
-        drawArRight(page3, p.nationality.slice(0, 16), colX[4] - 8, y3, 7.5, deepSlate);
+        drawArRight(page3, p.nationality.slice(0, 16), colX[4] - 8, y3 + 0.5, 7.5, deepSlate);
       } else {
-        drawEn(page3, sanitizeAscii(p.nationality).slice(0, 16), colX[3], y3, 7.5, deepSlate);
+        drawEn(page3, sanitizeAscii(p.nationality).slice(0, 16), colX[3], y3 + 0.5, 7.5, deepSlate);
       }
-      drawEn(page3, sanitizeAscii(p.visaType || 'UMRAH').slice(0, 14), colX[4], y3, 7.5, deepSlate);
+      drawEn(page3, sanitizeAscii(p.visaType || 'UMRAH').slice(0, 14), colX[4], y3 + 0.5, 7.5, deepSlate);
+    } else {
+      drawEn(page3, 'No passengers listed', colX[1], y3 + 0.5, 7.5, mutedGray);
     }
     y3 -= rowHeight;
   }
@@ -1101,27 +1109,27 @@ export async function generateKashafPdfBytes(
       height: 28,
     });
   }
-  // Right box: Company Approval (224pt wide) + Circular Blue Stamp (52x52)
+  // Right box: Company Approval (224pt wide) + Circular Blue Stamp (50x50)
   const compBoxX = margin + 307;
   const compBoxW = w4 - margin - compBoxX;
   page4.drawRectangle({
     x: compBoxX,
-    y: y4 - 64,
+    y: y4 - 66,
     width: compBoxW,
-    height: 62,
+    height: 64,
     borderColor: borderGray,
     borderWidth: 0.85,
   });
-  drawEn(page4, 'COMPANY APPROVAL', compBoxX + 8, y4 - 16, 7.5, brandNavy, true);
-  drawArRight(page4, 'اعتماد الشركة', compBoxX + compBoxW - 64, y4 - 16, 7.5, brandNavy, true);
-  drawEn(page4, companyNameEnUpper.slice(0, 26), compBoxX + 8, y4 - 32, 7, mutedGray, false);
-  drawEn(page4, `Unified No: ${companyCrDisplay}`, compBoxX + 8, y4 - 44, 7, mutedGray, false);
+  drawEn(page4, 'COMPANY APPROVAL', compBoxX + 8, y4 - 14, 7.5, brandNavy, true);
+  drawArRight(page4, 'اعتماد الشركة', compBoxX + compBoxW - 62, y4 - 26, 7.5, brandNavy, true);
+  drawEn(page4, companyNameEnUpper.slice(0, 22), compBoxX + 8, y4 - 40, 7, mutedGray, false);
+  drawEn(page4, `Unified No: ${companyCrDisplay}`, compBoxX + 8, y4 - 52, 7, mutedGray, false);
   if (stampImage) {
     page4.drawImage(stampImage, {
-      x: compBoxX + compBoxW - 58,
+      x: compBoxX + compBoxW - 56,
       y: y4 - 59,
-      width: 52,
-      height: 52,
+      width: 50,
+      height: 50,
     });
   }
 
