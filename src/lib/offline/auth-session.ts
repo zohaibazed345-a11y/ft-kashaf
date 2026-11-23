@@ -25,6 +25,7 @@ export interface AuthUser {
   userId: string;
   companyId: string;
   driverId: string | null;
+  identityNumber?: string | null;
   email: string;
   role: UserRole;
 }

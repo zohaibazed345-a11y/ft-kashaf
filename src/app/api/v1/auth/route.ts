@@ -67,6 +67,7 @@ export async function GET(request: Request) {
           userId: payload.userId,
           companyId: payload.companyId,
           driverId: payload.driverId,
+          identityNumber: payload.identityNumber ?? null,
           email: payload.email,
           role: payload.role,
         }
@@ -116,6 +117,7 @@ export async function POST(request: Request) {
         userId: payload.userId,
         companyId: payload.companyId,
         driverId: payload.driverId,
+        identityNumber: payload.identityNumber ?? null,
         email: payload.email,
         role: payload.role,
       },
@@ -133,10 +135,23 @@ export async function POST(request: Request) {
       );
     }
 
+    let freshIdentityNumber = payload.identityNumber ?? null;
+    if (payload.driverId && process.env.POSTGRES_URL) {
+      const [drv] = await db
+        .select({ identityNumber: drivers.identityNumber })
+        .from(drivers)
+        .where(eq(drivers.id, payload.driverId))
+        .limit(1);
+      if (drv?.identityNumber) {
+        freshIdentityNumber = drv.identityNumber;
+      }
+    }
+
     const bundle = createSessionBundle({
       userId: payload.userId,
       companyId: payload.companyId,
       driverId: payload.driverId,
+      identityNumber: freshIdentityNumber,
       email: payload.email,
       role: payload.role,
     });
@@ -222,6 +237,7 @@ export async function POST(request: Request) {
       userId: userRecord?.id ?? driverRecord.id,
       companyId: driverRecord.companyId,
       driverId: driverRecord.id,
+      identityNumber: driverRecord.identityNumber,
       email:
         userRecord?.email ??
         `iqama-${driverRecord.identityNumber}@${fallbackDomain}`,
@@ -355,7 +371,7 @@ export async function POST(request: Request) {
     }
 
     try {
-      const normalizedIqama = body.iqamaNumber.trim();
+      const normalizedIqama = body.iqamaNumber.replace(/\s+/g, '').trim();
       const [driverRecord] = await db
         .select()
         .from(drivers)
@@ -389,6 +405,12 @@ export async function POST(request: Request) {
         .limit(1);
 
       if (approvedSession) {
+        if (approvedSession.iqamaNumber !== driverRecord.identityNumber) {
+          await db
+            .update(driverSessions)
+            .set({ iqamaNumber: driverRecord.identityNumber })
+            .where(eq(driverSessions.id, approvedSession.id));
+        }
         return await buildApprovedDriverResponse(driverRecord, approvedSession.id);
       }
 
@@ -546,10 +568,21 @@ export async function POST(request: Request) {
       );
     }
 
+    let driverIdentityNumber: string | null = null;
+    if (record.driverId) {
+      const [drv] = await db
+        .select({ identityNumber: drivers.identityNumber })
+        .from(drivers)
+        .where(eq(drivers.id, record.driverId))
+        .limit(1);
+      driverIdentityNumber = drv?.identityNumber ?? null;
+    }
+
     const bundle = createSessionBundle({
       userId: record.id,
       companyId: record.companyId,
       driverId: record.driverId,
+      identityNumber: driverIdentityNumber,
       email: record.email,
       role: record.role as UserRole,
     });

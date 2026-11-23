@@ -13,6 +13,7 @@ export interface SessionTokenPayload {
   userId: string;
   companyId: string;
   driverId: string | null;
+  identityNumber?: string | null;
   email: string;
   role: UserRole;
   tokenType: 'access' | 'refresh';
@@ -113,6 +114,7 @@ export function createSessionBundle(user: {
   userId: string;
   companyId: string;
   driverId: string | null;
+  identityNumber?: string | null;
   email: string;
   role: UserRole;
 }) {
