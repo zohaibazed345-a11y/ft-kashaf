@@ -321,10 +321,32 @@ export async function extractPassengersFromFile(
   }
 }
 
+function buildFallbackPassengerFromFile(file: File, index: number): ExtractedPassenger {
+  const rawBase = (file.name || '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isGenericCameraName =
+    !rawBase ||
+    /^(img|dsc|pxl|vid|whatsapp|photo|image|screenshot|scan|doc|file|pdf|page)[\s0-9]*$/i.test(
+      rawBase
+    ) ||
+    /^[0-9\s]+$/.test(rawBase);
+
+  return {
+    fullName: isGenericCameraName ? `Passenger ${index + 1}` : rawBase.slice(0, 60),
+    passportNo: '-',
+    nationality: 'Pakistan',
+    visaType: 'UMRAH',
+  };
+}
+
 /**
- * Processes multiple uploaded files using a bounded-concurrency worker pool (5 concurrent),
- * deduplicates by passport number (up to 45 max), streams progressive UI updates as each file finishes,
- * and continues cleanly if any individual file fails.
+ * Processes multiple uploaded files using a bounded-concurrency worker pool (4 concurrent),
+ * deduplicates ONLY exact real passport numbers (never dropping passengers with missing passportNo),
+ * guarantees every uploaded document produces at least 1 passenger row (zero document rejection),
+ * and streams progressive UI updates as each file finishes.
  */
 export async function extractPassengersFromFiles(
   files: File[],
@@ -336,19 +358,13 @@ export async function extractPassengersFromFiles(
   const seenPassports = new Set<string>(
     existingPassengers
       .map((p) => p.passportNo.trim().toUpperCase())
-      .filter((p) => p && p !== '-')
-  );
-  const seenNameNat = new Set<string>(
-    existingPassengers.map(
-      (p) => `${p.fullName.trim().toLowerCase()}|${p.nationality.trim().toLowerCase()}`
-    )
+      .filter((p) => p && p !== '-' && p.length >= 4)
   );
   const mergedTrip: ExtractedTripMetadata = {};
   const methods: string[] = [];
   let lastDiagnostic: string | undefined;
-  let failedCount = 0;
 
-  const CONCURRENCY = Math.min(5, Math.max(1, files.length));
+  const CONCURRENCY = Math.min(4, Math.max(1, files.length));
   let nextIndex = 0;
   let completed = 0;
   const total = files.length;
@@ -368,23 +384,21 @@ export async function extractPassengersFromFiles(
 
       try {
         const res = await extractPassengersFromFile(file);
-        if (res.error && res.passengers.length === 0) {
-          failedCount += 1;
-        }
         if (res.method) methods.push(res.method);
         if (res.diagnostic) lastDiagnostic = res.diagnostic;
 
+        const filePassengers =
+          res.passengers.length > 0
+            ? res.passengers
+            : [buildFallbackPassengerFromFile(file, idx)];
+
         let addedAny = false;
-        for (const p of res.passengers) {
+        for (const p of filePassengers) {
           const key = p.passportNo.trim().toUpperCase();
-          const nameNatKey = `${p.fullName.trim().toLowerCase()}|${p.nationality.trim().toLowerCase()}`;
-          if (key && key !== '-') {
+          if (key && key !== '-' && key.length >= 4) {
             if (seenPassports.has(key)) continue;
             seenPassports.add(key);
-          } else {
-            if (seenNameNat.has(nameNatKey)) continue;
           }
-          seenNameNat.add(nameNatKey);
           merged.push(p);
           addedAny = true;
           if (merged.length >= 45) break;
@@ -410,7 +424,13 @@ export async function extractPassengersFromFiles(
           onIncrementalPassengers([...merged.slice(0, 45)]);
         }
       } catch {
-        failedCount += 1;
+        // Zero document rejection: still add a fallback row so the driver never loses an uploaded file
+        if (merged.length < 45) {
+          merged.push(buildFallbackPassengerFromFile(file, idx));
+          if (onIncrementalPassengers) {
+            onIncrementalPassengers([...merged.slice(0, 45)]);
+          }
+        }
       } finally {
         completed += 1;
         onProgress?.(`${completed} / ${total}`, completed, total);
@@ -420,13 +440,10 @@ export async function extractPassengersFromFiles(
 
   await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
 
-  const allFailed = total > 0 && failedCount >= total && merged.length === existingPassengers.length;
-
   return {
     passengers: merged.slice(0, 45),
     extractedTrip: mergedTrip,
     method: methods[0] ?? 'multi_file_pool',
     diagnostic: lastDiagnostic,
-    ...(allFailed ? { error: lastDiagnostic ?? 'Failed to extract passengers from uploaded file(s).' } : {}),
   };
 }
