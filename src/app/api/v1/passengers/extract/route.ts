@@ -19,6 +19,13 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
   'text/plain',
   'text/csv',
+  'audio/ogg',
+  'audio/opus',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/wav',
+  'audio/webm',
 ]);
 
 const GEMINI_CANDIDATE_MODELS = [
@@ -169,8 +176,8 @@ function sanitizeAiResult(raw: unknown): {
       return {
         fullName: sanitizeCleanText(String(rawName)),
         passportNo: normPassport,
-        nationality: normNat || 'Pakistan',
-        visaType: normVisa || 'UMRAH',
+        nationality: normNat || '-',
+        visaType: normVisa || '-',
       };
     })
     .filter((p) => p.fullName.length >= 2);
@@ -236,6 +243,10 @@ async function tryGeminiExtraction(
             ? { responseMimeType: 'application/json', temperature: 0.1 }
             : { temperature: 0.1 },
         }),
+        signal:
+          typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+            ? AbortSignal.timeout(10000)
+            : undefined,
       }
     );
 
@@ -659,6 +670,38 @@ export async function POST(request: Request) {
     const base64Data = buffer.toString('base64');
 
     let groqDiagnostic: string | undefined;
+
+    // 0. Audio / Voice Note: transcribe via Groq Whisper then extract passengers
+    if (mimeType.startsWith('audio/')) {
+      const whisper = await tryGroqWhisperTranscription(file);
+      if (whisper.transcript) {
+        const groqAudio = await tryGroqTextExtraction(whisper.transcript);
+        if (groqAudio.result && groqAudio.result.passengers.length > 0) {
+          return NextResponse.json({
+            ok: true,
+            passengers: groqAudio.result.passengers,
+            extractedTrip: groqAudio.result.extractedTrip,
+            transcript: whisper.transcript,
+            method: 'groq:whisper+text',
+          });
+        }
+        const parsedAudio = parsePassengersAndTripFromText(whisper.transcript);
+        return NextResponse.json({
+          ok: true,
+          passengers: parsedAudio.passengers,
+          extractedTrip: parsedAudio.extractedTrip,
+          transcript: whisper.transcript,
+          method: 'groq:whisper+parser',
+        });
+      }
+      return NextResponse.json({
+        ok: true,
+        passengers: [],
+        extractedTrip: {},
+        method: 'groq:whisper_failed',
+        diagnostic: whisper.diagnostic ?? 'Could not transcribe audio file',
+      });
+    }
 
     // 1. Primary: Fast Groq extraction (Vision for images, Text LLM for clean PDF/CSV/TXT)
     if (mimeType.startsWith('image/')) {

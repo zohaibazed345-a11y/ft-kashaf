@@ -285,7 +285,7 @@ function detectNationality(text: string): string {
       return country;
     }
   }
-  return 'Pakistan';
+  return '';
 }
 
 function detectVisaType(text: string): string {
@@ -293,7 +293,7 @@ function detectVisaType(text: string): string {
   for (const v of VISA_TYPES) {
     if (upper.includes(v)) return v;
   }
-  return 'UMRAH';
+  return '';
 }
 
 function detectHub(text: string): string | undefined {
