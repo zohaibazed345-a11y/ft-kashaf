@@ -35,15 +35,14 @@ async function compressImageFile(
   if (!file.type.startsWith('image/') || typeof document === 'undefined') {
     return file;
   }
+  const imgUrl = URL.createObjectURL(file);
   try {
-    const imgUrl = URL.createObjectURL(file);
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = reject;
       el.src = imgUrl;
     });
-    URL.revokeObjectURL(imgUrl);
 
     const maxDim = Math.max(img.width, img.height);
     const scale = maxDim > maxWidth ? maxWidth / maxDim : 1;
@@ -60,11 +59,15 @@ async function compressImageFile(
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, 'image/jpeg', quality)
     );
+    canvas.width = 0;
+    canvas.height = 0;
     if (!blob) return file;
     const baseName = file.name.replace(/\.[^.]+$/, '') || 'upload';
     return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
   } catch {
     return file;
+  } finally {
+    URL.revokeObjectURL(imgUrl);
   }
 }
 
@@ -99,7 +102,12 @@ async function renderPdfPagesToJpegFiles(
     pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
     const arrayBuffer = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const pdf = await Promise.race([
+      pdfjsLib.getDocument({ data: arrayBuffer }).promise,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('PDF render timeout')), 10000)
+      ),
+    ]);
     const maxPages = Math.min(pdf.numPages, 2);
     const jpegFiles: File[] = [];
 
@@ -114,14 +122,19 @@ async function renderPdfPagesToJpegFiles(
       const ctx = canvas.getContext('2d');
       if (!ctx) continue;
 
-      await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, 'image/jpeg', 0.75)
-      );
-      if (blob) {
-        jpegFiles.push(
-          new File([blob], `${file.name}-p${pageNum}.jpg`, { type: 'image/jpeg' })
+      try {
+        await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, 'image/jpeg', 0.75)
         );
+        if (blob) {
+          jpegFiles.push(
+            new File([blob], `${file.name}-p${pageNum}.jpg`, { type: 'image/jpeg' })
+          );
+        }
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
       }
     }
     return jpegFiles;
@@ -363,6 +376,7 @@ export async function extractPassengersFromFiles(
   const mergedTrip: ExtractedTripMetadata = {};
   const methods: string[] = [];
   let lastDiagnostic: string | undefined;
+  let hitCap = false;
 
   const CONCURRENCY = Math.min(4, Math.max(1, files.length));
   let nextIndex = 0;
@@ -376,7 +390,11 @@ export async function extractPassengersFromFiles(
   );
 
   const worker = async () => {
-    while (nextIndex < total && merged.length < 45) {
+    while (nextIndex < total) {
+      if (merged.length >= 45) {
+        hitCap = true;
+        break;
+      }
       const idx = nextIndex;
       nextIndex += 1;
       const file = files[idx];
@@ -394,6 +412,10 @@ export async function extractPassengersFromFiles(
 
         let addedAny = false;
         for (const p of filePassengers) {
+          if (merged.length >= 45) {
+            hitCap = true;
+            break;
+          }
           const key = p.passportNo.trim().toUpperCase();
           if (key && key !== '-' && key.length >= 4) {
             if (seenPassports.has(key)) continue;
@@ -401,7 +423,6 @@ export async function extractPassengersFromFiles(
           }
           merged.push(p);
           addedAny = true;
-          if (merged.length >= 45) break;
         }
 
         if (res.extractedTrip.customerName && !mergedTrip.customerName) {
@@ -430,6 +451,8 @@ export async function extractPassengersFromFiles(
           if (onIncrementalPassengers) {
             onIncrementalPassengers([...merged.slice(0, 45)]);
           }
+        } else {
+          hitCap = true;
         }
       } finally {
         completed += 1;
@@ -444,6 +467,10 @@ export async function extractPassengersFromFiles(
     passengers: merged.slice(0, 45),
     extractedTrip: mergedTrip,
     method: methods[0] ?? 'multi_file_pool',
-    diagnostic: lastDiagnostic,
+    diagnostic: hitCap
+      ? 'Max 45 passengers per manifest reached'
+      : merged.length > existingPassengers.length
+        ? undefined
+        : lastDiagnostic,
   };
 }
