@@ -114,7 +114,7 @@ async function renderPdfPagesToJpegFiles(
     for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const baseViewport = page.getViewport({ scale: 1.0 });
-      const scale = Math.min(1.8, 1280 / Math.max(baseViewport.width, baseViewport.height));
+      const scale = Math.min(2.0, 1600 / Math.max(baseViewport.width, baseViewport.height));
       const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(viewport.width);
@@ -125,7 +125,7 @@ async function renderPdfPagesToJpegFiles(
       try {
         await page.render({ canvasContext: ctx, viewport, canvas }).promise;
         const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, 'image/jpeg', 0.75)
+          canvas.toBlob(resolve, 'image/jpeg', 0.82)
         );
         if (blob) {
           jpegFiles.push(
@@ -201,7 +201,7 @@ export async function extractPassengersFromFile(
     let uploadFile = file;
     if (isImage) {
       onProgress?.('Compressing & uploading...');
-      uploadFile = await compressImageFile(file, 1600, 0.82);
+      uploadFile = await compressImageFile(file, 2000, 0.88);
     }
 
     onProgress?.(
@@ -239,9 +239,17 @@ export async function extractPassengersFromFile(
       };
     }
 
-    if ((data.passengers ?? []).length > 0 || isAudio) {
+    const serverPassengers = data.passengers ?? [];
+    const hasMissingFields =
+      isImage &&
+      serverPassengers.length > 0 &&
+      serverPassengers.some(
+        (p) => !p.passportNo || p.passportNo === '-' || !p.nationality || p.nationality === '-'
+      );
+
+    if ((serverPassengers.length > 0 && !hasMissingFields) || isAudio) {
       return {
-        passengers: data.passengers ?? [],
+        passengers: serverPassengers,
         extractedTrip: data.extractedTrip ?? {},
         method: data.method ?? 'groq',
         transcript: data.transcript,
@@ -249,17 +257,34 @@ export async function extractPassengersFromFile(
       };
     }
 
-    // 2. Fallback: client-side Tesseract OCR (reusing single worker + 1400px downscale)
+    // 2. Fallback / Enrichment: client-side Tesseract OCR to recover missing passportNo/nationality or 0-row images
     if (isImage) {
       onProgress?.('Running on-device OCR...');
       try {
-        const ocrFile = await compressImageFile(uploadFile, 1400, 0.82);
+        const ocrFile = await compressImageFile(uploadFile, 2000, 0.88);
         const worker = await getReusableTesseractWorker();
         const result = await worker.recognize(ocrFile);
         const ocrText = result.data.text ?? '';
         if (ocrText.trim().length > 0) {
           onProgress?.('Parsing passenger list...');
           const ocrRes = await parseOcrTextViaApi(ocrText);
+          if (serverPassengers.length > 0) {
+            const enriched = serverPassengers.map((sp, i) => {
+              const op = ocrRes.passengers[i] ?? ocrRes.passengers[0];
+              if (!op) return sp;
+              return {
+                fullName: sp.fullName,
+                passportNo: sp.passportNo && sp.passportNo !== '-' ? sp.passportNo : op.passportNo,
+                nationality: sp.nationality && sp.nationality !== '-' ? sp.nationality : op.nationality,
+                visaType: sp.visaType && sp.visaType !== '-' ? sp.visaType : op.visaType,
+              };
+            });
+            return {
+              passengers: enriched,
+              extractedTrip: data.extractedTrip ?? ocrRes.extractedTrip ?? {},
+              method: `${data.method ?? 'groq'}+ocr_enrich`,
+            };
+          }
           if (ocrRes.passengers.length > 0) return ocrRes;
           return {
             ...ocrRes,
@@ -270,6 +295,13 @@ export async function extractPassengersFromFile(
         }
       } catch {
         cachedTesseractWorker = null;
+      }
+      if (serverPassengers.length > 0) {
+        return {
+          passengers: serverPassengers,
+          extractedTrip: data.extractedTrip ?? {},
+          method: data.method ?? 'groq',
+        };
       }
     }
 

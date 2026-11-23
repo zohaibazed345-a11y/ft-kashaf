@@ -160,12 +160,16 @@ export function normalizeNationality(raw: string | null | undefined): string {
 }
 
 export function normalizePassportNo(raw: string | null | undefined): string {
-  const cleaned = sanitizeCleanText(raw).toUpperCase().replace(/[\s-]+/g, '');
+  const cleaned = sanitizeCleanText(raw).toUpperCase().replace(/[\s\-<]+/g, '');
   if (!cleaned || cleaned === '-') return '-';
-  if (cleaned.length >= 6 && cleaned.length <= 12 && /[0-9]/.test(cleaned) && /^[A-Z0-9]+$/.test(cleaned)) {
+  if (cleaned.length >= 5 && cleaned.length <= 12 && /[0-9]/.test(cleaned) && /^[A-Z0-9]+$/.test(cleaned)) {
     return cleaned;
   }
   return '-';
+}
+
+export function isValidPassportNo(val: string): boolean {
+  return normalizePassportNo(val) !== '-';
 }
 
 const PDF_SYNTAX_PATTERN =
@@ -196,12 +200,6 @@ export function isLikelyGarbageText(text: string): boolean {
   if (nonSpace.length === 0) return true;
   const validChars = nonSpace.match(/[A-Za-z0-9\u0600-\u06FF.,\-/()' ]/g)?.length ?? 0;
   return validChars / nonSpace.length < 0.78;
-}
-
-export function isValidPassportNo(val: string): boolean {
-  const cleaned = sanitizeCleanText(val).toUpperCase().replace(/[\s-]+/g, '');
-  if (cleaned.length < 6 || cleaned.length > 12) return false;
-  return /[0-9]/.test(cleaned) && /^[A-Z0-9]{6,12}$/.test(cleaned);
 }
 
 export function isValidHumanName(val: string): boolean {
@@ -263,26 +261,57 @@ export function extractTextFromPdfBuffer(buffer: Buffer): string {
   return chunks.join('\n');
 }
 
-function detectNationality(text: string): string {
-  // Check labeled nationality first (e.g. Nationality: Tajikistan or MRZ P<TJK...)
-  const mrzMatch = text.match(/P<([A-Z]{3})/i);
-  if (mrzMatch?.[1]) {
-    const mapped = ISO_NATIONALITY_MAP[mrzMatch[1].toUpperCase()];
-    if (mapped) return mapped;
+function extractFromMrz(text: string): { passportNo?: string; nationality?: string } {
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, '').toUpperCase());
+  for (const line of lines) {
+    // Standard TD3 MRZ Line 2: 9-char passport + 1 check digit + 3-letter nationality + 6-digit DOB
+    const m2 = line.match(/^([A-Z0-9<]{9})[0-9<]([A-Z]{3})\d{6}/);
+    if (m2) {
+      const passportNo = normalizePassportNo(m2[1]);
+      const nationality = ISO_NATIONALITY_MAP[m2[2]] ?? '';
+      return {
+        ...(passportNo !== '-' ? { passportNo } : {}),
+        ...(nationality ? { nationality } : {}),
+      };
+    }
   }
-  const labelMatch = text.match(/(?:Nationality|Country|الجنسية)\s*[:\-]?\s*([A-Za-z][A-Za-z ]{1,28})/i);
+  const m1 = text.match(/P<[A-Z]{0,1}([A-Z]{3})/i);
+  if (m1?.[1]) {
+    const mapped = ISO_NATIONALITY_MAP[m1[1].toUpperCase()];
+    if (mapped) return { nationality: mapped };
+  }
+  return {};
+}
+
+const UNRELATED_NAT_LINE_RE =
+  /(kingdom\s+of\s+saudi|ministry\s+of|embassy|consulate|issuing\s+(office|authority|place)|sponsor|agency|hotel|address|madinah|makkah|jeddah|riyadh)/i;
+
+function detectNationality(text: string): string {
+  // 1. Explicit passenger nationality label
+  const labelMatch = text.match(/(?:Nationality|Citizen|الجنسية)\s*[:\-]?\s*([A-Za-z][A-Za-z ]{1,28})/i);
   if (labelMatch?.[1]) {
     const norm = normalizeNationality(labelMatch[1]);
     if (norm) return norm;
   }
-  const lower = text.toLowerCase();
+  // 2. MRZ nationality code (most reliable on passports)
+  const mrz = extractFromMrz(text);
+  if (mrz.nationality) return mrz.nationality;
+
+  // 3. Scan only non-boilerplate lines so Saudi visa headers/sponsor/hotel lines don't pollute nationality
+  const filteredLines = text
+    .split(/\r?\n/)
+    .filter((l) => !UNRELATED_NAT_LINE_RE.test(l))
+    .join('\n');
+  const lower = filteredLines.toLowerCase();
   for (const nat of KNOWN_NATIONALITIES) {
-    if (lower.includes(nat.toLowerCase())) {
+    if (nat.toLowerCase() === 'saudi' || nat.toLowerCase() === 'saudi arabia') continue;
+    if (new RegExp(`\\b${nat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower)) {
       return nat;
     }
   }
   for (const [iso, country] of Object.entries(ISO_NATIONALITY_MAP)) {
-    if (new RegExp(`\\b${iso}\\b`).test(text)) {
+    if (iso === 'SAU') continue;
+    if (new RegExp(`\\b${iso}\\b`).test(filteredLines)) {
       return country;
     }
   }
@@ -357,19 +386,40 @@ function tryExtractSingleVisaDocument(lines: string[], fullText: string): Extrac
     }
   }
 
+  // Fallback name, passport, and nationality via MRZ
+  const mrz = extractFromMrz(fullText);
+  if (!fullName) {
+    const mrzNameMatch = fullText.match(/P<[A-Z]{3}([A-Z<]{4,39})/i);
+    if (mrzNameMatch) {
+      const mrzRawName = mrzNameMatch[1]
+        .replace(/<<+/g, ' ')
+        .replace(/<+/g, ' ')
+        .trim();
+      if (isValidHumanName(mrzRawName)) {
+        fullName = sanitizeCleanText(mrzRawName);
+      }
+    }
+  }
+  if (!passportNo && mrz.passportNo) {
+    passportNo = mrz.passportNo;
+  }
+  if (!nationality && mrz.nationality) {
+    nationality = mrz.nationality;
+  }
+
   // Fallback passport match anywhere in document if name was found
   if (fullName && !passportNo) {
-    const anyCandidates = fullText.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
+    const anyCandidates = fullText.match(/\b([A-Z]{1,3}[\s-]?\d{4,9}|[A-Z0-9]{5,12})\b/gi) ?? [];
     const hitAny = anyCandidates.find((c) => isValidPassportNo(c));
     if (hitAny) {
       passportNo = normalizePassportNo(hitAny);
     }
   }
 
-  if (fullName && passportNo && passportNo !== '-') {
+  if (fullName) {
     return {
       fullName,
-      passportNo,
+      passportNo: passportNo && passportNo !== '-' ? passportNo : '-',
       nationality: normalizeNationality(nationality || detectNationality(fullText)) || '-',
       visaType: visaType || '-',
     };
@@ -432,9 +482,18 @@ export function parsePassengersAndTripFromText(text: string): {
         .map((p) => sanitizeCleanText(p.replace(/^\d+[.)]\s*/, '')))
         .filter(Boolean);
       if (parts.length >= 2) {
-        const passportCandidate = parts.find((p) => isValidPassportNo(p));
+        let passportCell = '';
+        let passportCandidate = '';
+        for (const p of parts) {
+          const stripped = p.replace(/^(passport\s*(no|number|#)?|document\s*no|رقم\s*الجواز)\s*[:\-]?\s*/i, '').trim();
+          if (isValidPassportNo(stripped)) {
+            passportCell = p;
+            passportCandidate = stripped;
+            break;
+          }
+        }
         const nameCandidate = parts.find(
-          (p) => p !== passportCandidate && isValidHumanName(p)
+          (p) => p !== passportCell && isValidHumanName(p)
         );
         if (
           nameCandidate &&
@@ -443,7 +502,12 @@ export function parsePassengersAndTripFromText(text: string): {
           const normPassport = normalizePassportNo(passportCandidate);
           if (normPassport !== '-' && !seenPassports.has(normPassport)) {
             seenPassports.add(normPassport);
-            const rawNat = parts[2] && !isLikelyGarbageText(parts[2]) ? parts[2] : detectNationality(line);
+            const rawNatCell = parts[2]
+              ? parts[2].replace(/^(nationality|citizen|الجنسية)\s*[:\-]?\s*/i, '').trim()
+              : '';
+            const rawNat = rawNatCell && !isLikelyGarbageText(rawNatCell)
+              ? detectNationality(rawNatCell) || rawNatCell
+              : detectNationality(line);
             const rawVisa = parts[3] ? detectVisaType(parts[3]) || sanitizeCleanText(parts[3]).toUpperCase() : detectVisaType(line);
             passengers.push({
               fullName: nameCandidate,
@@ -458,6 +522,10 @@ export function parsePassengersAndTripFromText(text: string): {
     }
 
     // 2. Freeform line containing a valid passport number + valid human name
+    // Skip single-document labeled metadata lines (handled by tryExtractSingleVisaDocument)
+    if (/^(passport\s*(no|number|#)?|document\s*no|visa\s*(no|number|type)?|nationality|citizen|رقم\s*الجواز|الجنسية)\s*[:\-]/i.test(line)) {
+      continue;
+    }
     const passportCandidates = line.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
     const matchedRawPassport = passportCandidates.find((tok) => isValidPassportNo(tok));
     if (matchedRawPassport) {
@@ -496,7 +564,7 @@ export function parsePassengersAndTripFromText(text: string): {
 
   // 3. Single Visa / Passport Document fallback (when no table rows matched)
   if (passengers.length === 0) {
-    const single = tryExtractSingleVisaDocument(lines, cleanFullText);
+    const single = tryExtractSingleVisaDocument(lines, text);
     if (single) {
       passengers.push(single);
     }

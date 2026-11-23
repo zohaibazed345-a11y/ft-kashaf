@@ -74,9 +74,9 @@ async function discoverAvailableGeminiFlashModels(
 
 const AI_EXTRACTION_PROMPT = `Extract ALL passenger records from this Passport, Visa, or Travel Document (up to 45; if 1 document return 1, never pad).
 IMPORTANT:
-- Extract the EXACT passport number (alphanumeric 6-10 chars from Passport No / Document No / MRZ line). Do not leave blank if visible.
-- Extract the EXACT nationality printed on the document (e.g. Tajikistan, Uzbekistan, Pakistan, India, Indonesia, Turkey, Egypt; expand 3-letter codes like TJK->Tajikistan, UZB->Uzbekistan). Never force Pakistan.
-- Extract the EXACT visa type printed on each passenger's visa (e.g. UMRAH, TOURIST, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL). Only use UMRAH if no other visa type is printed.
+- Extract the EXACT passport number (5-12 alphanumeric chars from Passport No / Document No / رقم الجواز / MRZ line 2). Never leave blank if visible.
+- Extract the passenger's OWN nationality ONLY from Nationality / Citizen / الجنسية / MRZ country code (e.g. Tajikistan, Uzbekistan, Pakistan, India, Indonesia, Turkey, Egypt; expand TJK->Tajikistan, UZB->Uzbekistan). NEVER copy Saudi Arabia from the visa header, embassy, sponsor, hotel, or address.
+- Extract the EXACT visa type printed on each passenger's visa (e.g. UMRAH, TOURIST, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL). Return "-" if not printed.
 Return ONLY valid JSON:
 {"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
