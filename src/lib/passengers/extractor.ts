@@ -643,7 +643,7 @@ export function mergeVerifiedPassengers(
     const pNormPass = normalizePassportNo(p.passportNo);
     const pNameLower = p.fullName.trim().toLowerCase();
 
-    // Match strictly by passport number first, then by exact/partial name, then same index if 1:1
+    // Match strictly by passport number first, then by exact/strong name (1:1 fallback only for single-passenger docs)
     const match =
       verified.find(
         (v) =>
@@ -657,7 +657,7 @@ export function mergeVerifiedPassengers(
             (v.fullName.trim().toLowerCase().includes(pNameLower) ||
               pNameLower.includes(v.fullName.trim().toLowerCase())))
       ) ??
-      (primary.length === 1 && verified.length === 1 ? verified[0] : verified[idx]);
+      (primary.length === 1 && verified.length === 1 ? verified[0] : undefined);
 
     if (!match) return p;
 

@@ -6,12 +6,9 @@ import type {
   ExtractedTripMetadata,
 } from '@/lib/passengers/extractor';
 
-function clientNeedsReverification(p: ExtractedPassenger): boolean {
+function clientNeedsPassportOcr(p: ExtractedPassenger): boolean {
   const passClean = (p.passportNo || '').replace(/[\s\-<]/g, '');
-  const passInvalid = !passClean || passClean === '-' || passClean.length < 5 || !/\d/.test(passClean);
-  const natMissing = !p.nationality || p.nationality.trim() === '' || p.nationality === '-';
-  const visaMissing = !p.visaType || p.visaType.trim() === '' || p.visaType === '-';
-  return passInvalid || natMissing || visaMissing;
+  return !passClean || passClean === '-' || passClean.length < 5 || !/\d/.test(passClean);
 }
 
 function mergeClientVerifiedPassengers(
@@ -20,7 +17,7 @@ function mergeClientVerifiedPassengers(
 ): ExtractedPassenger[] {
   if (verified.length === 0) return primary;
   if (primary.length === 0) return verified;
-  return primary.map((p, idx) => {
+  return primary.map((p) => {
     const pPass = (p.passportNo || '').replace(/[\s\-<]/g, '').toUpperCase();
     const pName = p.fullName.trim().toLowerCase();
     const match =
@@ -31,7 +28,7 @@ function mergeClientVerifiedPassengers(
         const vName = v.fullName.trim().toLowerCase();
         return vName === pName || (pName.length >= 4 && (vName.includes(pName) || pName.includes(vName)));
       }) ??
-      (primary.length === 1 && verified.length === 1 ? verified[0] : verified[idx]);
+      (primary.length === 1 && verified.length === 1 ? verified[0] : undefined);
     if (!match) return p;
     return {
       fullName: p.fullName.length < 3 && match.fullName.length >= 3 ? match.fullName : p.fullName,
@@ -279,7 +276,7 @@ export async function extractPassengersFromFile(
     const hasMissingFields =
       isImage &&
       serverPassengers.length > 0 &&
-      serverPassengers.some((p) => clientNeedsReverification(p));
+      serverPassengers.some((p) => clientNeedsPassportOcr(p));
 
     if ((serverPassengers.length > 0 && !hasMissingFields) || isAudio) {
       return {
@@ -330,26 +327,38 @@ export async function extractPassengersFromFile(
       }
     }
 
-    // 3. Scanned PDF: render pages to 1280px JPEG and send directly to fast Groq Vision!
+    // 3. Scanned PDF: render pages to 1600px JPEG and extract with bounded concurrency (2 pages at a time)
     if (isPdf && (data.needsClientOcr || (data.passengers ?? []).length === 0)) {
       const pageJpegs = await renderPdfPagesToJpegFiles(file, onProgress);
       if (pageJpegs.length > 0) {
         onProgress?.('Extracting scanned PDF with Groq AI...');
-        const pageResults = await Promise.all(
-          pageJpegs.map((img) => {
-            const fd = new FormData();
-            fd.append('file', img);
-            return fetch('/api/v1/passengers/extract', {
-              method: 'POST',
-              headers: getAuthHeaders(),
-              body: fd,
-              signal:
-                typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-                  ? AbortSignal.timeout(15000)
-                  : undefined,
-            })
-              .then((r) => r.json())
-              .catch(() => ({ passengers: [] }));
+        const pageResults: Array<{
+          passengers?: ExtractedPassenger[];
+          extractedTrip?: ExtractedTripMetadata;
+        }> = new Array(pageJpegs.length);
+        let pageCursor = 0;
+        const PAGE_CONCURRENCY = Math.min(2, pageJpegs.length);
+        await Promise.all(
+          Array.from({ length: PAGE_CONCURRENCY }, async () => {
+            while (pageCursor < pageJpegs.length) {
+              const idx = pageCursor;
+              pageCursor += 1;
+              const img = pageJpegs[idx];
+              if (!img) continue;
+              const fd = new FormData();
+              fd.append('file', img);
+              pageResults[idx] = await fetch('/api/v1/passengers/extract', {
+                method: 'POST',
+                headers: getAuthHeaders(),
+                body: fd,
+                signal:
+                  typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+                    ? AbortSignal.timeout(22000)
+                    : undefined,
+              })
+                .then((r) => r.json())
+                .catch(() => ({ passengers: [] }));
+            }
           })
         );
         const combinedPassengers: ExtractedPassenger[] = [];
