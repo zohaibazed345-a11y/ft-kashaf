@@ -349,6 +349,8 @@ function detectHub(text: string): string | undefined {
  */
 function tryExtractSingleVisaDocument(lines: string[], fullText: string): ExtractedPassenger | null {
   let fullName = '';
+  let surname = '';
+  let givenNames = '';
   let passportNo = '';
   let nationality = '';
   let visaType = detectVisaType(fullText);
@@ -357,10 +359,20 @@ function tryExtractSingleVisaDocument(lines: string[], fullText: string): Extrac
     const line = lines[i];
     const nextLine = lines[i + 1] ?? '';
 
-    if (!fullName && /^(full\s*name|name|passenger\s*name|holder\s*name)\s*[:\-]/i.test(line)) {
+    if (!fullName && /^(full\s*name|name|passenger\s*name|holder\s*name|الاسم)\s*[:\-]/i.test(line)) {
       const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
       if (isValidHumanName(val)) fullName = val;
       else if (isValidHumanName(nextLine)) fullName = sanitizeCleanText(nextLine);
+    }
+
+    if (!surname && /^(surname|last\s*name|family\s*name)\s*[:\-]/i.test(line)) {
+      const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
+      if (val.length >= 2 && !isLikelyGarbageText(val)) surname = val;
+    }
+
+    if (!givenNames && /^(given\s*names?|first\s*name)\s*[:\-]/i.test(line)) {
+      const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
+      if (val.length >= 2 && !isLikelyGarbageText(val)) givenNames = val;
     }
 
     if (!passportNo && /(passport\s*(no|number|#)?|document\s*no)\s*[:\-]/i.test(line)) {
@@ -385,6 +397,11 @@ function tryExtractSingleVisaDocument(lines: string[], fullText: string): Extrac
       const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
       if (val.length >= 2) visaType = detectVisaType(val) || val.toUpperCase();
     }
+  }
+
+  if (!fullName && (givenNames || surname)) {
+    const combined = sanitizeCleanText(`${givenNames} ${surname}`);
+    if (isValidHumanName(combined)) fullName = combined;
   }
 
   // Fallback name, passport, and nationality via MRZ
@@ -599,6 +616,10 @@ export function needsReverification(
   passenger: ExtractedPassenger,
   rawContext?: string
 ): boolean {
+  const nameWeak =
+    !passenger.fullName ||
+    passenger.fullName.trim().length < 3 ||
+    /^passenger\s*\d*$/i.test(passenger.fullName.trim());
   const passportMissingOrInvalid =
     !passenger.passportNo ||
     passenger.passportNo === '-' ||
@@ -608,7 +629,7 @@ export function needsReverification(
   const visaMissing =
     !passenger.visaType || passenger.visaType.trim() === '' || passenger.visaType === '-';
 
-  if (passportMissingOrInvalid || nationalityMissing || visaMissing) {
+  if (nameWeak || passportMissingOrInvalid || nationalityMissing || visaMissing) {
     return true;
   }
 
@@ -707,7 +728,10 @@ export function mergeVerifiedPassengers(
 
     const primaryVisaClean = Boolean(p.visaType && p.visaType !== '-');
     const verifiedVisaClean = Boolean(match.visaType && match.visaType !== '-');
-    const finalVisa = !primaryVisaClean && verifiedVisaClean ? match.visaType : p.visaType;
+    let finalVisa = !primaryVisaClean && verifiedVisaClean ? match.visaType : p.visaType;
+    if ((!finalVisa || finalVisa === '-') && (finalNationality && finalNationality !== '-')) {
+      finalVisa = classifyPassportVisaType(finalNationality, rawContext);
+    }
 
     const finalName =
       p.fullName.length < 3 && match.fullName.length >= 3 ? match.fullName : p.fullName;

@@ -200,7 +200,11 @@ function sanitizeAiResult(
 
       let finalVisa = normVisa;
       if (isVisaDoc) {
-        finalVisa = hasExplicitVisa ? normVisa : '-';
+        finalVisa = hasExplicitVisa
+          ? normVisa
+          : normNat || rawContext
+            ? classifyPassportVisaType(normNat, rawContext)
+            : '-';
       } else if (normVisa === 'RESIDENT' || normVisa === 'TOURIST VISIT') {
         finalVisa = normVisa;
       } else if (docType === 'PASSPORT' || !hasExplicitVisa) {

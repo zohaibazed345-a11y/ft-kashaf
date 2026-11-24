@@ -6,9 +6,16 @@ import type {
   ExtractedTripMetadata,
 } from '@/lib/passengers/extractor';
 
-function clientNeedsPassportOcr(p: ExtractedPassenger): boolean {
+function clientNeedsFieldOcr(p: ExtractedPassenger): boolean {
+  const nameWeak =
+    !p.fullName ||
+    p.fullName.trim().length < 3 ||
+    /^passenger\s*\d*$/i.test(p.fullName.trim());
   const passClean = (p.passportNo || '').replace(/[\s\-<]/g, '');
-  return !passClean || passClean === '-' || passClean.length < 5 || !/\d/.test(passClean);
+  const passInvalid = !passClean || passClean === '-' || passClean.length < 5 || !/\d/.test(passClean);
+  const natMissing = !p.nationality || p.nationality.trim() === '' || p.nationality === '-';
+  const visaMissing = !p.visaType || p.visaType.trim() === '' || p.visaType === '-';
+  return nameWeak || passInvalid || natMissing || visaMissing;
 }
 
 function mergeClientVerifiedPassengers(
@@ -276,7 +283,7 @@ export async function extractPassengersFromFile(
     const hasMissingFields =
       isImage &&
       serverPassengers.length > 0 &&
-      serverPassengers.some((p) => clientNeedsPassportOcr(p));
+      serverPassengers.some((p) => clientNeedsFieldOcr(p));
 
     if ((serverPassengers.length > 0 && !hasMissingFields) || isAudio) {
       return {
