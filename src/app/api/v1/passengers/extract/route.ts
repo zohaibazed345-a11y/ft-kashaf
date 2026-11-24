@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
 import {
+  classifyPassportVisaType,
   extractTextFromPdfBuffer,
   mergeVerifiedPassengers,
   needsReverification,
@@ -74,22 +75,27 @@ async function discoverAvailableGeminiFlashModels(
   }
 }
 
-const AI_EXTRACTION_PROMPT = `Extract ALL passenger records from this Passport, Visa, or Travel Document (up to 45; if 1 document return 1, never pad).
+const AI_EXTRACTION_PROMPT = `Extract ALL passenger records from this Passport, Visa, Iqama, or Travel Document (up to 45; if 1 document return 1, never pad).
 IMPORTANT:
 - Extract the EXACT passport number (5-12 alphanumeric chars from Passport No / Document No / رقم الجواز / MRZ line 2). Never leave blank if visible.
 - Extract the passenger's OWN nationality ONLY from Nationality / Citizen / الجنسية / MRZ country code (e.g. Tajikistan, Uzbekistan, Pakistan, India, Indonesia, Turkey, Egypt; expand TJK->Tajikistan, UZB->Uzbekistan). NEVER copy Saudi Arabia from the visa header, embassy, sponsor, hotel, or address.
-- Extract the EXACT visa type printed on each passenger's visa (e.g. UMRAH, TOURIST, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL). Return "-" if not printed.
+- Set "documentType" to "VISA" if this is a visa document, or "PASSPORT" if it is a standalone passport/residency document.
+- If "documentType" is "VISA", extract the EXACT visa type printed on the visa (e.g. UMRAH, TOURIST, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL).
+- If "documentType" is "PASSPORT":
+  1) If Saudi resident / Iqama -> "RESIDENT"
+  2) If GCC (Bahrain/Kuwait/Oman/Qatar/UAE) resident, US Green Card, UK ILR/Settled Status, EU permanent resident, or valid used US/UK/Schengen visit/business visa -> "TOURIST VISIT"
+  3) Otherwise return "-" so the server applies the 72-country TOURIST VISIT / UMRAH rule.
 Return ONLY valid JSON:
-{"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
+{"documentType":"VISA|PASSPORT","passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
-const REVERIFICATION_PROMPT = `Targeted Verification Pass: Carefully re-read this passport/visa document and verify EACH passenger's exact fields independently.
+const REVERIFICATION_PROMPT = `Targeted Verification Pass: Carefully re-read this passport/visa/Iqama document and verify EACH passenger's exact fields independently.
 RULES:
 1. Check MRZ lines (P<XXX... and Line 2 passport + 3-letter country code) and explicit labels (Passport No / رقم الجواز, Nationality / الجنسية, Visa Type / نوع التأشيرة).
 2. Never copy nationality or visaType from another passenger or from Saudi visa/embassy/hotel headers.
 3. Expand 3-letter ISO codes (TJK->Tajikistan, UZB->Uzbekistan, IDN->Indonesia, PAK->Pakistan, EGY->Egypt, IND->India, TUR->Turkey).
-4. Return "-" ONLY if a field is genuinely absent from the document.
+4. Set "documentType" to "VISA" for visa documents (keeping the exact printed visa type) or "PASSPORT" for standalone passports/Iqama ("RESIDENT" if Saudi Iqama, "TOURIST VISIT" if GCC/US/UK/EU resident or valid US/UK/Schengen visa).
 Return ONLY valid JSON:
-{"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
+{"documentType":"VISA|PASSPORT","passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
 function inferMimeType(file: File): string {
   const rawType = (file.type || '').trim().toLowerCase();
@@ -183,12 +189,25 @@ function sanitizeAiResult(raw: unknown): {
       const normPassport = normalizePassportNo(String(rawPassport));
       const normNat = normalizeNationality(String(rawNationality));
       const normVisa = sanitizeCleanText(String(rawVisa)).toUpperCase();
+      const docType = String(item.documentType ?? obj.documentType ?? '')
+        .trim()
+        .toUpperCase();
+      const isVisaDoc = docType === 'VISA';
+
+      let finalVisa = normVisa;
+      if (isVisaDoc) {
+        finalVisa = normVisa || '-';
+      } else if (normVisa === 'RESIDENT' || normVisa === 'TOURIST VISIT') {
+        finalVisa = normVisa;
+      } else if (docType === 'PASSPORT' || !normVisa || normVisa === '-') {
+        finalVisa = classifyPassportVisaType(normNat);
+      }
 
       return {
         fullName: sanitizeCleanText(String(rawName)),
         passportNo: normPassport,
         nationality: normNat || '-',
-        visaType: normVisa || '-',
+        visaType: finalVisa || '-',
       };
     })
     .filter((p) => p.fullName.length >= 2);

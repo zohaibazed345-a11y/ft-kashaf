@@ -417,11 +417,20 @@ function tryExtractSingleVisaDocument(lines: string[], fullText: string): Extrac
   }
 
   if (fullName) {
+    const finalNationality = normalizeNationality(nationality || detectNationality(fullText)) || '-';
+    const isExplicitVisa =
+      /\b(visa\s*type|visa\s*no|visa\s*number|entry\s*visa|umrah\s*visa|tourist\s*visa|visit\s*visa|hajj\s*visa|تأشيرة)\b/i.test(
+        fullText
+      );
+    const finalVisaType =
+      isExplicitVisa && visaType
+        ? visaType
+        : visaType || classifyPassportVisaType(finalNationality, fullText);
     return {
       fullName,
       passportNo: passportNo && passportNo !== '-' ? passportNo : '-',
-      nationality: normalizeNationality(nationality || detectNationality(fullText)) || '-',
-      visaType: visaType || '-',
+      nationality: finalNationality,
+      visaType: finalVisaType,
     };
   }
 
@@ -704,4 +713,132 @@ export function mergeVerifiedPassengers(
       visaType: finalVisa,
     };
   });
+}
+
+const TOURIST_VISIT_72_COUNTRIES = new Set<string>([
+  'albania',
+  'andorra',
+  'australia',
+  'austria',
+  'azerbaijan',
+  'bahamas',
+  'barbados',
+  'belgium',
+  'bosnia and herzegovina',
+  'bosnia',
+  'brunei',
+  'brunei darussalam',
+  'bulgaria',
+  'canada',
+  'china',
+  'hong kong',
+  'hong kong sar',
+  'macau',
+  'macao',
+  'macau sar',
+  'croatia',
+  'cyprus',
+  'czech republic',
+  'czechia',
+  'denmark',
+  'estonia',
+  'finland',
+  'france',
+  'georgia',
+  'germany',
+  'greece',
+  'grenada',
+  'guyana',
+  'hungary',
+  'iceland',
+  'ireland',
+  'italy',
+  'japan',
+  'kazakhstan',
+  'kosovo',
+  'kyrgyzstan',
+  'kyrgyz republic',
+  'latvia',
+  'liechtenstein',
+  'lithuania',
+  'luxembourg',
+  'malaysia',
+  'maldives',
+  'malta',
+  'mauritius',
+  'mexico',
+  'monaco',
+  'montenegro',
+  'netherlands',
+  'new zealand',
+  'north macedonia',
+  'macedonia',
+  'norway',
+  'panama',
+  'poland',
+  'portugal',
+  'romania',
+  'russia',
+  'russian federation',
+  'saint kitts and nevis',
+  'st kitts and nevis',
+  'san marino',
+  'serbia',
+  'seychelles',
+  'singapore',
+  'slovakia',
+  'slovenia',
+  'south africa',
+  'south korea',
+  'korea',
+  'republic of korea',
+  'spain',
+  'sweden',
+  'switzerland',
+  'tajikistan',
+  'thailand',
+  'turkey',
+  'turkiye',
+  'türkiye',
+  'ukraine',
+  'united kingdom',
+  'uk',
+  'great britain',
+  'britain',
+  'united states',
+  'united states of america',
+  'usa',
+  'us',
+  'uzbekistan',
+]);
+
+const SAUDI_RESIDENT_RE =
+  /\b(iqama|muqeem|saudi\s+resident|ksa\s+resident|resident\s+of\s+saudi|saudi\s+residency|residency\s+permit.*saudi)\b|إقامة|مقيم/i;
+
+const GCC_US_UK_EU_RESIDENT_OR_VISA_RE =
+  /\b(gcc\s+resident|resident\s+of\s+(bahrain|kuwait|oman|qatar|uae|united\s+arab\s+emirates)|(bahrain|kuwait|oman|qatar|uae|emirates)\s+(resident|residency|id)|emirates\s+id|green\s+card|us\s+permanent\s+resident|uk\s+permanent\s+resident|\bilr\b|indefinite\s+leave\s+to\s+remain|settled\s+status|eu\s+permanent\s+resident|schengen\s+visa|(us|uk|schengen)\s+(visit|business|tourist)\s+visa)\b/i;
+
+/**
+ * Classifies visaType for standalone Passport / Residency documents using the
+ * exact 4-tier priority:
+ * 1. Saudi resident (Iqama) -> RESIDENT
+ * 2. GCC / US / UK / EU permanent resident or valid used US/UK/Schengen visa -> TOURIST VISIT
+ * 3. Any of the 72 eligible passport nationalities -> TOURIST VISIT
+ * 4. All other passport nationalities -> UMRAH
+ */
+export function classifyPassportVisaType(
+  nationality: string,
+  rawContext?: string
+): 'RESIDENT' | 'TOURIST VISIT' | 'UMRAH' {
+  if (rawContext && SAUDI_RESIDENT_RE.test(rawContext)) {
+    return 'RESIDENT';
+  }
+  if (rawContext && GCC_US_UK_EU_RESIDENT_OR_VISA_RE.test(rawContext)) {
+    return 'TOURIST VISIT';
+  }
+  const normNat = normalizeNationality(nationality).trim().toLowerCase();
+  if (normNat && TOURIST_VISIT_72_COUNTRIES.has(normNat)) {
+    return 'TOURIST VISIT';
+  }
+  return 'UMRAH';
 }
