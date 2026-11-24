@@ -691,8 +691,8 @@ export function AdminDispatchCard({
                 <div>
                   <p className="text-sm font-extrabold text-slate-deep">
                     {isRtl
-                      ? 'رفع الجوازات / التأشيرات / PDF / CSV / رسالة صوتية'
-                      : 'Upload Passports, Visas, PDFs, CSV/TXT, or Voice Notes'}
+                      ? 'رفع الجوازات / التأشيرات / PDF / CSV'
+                      : 'Upload Passports, Visas, PDFs, or CSV/TXT'}
                   </p>
                   <p className="text-xs font-semibold text-slate-600">
                     {extractProgress ??
@@ -716,7 +716,7 @@ export function AdminDispatchCard({
                     <input
                       type="file"
                       multiple
-                      accept="image/*,application/pdf,.csv,.txt,audio/*"
+                      accept="image/*,application/pdf,.csv,.txt"
                       onChange={(e) => void handleFileUpload(e)}
                       className="hidden"
                     />

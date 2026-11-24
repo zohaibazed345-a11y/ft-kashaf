@@ -22,13 +22,6 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
   'text/plain',
   'text/csv',
-  'audio/ogg',
-  'audio/opus',
-  'audio/mpeg',
-  'audio/mp4',
-  'audio/m4a',
-  'audio/wav',
-  'audio/webm',
 ]);
 
 const GEMINI_CANDIDATE_MODELS = [
@@ -109,11 +102,6 @@ function inferMimeType(file: File): string {
   if (lowerName.endsWith('.pdf')) return 'application/pdf';
   if (lowerName.endsWith('.csv')) return 'text/csv';
   if (lowerName.endsWith('.txt')) return 'text/plain';
-  if (lowerName.endsWith('.ogg') || lowerName.endsWith('.opus')) return 'audio/ogg';
-  if (lowerName.endsWith('.mp3')) return 'audio/mpeg';
-  if (lowerName.endsWith('.m4a') || lowerName.endsWith('.mp4')) return 'audio/m4a';
-  if (lowerName.endsWith('.wav')) return 'audio/wav';
-  if (lowerName.endsWith('.webm')) return 'audio/webm';
   return rawType || 'application/octet-stream';
 }
 
@@ -549,50 +537,6 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
   return { result: null, diagnostic: lastDiagnostic };
 }
 
-async function tryGroqWhisperTranscription(
-  file: File
-): Promise<{ transcript: string | null; diagnostic?: string }> {
-  const groqKey = process.env.GROQ_API_KEY?.trim();
-  if (!groqKey) {
-    return { transcript: null, diagnostic: 'GROQ_API_KEY is not configured for voice transcription.' };
-  }
-
-  try {
-    const fd = new FormData();
-    fd.append('file', file, file.name || 'voice.ogg');
-    fd.append('model', 'whisper-large-v3-turbo');
-
-    const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${groqKey}` },
-      body: fd,
-      signal:
-        typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(12000)
-          : undefined,
-    });
-
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-      return {
-        transcript: null,
-        diagnostic: `Groq Whisper ${res.status}: ${errBody.error?.message ?? 'transcription failed'}`,
-      };
-    }
-
-    const json = (await res.json()) as { text?: string };
-    const text = (json.text ?? '').trim();
-    return text
-      ? { transcript: text }
-      : { transcript: null, diagnostic: 'Groq Whisper returned empty transcript' };
-  } catch (err: unknown) {
-    return {
-      transcript: null,
-      diagnostic: `Groq Whisper error: ${err instanceof Error ? err.message : 'timeout/network'}`,
-    };
-  }
-}
-
 async function tryOpenAiExtraction(
   base64Data: string,
   mimeType: string
@@ -701,7 +645,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            'Unsupported file type. Upload JPEG, PNG, WebP, PDF, CSV, TXT, OGG, MP3, M4A, WAV, or WEBM.',
+            'Unsupported file type. Upload JPEG, PNG, WebP, PDF, CSV, or TXT.',
         },
         { status: 415 }
       );
@@ -712,38 +656,6 @@ export async function POST(request: Request) {
     const base64Data = buffer.toString('base64');
 
     let groqDiagnostic: string | undefined;
-
-    // 0. Audio / Voice Note: transcribe via Groq Whisper then extract passengers
-    if (mimeType.startsWith('audio/')) {
-      const whisper = await tryGroqWhisperTranscription(file);
-      if (whisper.transcript) {
-        const groqAudio = await tryGroqTextExtraction(whisper.transcript);
-        if (groqAudio.result && groqAudio.result.passengers.length > 0) {
-          return NextResponse.json({
-            ok: true,
-            passengers: groqAudio.result.passengers,
-            extractedTrip: groqAudio.result.extractedTrip,
-            transcript: whisper.transcript,
-            method: 'groq:whisper+text',
-          });
-        }
-        const parsedAudio = parsePassengersAndTripFromText(whisper.transcript);
-        return NextResponse.json({
-          ok: true,
-          passengers: parsedAudio.passengers,
-          extractedTrip: parsedAudio.extractedTrip,
-          transcript: whisper.transcript,
-          method: 'groq:whisper+parser',
-        });
-      }
-      return NextResponse.json({
-        ok: true,
-        passengers: [],
-        extractedTrip: {},
-        method: 'groq:whisper_failed',
-        diagnostic: whisper.diagnostic ?? 'Could not transcribe audio file',
-      });
-    }
 
     // 1. Primary: Fast Groq extraction (Vision for images, Text LLM for clean PDF/CSV/TXT)
     if (mimeType.startsWith('image/')) {

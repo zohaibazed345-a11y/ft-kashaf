@@ -225,16 +225,13 @@ export async function extractPassengersFromText(
 }
 
 /**
- * Extracts passengers and trip metadata from Images/Screenshots, PDFs, or WhatsApp Voice Notes.
+ * Extracts passengers and trip metadata from Images/Screenshots, PDFs, or CSV/TXT files.
  */
 export async function extractPassengersFromFile(
   file: File,
   onProgress?: (status: string) => void
 ): Promise<ClientExtractResult> {
   const isImage = file.type.startsWith('image/');
-  const isAudio =
-    file.type.startsWith('audio/') ||
-    /\.(ogg|opus|m4a|mp3|wav|webm)$/i.test(file.name);
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
   try {
@@ -244,9 +241,7 @@ export async function extractPassengersFromFile(
       uploadFile = await compressImageFile(file, 2000, 0.88);
     }
 
-    onProgress?.(
-      isAudio ? 'Transcribing voice note with Groq Whisper...' : 'Extracting with Groq AI...'
-    );
+    onProgress?.('Extracting with Groq AI...');
     const formData = new FormData();
     formData.append('file', uploadFile);
 
@@ -285,23 +280,21 @@ export async function extractPassengersFromFile(
       serverPassengers.length > 0 &&
       serverPassengers.some((p) => clientNeedsFieldOcr(p));
 
-    if ((serverPassengers.length > 0 && !hasMissingFields) || isAudio) {
+    if (serverPassengers.length > 0 && !hasMissingFields) {
       return {
         passengers: serverPassengers,
         extractedTrip: data.extractedTrip ?? {},
         method: data.method ?? 'groq',
-        transcript: data.transcript,
         diagnostic: data.diagnostic,
       };
     }
 
-    // 2. Fallback / Enrichment: client-side Tesseract OCR to recover missing passportNo/nationality or 0-row images
+    // 2. Fallback / Enrichment: client-side Tesseract OCR reusing the already-compressed image
     if (isImage) {
       onProgress?.('Running on-device OCR...');
       try {
-        const ocrFile = await compressImageFile(uploadFile, 2000, 0.88);
         const worker = await getReusableTesseractWorker();
-        const result = await worker.recognize(ocrFile);
+        const result = await worker.recognize(uploadFile);
         const ocrText = result.data.text ?? '';
         if (ocrText.trim().length > 0) {
           onProgress?.('Parsing passenger list...');
