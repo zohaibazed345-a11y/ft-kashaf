@@ -15,7 +15,20 @@ const LiveFleetMap = dynamic(
   { ssr: false }
 );
 
-type StatusFilter = 'ALL' | 'MOVING' | 'IDLE' | 'OFFLINE';
+type StatusFilter = 'ALL' | 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF' | 'MOVING' | 'IDLE' | 'OFFLINE';
+
+function formatLiveDuration(sinceIso: string | null, serverNowMs: number): string {
+  if (!sinceIso) return '0s';
+  const sinceMs = Date.parse(sinceIso);
+  if (Number.isNaN(sinceMs)) return '0s';
+  const totalSec = Math.max(0, Math.floor((serverNowMs - sinceMs) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
 
 export default function AdminLiveMapPage() {
   const { dir, isRtl, t } = useLanguage();
@@ -24,6 +37,8 @@ export default function AdminLiveMapPage() {
   const [polling, setPolling] = React.useState(true);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [serverOffsetMs, setServerOffsetMs] = React.useState(0);
+  const [tickNowMs, setTickNowMs] = React.useState(() => Date.now());
 
   const fetchFleet = React.useCallback(async () => {
     setLoading(true);
@@ -39,7 +54,13 @@ export default function AdminLiveMapPage() {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      const json = (await res.json()) as { fleet: LiveFleetUnit[] };
+      const json = (await res.json()) as { fleet: LiveFleetUnit[]; serverTime?: string };
+      if (json.serverTime) {
+        const parsedServer = Date.parse(json.serverTime);
+        if (!Number.isNaN(parsedServer)) {
+          setServerOffsetMs(parsedServer - Date.now());
+        }
+      }
       setFleet(json.fleet ?? []);
     } catch (err: unknown) {
       setError(
@@ -55,6 +76,13 @@ export default function AdminLiveMapPage() {
   }, [fetchFleet]);
 
   React.useEffect(() => {
+    const ticker = setInterval(() => {
+      setTickNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(ticker);
+  }, []);
+
+  React.useEffect(() => {
     if (!polling) return;
     const timer = setInterval(() => {
       void fetchFleet();
@@ -62,12 +90,46 @@ export default function AdminLiveMapPage() {
     return () => clearInterval(timer);
   }, [polling, fetchFleet]);
 
+  const serverNowMs = tickNowMs + serverOffsetMs;
+
+  const getLiveStatus = (u: LiveFleetUnit) => {
+    const isLocOff = u.locationState === 'OFF' || Boolean(u.locationOffSince);
+    const lastSeenMs = u.lastSeenAt ? Date.parse(u.lastSeenAt) : NaN;
+    const isDelayed =
+      !Number.isNaN(lastSeenMs) && serverNowMs - lastSeenMs > 30_000;
+    return {
+      isLocOff,
+      isDelayed,
+      isOnline: !isLocOff && !isDelayed && Boolean(u.lastSeenAt),
+    };
+  };
+
+  const counts = React.useMemo(() => {
+    let online = 0;
+    let delayed = 0;
+    let locOff = 0;
+    for (const u of fleet) {
+      const s = getLiveStatus(u);
+      if (s.isLocOff) locOff += 1;
+      else if (s.isDelayed || !u.lastSeenAt) delayed += 1;
+      else online += 1;
+    }
+    return { online, delayed, locOff };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fleet, serverNowMs]);
+
   const filteredFleet =
     filter === 'ALL'
       ? fleet
-      : fleet.filter((unit) => unit.trackingStatus === filter);
+      : filter === 'ONLINE'
+        ? fleet.filter((u) => getLiveStatus(u).isOnline)
+        : filter === 'SIGNAL_DELAYED'
+          ? fleet.filter((u) => !getLiveStatus(u).isLocOff && (getLiveStatus(u).isDelayed || !u.lastSeenAt))
+          : filter === 'LOCATION_OFF'
+            ? fleet.filter((u) => getLiveStatus(u).isLocOff)
+            : fleet.filter((unit) => unit.trackingStatus === filter);
 
-  const filters: StatusFilter[] = ['ALL', 'MOVING', 'IDLE', 'OFFLINE'];
+  const filters: StatusFilter[] = ['ALL', 'ONLINE', 'SIGNAL_DELAYED', 'LOCATION_OFF', 'MOVING', 'IDLE'];
 
   return (
     <div dir={dir} className="min-h-screen bg-surface-pure text-slate-deep">
@@ -125,10 +187,20 @@ export default function AdminLiveMapPage() {
             </div>
           </div>
 
-          {/* Status Filters */}
+          {/* Summary & Status Filters */}
           <div className="flex flex-wrap gap-2">
             {filters.map((f) => {
               const active = filter === f;
+              const label =
+                f === 'ALL'
+                  ? `${isRtl ? 'الكل' : 'All'} (${fleet.length})`
+                  : f === 'ONLINE'
+                    ? `${isRtl ? 'متصل' : 'Online'} (${counts.online})`
+                    : f === 'SIGNAL_DELAYED'
+                      ? `${isRtl ? 'تأخر الإشارة' : 'Signal Delayed'} (${counts.delayed})`
+                      : f === 'LOCATION_OFF'
+                        ? `${isRtl ? 'الموقع مغلق' : 'Location Off'} (${counts.locOff})`
+                        : t(`gps.${f}`);
               return (
                 <button
                   key={f}
@@ -140,11 +212,7 @@ export default function AdminLiveMapPage() {
                       : 'border-slate-300 bg-surface-muted text-slate-deep hover:border-saudi-green'
                   }`}
                 >
-                  {f === 'ALL'
-                    ? isRtl
-                      ? 'الكل'
-                      : 'All'
-                    : t(`gps.${f}`)}
+                  {label}
                 </button>
               );
             })}
@@ -156,6 +224,62 @@ export default function AdminLiveMapPage() {
               className="rounded-xl border-2 border-offline-amber bg-offline-amber-light p-4 text-sm font-bold text-slate-deep"
             >
               {error}
+            </div>
+          )}
+
+          {/* Live Driver Telemetry Cards with Ticking Duration Counters */}
+          {filteredFleet.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredFleet.map((u) => {
+                const s = getLiveStatus(u);
+                const locOffDuration = s.isLocOff
+                  ? formatLiveDuration(u.locationOffSince ?? u.lastSeenAt, serverNowMs)
+                  : null;
+                const delayedDuration = s.isDelayed
+                  ? formatLiveDuration(u.signalDelayedSince ?? u.lastSeenAt, serverNowMs)
+                  : null;
+                return (
+                  <div
+                    key={u.driverId}
+                    className="flex flex-col justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-extrabold text-slate-deep">
+                          {isRtl ? u.fullNameAr : u.fullNameEn}
+                        </p>
+                        <p className="text-xs font-semibold text-slate-500">
+                          {u.vehicle ? u.vehicle.plateNumberEn : '—'} • {u.mobileNumber}
+                        </p>
+                      </div>
+                      {s.isOnline && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                          {isRtl ? 'مباشر' : 'Online'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {s.isLocOff && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-extrabold text-red-800">
+                          {isRtl ? 'الموقع مغلق' : 'Location Off'} • {locOffDuration}
+                        </span>
+                      )}
+                      {s.isDelayed && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900">
+                          {isRtl ? 'تأخر الإشارة' : 'Signal Delayed'} • {delayedDuration}
+                        </span>
+                      )}
+                      {!s.isLocOff && !s.isDelayed && !u.lastSeenAt && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
+                          {isRtl ? 'لا توجد إشارة بعد' : 'No Signal Yet'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 

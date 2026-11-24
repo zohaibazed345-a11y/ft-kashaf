@@ -66,10 +66,21 @@ export async function POST(request: Request) {
       ping.recordedAt !== undefined ? new Date(ping.recordedAt) : new Date();
 
     if (!ping.gpsEnabled) {
+      const [existing] = await db
+        .select({ locationOffSince: drivers.locationOffSince })
+        .from(drivers)
+        .where(eq(drivers.id, ping.driverId))
+        .limit(1);
+      const offSince = existing?.locationOffSince ?? recordedDate;
+      const gpsState =
+        ping.gpsErrorReason === 'PERMISSION_REVOKED' ? 'PERMISSION_DENIED' : 'OFF';
+
       await db
         .update(drivers)
         .set({
           lastSeenAt: recordedDate,
+          gpsState,
+          locationOffSince: offSince,
           trackingStatus: 'LOCATION_OFF',
         })
         .where(eq(drivers.id, ping.driverId));
@@ -78,6 +89,8 @@ export async function POST(request: Request) {
         ok: true,
         sessionStatus: 'ACTIVE',
         trackingStatus: 'LOCATION_OFF',
+        gpsState,
+        locationOffSince: offSince.toISOString(),
         recordedAt: recordedDate.toISOString(),
       });
     }
@@ -106,7 +119,25 @@ export async function POST(request: Request) {
           lastSpeedKmh:
             ping.speedKmh !== undefined ? ping.speedKmh.toFixed(2) : null,
           lastSeenAt: recordedDate,
+          lastLocationAt: recordedDate,
+          gpsState: 'ON',
+          locationOffSince: null,
           trackingStatus,
+        })
+        .where(eq(drivers.id, ping.driverId));
+    } else {
+      // Heartbeat arrived without GPS coordinates
+      const [existing] = await db
+        .select({ locationOffSince: drivers.locationOffSince })
+        .from(drivers)
+        .where(eq(drivers.id, ping.driverId))
+        .limit(1);
+      await db
+        .update(drivers)
+        .set({
+          lastSeenAt: recordedDate,
+          gpsState: 'UNAVAILABLE',
+          locationOffSince: existing?.locationOffSince ?? recordedDate,
         })
         .where(eq(drivers.id, ping.driverId));
     }

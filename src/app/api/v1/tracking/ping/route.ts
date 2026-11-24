@@ -57,10 +57,21 @@ export async function POST(request: Request) {
 
     // Instant Location-Off / Permission-Revoked alert — preserve last known coordinates
     if (!ping.gpsEnabled) {
+      const [existing] = await db
+        .select({ locationOffSince: drivers.locationOffSince })
+        .from(drivers)
+        .where(eq(drivers.id, ping.driverId))
+        .limit(1);
+      const offSince = existing?.locationOffSince ?? recordedDate;
+      const gpsState =
+        ping.gpsErrorReason === 'PERMISSION_REVOKED' ? 'PERMISSION_DENIED' : 'OFF';
+
       await db
         .update(drivers)
         .set({
           lastSeenAt: recordedDate,
+          gpsState,
+          locationOffSince: offSince,
           trackingStatus: 'LOCATION_OFF',
         })
         .where(eq(drivers.id, ping.driverId));
@@ -69,6 +80,8 @@ export async function POST(request: Request) {
         ok: true,
         driverId: ping.driverId,
         trackingStatus: 'LOCATION_OFF',
+        gpsState,
+        locationOffSince: offSince.toISOString(),
         gpsErrorReason: ping.gpsErrorReason ?? 'LOCATION_OFF',
         recordedAt: recordedDate.toISOString(),
       });
@@ -104,6 +117,9 @@ export async function POST(request: Request) {
         lastSpeedKmh:
           ping.speedKmh !== undefined ? ping.speedKmh.toFixed(2) : null,
         lastSeenAt: recordedDate,
+        lastLocationAt: recordedDate,
+        gpsState: 'ON',
+        locationOffSince: null,
         trackingStatus,
       })
       .where(eq(drivers.id, ping.driverId));

@@ -10,10 +10,16 @@ export interface LiveFleetUnit {
   fullNameEn: string;
   mobileNumber: string;
   trackingStatus: 'MOVING' | 'IDLE' | 'OFFLINE';
+  telemetryStatus: 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF';
+  locationState: 'ON' | 'OFF';
+  gpsState: 'ON' | 'OFF' | 'PERMISSION_DENIED' | 'UNAVAILABLE';
   lastLat: number | null;
   lastLng: number | null;
   lastSpeedKmh: number | null;
   lastSeenAt: string | null;
+  lastLocationAt: string | null;
+  locationOffSince: string | null;
+  signalDelayedSince: string | null;
   vehicle: {
     plateNumberAr: string;
     plateNumberEn: string;
@@ -32,6 +38,8 @@ export interface LiveFleetUnit {
     recordedAt: string;
   }>;
 }
+
+const SIGNAL_DELAYED_THRESHOLD_MS = 30 * 1000;
 
 export async function GET(request: Request) {
   try {
@@ -95,13 +103,48 @@ export async function GET(request: Request) {
       }
     }
 
+    const serverNowMs = Date.now();
     const fleet: LiveFleetUnit[] = driverRows.map((d) => {
       const mf = latestManifestByDriver.get(d.id) ?? null;
-      const veh = mf ? vehicleById.get(mf.vehicleId) ?? null : null;
+      const veh = mf
+        ? vehicleById.get(mf.vehicleId) ?? null
+        : d.assignedVehicleId
+          ? vehicleById.get(d.assignedVehicleId) ?? null
+          : null;
       const status =
         d.trackingStatus === 'MOVING' || d.trackingStatus === 'IDLE'
           ? d.trackingStatus
           : 'OFFLINE';
+
+      const rawGpsState = d.gpsState;
+      const gpsState: 'ON' | 'OFF' | 'PERMISSION_DENIED' | 'UNAVAILABLE' =
+        rawGpsState === 'OFF' ||
+        rawGpsState === 'PERMISSION_DENIED' ||
+        rawGpsState === 'UNAVAILABLE'
+          ? rawGpsState
+          : d.trackingStatus === 'LOCATION_OFF'
+            ? 'OFF'
+            : 'ON';
+
+      const locationState: 'ON' | 'OFF' = gpsState === 'ON' ? 'ON' : 'OFF';
+      const lastSeenIso = d.lastSeenAt ? d.lastSeenAt.toISOString() : null;
+      const lastLocationIso = d.lastLocationAt ? d.lastLocationAt.toISOString() : null;
+      const locationOffSinceIso =
+        locationState === 'OFF'
+          ? (d.locationOffSince ?? d.lastSeenAt)?.toISOString() ?? null
+          : null;
+
+      const isSignalDelayed =
+        d.lastSeenAt !== null &&
+        serverNowMs - d.lastSeenAt.getTime() > SIGNAL_DELAYED_THRESHOLD_MS;
+      const signalDelayedSinceIso = isSignalDelayed ? lastSeenIso : null;
+
+      const telemetryStatus: 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF' =
+        locationState === 'OFF'
+          ? 'LOCATION_OFF'
+          : isSignalDelayed || d.lastSeenAt === null
+            ? 'SIGNAL_DELAYED'
+            : 'ONLINE';
 
       return {
         driverId: d.id,
@@ -109,10 +152,16 @@ export async function GET(request: Request) {
         fullNameEn: d.fullNameEn,
         mobileNumber: d.mobileNumber,
         trackingStatus: status,
+        telemetryStatus,
+        locationState,
+        gpsState,
         lastLat: d.lastLat !== null ? Number(d.lastLat) : null,
         lastLng: d.lastLng !== null ? Number(d.lastLng) : null,
         lastSpeedKmh: d.lastSpeedKmh !== null ? Number(d.lastSpeedKmh) : null,
-        lastSeenAt: d.lastSeenAt ? d.lastSeenAt.toISOString() : null,
+        lastSeenAt: lastSeenIso,
+        lastLocationAt: lastLocationIso,
+        locationOffSince: locationOffSinceIso,
+        signalDelayedSince: signalDelayedSinceIso,
         vehicle: veh
           ? {
               plateNumberAr: veh.plateNumberAr,
@@ -135,7 +184,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       fleet,
-      serverTime: new Date().toISOString(),
+      serverTime: new Date(serverNowMs).toISOString(),
     });
   } catch (err: unknown) {
     if (err instanceof AuthError) {

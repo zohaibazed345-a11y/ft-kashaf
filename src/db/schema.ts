@@ -135,6 +135,9 @@ export const drivers = pgTable('drivers', {
   lastLng: numeric('last_lng', { precision: 10, scale: 7 }),
   lastSpeedKmh: numeric('last_speed_kmh', { precision: 5, scale: 2 }),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  lastLocationAt: timestamp('last_location_at', { withTimezone: true }),
+  gpsState: varchar('gps_state', { length: 30 }).default('ON').notNull(),
+  locationOffSince: timestamp('location_off_since', { withTimezone: true }),
   trackingStatus: varchar('tracking_status', { length: 20 })
     .default('OFFLINE')
     .notNull(),
