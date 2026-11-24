@@ -375,14 +375,14 @@ function tryExtractSingleVisaDocument(lines: string[], fullText: string): Extrac
       if (val.length >= 2 && !isLikelyGarbageText(val)) givenNames = val;
     }
 
-    if (!passportNo && /(passport\s*(no|number|#)?|document\s*no)\s*[:\-]/i.test(line)) {
+    if (!passportNo && /(passport\s*(no|number|#)?|document\s*no|رقم\s*الجواز)\s*[:\-]/i.test(line)) {
       const val = sanitizeCleanText(line.split(/[:\-]/).slice(1).join(' '));
-      const candidates = val.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
+      const candidates = val.match(/\b([A-Z]{1,4}[\s-]?\d{4,9}|[A-Z0-9]{5,12})\b/gi) ?? [];
       const hit = candidates.find((c) => isValidPassportNo(c));
       if (hit) {
         passportNo = normalizePassportNo(hit);
       } else {
-        const nextCandidates = nextLine.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
+        const nextCandidates = nextLine.match(/\b([A-Z]{1,4}[\s-]?\d{4,9}|[A-Z0-9]{5,12})\b/gi) ?? [];
         const hitNext = nextCandidates.find((c) => isValidPassportNo(c));
         if (hitNext) passportNo = normalizePassportNo(hitNext);
       }
@@ -556,7 +556,7 @@ export function parsePassengersAndTripFromText(text: string): {
     if (/^(passport\s*(no|number|#)?|document\s*no|visa\s*(no|number|type)?|nationality|citizen|رقم\s*الجواز|الجنسية)\s*[:\-]/i.test(line)) {
       continue;
     }
-    const passportCandidates = line.match(/\b([A-Z]{1,3}[\s-]?\d{5,9}|[A-Z0-9]{6,12})\b/gi) ?? [];
+    const passportCandidates = line.match(/\b([A-Z]{1,4}[\s-]?\d{4,9}|[A-Z0-9]{5,12})\b/gi) ?? [];
     const matchedRawPassport = passportCandidates.find((tok) => isValidPassportNo(tok));
     if (matchedRawPassport) {
       const passportNo = normalizePassportNo(matchedRawPassport);

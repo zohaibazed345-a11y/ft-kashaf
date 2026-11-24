@@ -37,11 +37,20 @@ function mergeClientVerifiedPassengers(
       }) ??
       (primary.length === 1 && verified.length === 1 ? verified[0] : undefined);
     if (!match) return p;
+    const isPrimaryGenericVisa =
+      !p.visaType || p.visaType === '-' || p.visaType.toUpperCase() === 'UMRAH';
+    const isVerifiedSpecificVisa =
+      match.visaType === 'RESIDENT' || match.visaType === 'TOURIST VISIT';
+    const finalVisa =
+      !p.visaType || p.visaType === '-' || (isPrimaryGenericVisa && isVerifiedSpecificVisa)
+        ? match.visaType
+        : p.visaType;
+
     return {
       fullName: p.fullName.length < 3 && match.fullName.length >= 3 ? match.fullName : p.fullName,
       passportNo: p.passportNo && p.passportNo !== '-' ? p.passportNo : match.passportNo,
       nationality: p.nationality && p.nationality !== '-' ? p.nationality : match.nationality,
-      visaType: p.visaType && p.visaType !== '-' ? p.visaType : match.visaType,
+      visaType: finalVisa,
     };
   });
 }
@@ -368,8 +377,7 @@ export async function extractPassengersFromFile(
           const pr = pageResults[pIdx];
           let pagePax = Array.isArray(pr?.passengers) ? pr.passengers : [];
           if (
-            pagePax.length > 0 &&
-            pagePax.some((p) => clientNeedsFieldOcr(p)) &&
+            (pagePax.length === 0 || pagePax.some((p) => clientNeedsFieldOcr(p))) &&
             pageJpegs[pIdx]
           ) {
             try {
@@ -379,7 +387,10 @@ export async function extractPassengersFromFile(
               if (ocrText.trim().length > 0) {
                 const ocrRes = await parseOcrTextViaApi(ocrText);
                 if (ocrRes.passengers.length > 0) {
-                  pagePax = mergeClientVerifiedPassengers(pagePax, ocrRes.passengers);
+                  pagePax =
+                    pagePax.length > 0
+                      ? mergeClientVerifiedPassengers(pagePax, ocrRes.passengers)
+                      : ocrRes.passengers;
                 }
               }
             } catch {

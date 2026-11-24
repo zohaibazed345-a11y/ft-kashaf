@@ -145,7 +145,7 @@ let cachedStampImage: Uint8Array | null = null;
 
 async function fetchPublicAssetBytes(
   urlPath: string,
-  subDir: 'fonts' | 'images',
+  subDir: 'fonts' | 'images' | 'icons',
   minBytes = 1000
 ): Promise<Uint8Array | null> {
   if (typeof window !== 'undefined') {
@@ -404,6 +404,13 @@ export async function generateKashafPdfBytes(
       if (input.company.logoUrl.startsWith('data:')) {
         const isJpg = input.company.logoUrl.includes('image/jpeg') || input.company.logoUrl.includes('image/jpg');
         companyLogoImage = await tryEmbedLogoBytes(dataUrlToUint8Array(input.company.logoUrl), isJpg);
+      } else if (input.company.logoUrl.startsWith('/')) {
+        const subDir = input.company.logoUrl.startsWith('/icons/') ? 'icons' : 'images';
+        const isJpg = /\.(jpe?g)$/i.test(input.company.logoUrl);
+        const relBytes = await fetchPublicAssetBytes(input.company.logoUrl, subDir, 2000).catch(() => null);
+        if (relBytes) {
+          companyLogoImage = await tryEmbedLogoBytes(relBytes, isJpg);
+        }
       } else if (typeof window !== 'undefined') {
         const logoRes = await fetch(input.company.logoUrl);
         if (logoRes.ok) {
@@ -995,20 +1002,22 @@ export async function generateKashafPdfBytes(
     });
     if (p) {
       drawEn(page3, String(idx + 1), colX[0], y3 + 0.5, 7.5, mutedGray, true);
-      const hasArName = /[\u0600-\u06FF]/.test(p.fullName);
+      const cleanName = (p.fullName || '').trim();
+      const hasArName = /[\u0600-\u06FF]/.test(cleanName);
       if (hasArName && hasArabicFont) {
-        drawArRight(page3, p.fullName.slice(0, 36), colX[2] - 8, y3 + 0.5, 7.5, deepSlate);
+        drawArRight(page3, cleanName.slice(0, 42), colX[2] - 8, y3 + 0.5, 7.5, deepSlate);
       } else {
-        drawEn(page3, sanitizeAscii(p.fullName).slice(0, 36), colX[1], y3 + 0.5, 7.5, deepSlate);
+        drawEn(page3, sanitizeAscii(cleanName).slice(0, 42), colX[1], y3 + 0.5, 7.5, deepSlate);
       }
       drawEn(page3, sanitizeAscii(p.passportNo).slice(0, 18), colX[2], y3 + 0.5, 7.5, deepSlate);
-      const hasArNat = /[\u0600-\u06FF]/.test(p.nationality);
+      const cleanNat = (p.nationality || '').trim();
+      const hasArNat = /[\u0600-\u06FF]/.test(cleanNat);
       if (hasArNat && hasArabicFont) {
-        drawArRight(page3, p.nationality.slice(0, 16), colX[4] - 8, y3 + 0.5, 7.5, deepSlate);
+        drawArRight(page3, cleanNat.slice(0, 20), colX[4] - 8, y3 + 0.5, 7.5, deepSlate);
       } else {
-        drawEn(page3, sanitizeAscii(p.nationality).slice(0, 16), colX[3], y3 + 0.5, 7.5, deepSlate);
+        drawEn(page3, sanitizeAscii(cleanNat).slice(0, 20), colX[3], y3 + 0.5, 7.5, deepSlate);
       }
-      drawEn(page3, sanitizeAscii(p.visaType || 'UMRAH').slice(0, 14), colX[4], y3 + 0.5, 7.5, deepSlate);
+      drawEn(page3, sanitizeAscii(p.visaType || 'UMRAH').slice(0, 16), colX[4], y3 + 0.5, 7.5, deepSlate);
     } else {
       drawEn(page3, 'No passengers listed', colX[1], y3 + 0.5, 7.5, mutedGray);
     }
