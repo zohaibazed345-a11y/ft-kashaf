@@ -1,12 +1,25 @@
 'use client';
 
 import * as React from 'react';
-import { CheckCircle2, FileText, Search, Send, Upload, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  FileText,
+  MapPin,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+  Upload,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { loadOfflineAuthSession } from '@/lib/offline/auth-session';
-import { parsePassengersBulkText } from '@/components/driver/passengers-drawer';
 import { UMRAH_STANDARD_CORRIDORS } from '@/lib/compliance/ksa-corridors';
 import { extractPassengersFromFiles } from '@/lib/passengers/client-ocr';
+import type { ExtractedPassenger } from '@/lib/passengers/extractor';
 import { generateKashafPdfBlob } from '@/lib/pdf/kashaf-pdf';
 import { saveKashafPdfLocally } from '@/lib/native/file-share-bridge';
 
@@ -54,15 +67,6 @@ export interface AdminDispatchCardProps {
   defaultOpen?: boolean;
 }
 
-function getAuthHeaders(): Record<string, string> {
-  const session = loadOfflineAuthSession();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (session?.accessToken) {
-    headers.Authorization = `Bearer ${session.accessToken}`;
-  }
-  return headers;
-}
-
 const QUICK_HUB_CHIPS = [
   'Jeddah - KAIA Airport',
   'Makkah - Haram & Hotels',
@@ -72,6 +76,15 @@ const QUICK_HUB_CHIPS = [
   'Yanbu',
 ] as const;
 
+function getAuthHeaders(): Record<string, string> {
+  const session = loadOfflineAuthSession();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.accessToken) {
+    headers.Authorization = `Bearer ${session.accessToken}`;
+  }
+  return headers;
+}
+
 export function AdminDispatchCard({
   onDispatched,
   initialDriverId,
@@ -79,21 +92,28 @@ export function AdminDispatchCard({
 }: AdminDispatchCardProps) {
   const { isRtl } = useLanguage();
   const [open, setOpen] = React.useState(defaultOpen || Boolean(initialDriverId));
+  const [step, setStep] = React.useState<1 | 2 | 3>(1);
+
   const [drivers, setDrivers] = React.useState<DriverOption[]>([]);
   const [vehicles, setVehicles] = React.useState<VehicleOption[]>([]);
   const [company, setCompany] = React.useState<CompanyOption | null>(null);
   const [driverSearch, setDriverSearch] = React.useState('');
   const [driverId, setDriverId] = React.useState(initialDriverId ?? '');
   const [vehicleId, setVehicleId] = React.useState('');
-  const [customerName, setCustomerName] = React.useState('');
+
   const [routeMode, setRouteMode] = React.useState<'PRESET' | 'CUSTOM'>('PRESET');
   const [selectedCorridorId, setSelectedCorridorId] = React.useState('');
   const [originCity, setOriginCity] = React.useState('Jeddah - KAIA Airport');
   const [destinationCity, setDestinationCity] = React.useState('Makkah - Haram & Hotels');
   const [tripDate, setTripDate] = React.useState(() => new Date().toISOString().slice(0, 10));
   const [tripTime, setTripTime] = React.useState(() => new Date().toTimeString().slice(0, 5));
+  const [customerName, setCustomerName] = React.useState('');
   const [notes, setNotes] = React.useState('');
-  const [bulkPassengers, setBulkPassengers] = React.useState('');
+
+  const [passengers, setPassengers] = React.useState<ExtractedPassenger[]>([]);
+  const [extracting, setExtracting] = React.useState(false);
+  const [extractProgress, setExtractProgress] = React.useState<string | null>(null);
+
   const [submitting, setSubmitting] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -148,10 +168,8 @@ export function AdminDispatchCard({
     [vehicles, vehicleId]
   );
 
-  const parsedPassengers = React.useMemo(
-    () => parsePassengersBulkText(bulkPassengers).slice(0, 45),
-    [bulkPassengers]
-  );
+  const effectiveCustomerName =
+    customerName.trim() || passengers[0]?.fullName?.trim() || 'Individual / Walk-in';
 
   const handleDriverChange = (id: string) => {
     setDriverId(id);
@@ -161,71 +179,102 @@ export function AdminDispatchCard({
     }
   };
 
-  const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     setError(null);
-    setMessage(
-      isRtl
-        ? `جاري استخراج ${files.length} ملف...`
-        : `Extracting ${files.length} file(s)...`
+    setExtracting(true);
+    setExtractProgress(
+      isRtl ? `جاري استخراج ${files.length} ملف...` : `Extracting ${files.length} file(s)...`
     );
-    const res = await extractPassengersFromFiles(files, parsedPassengers, (s) =>
-      setMessage(s)
+
+    try {
+      const res = await extractPassengersFromFiles(
+        files,
+        passengers,
+        (status) => setExtractProgress(status),
+        (incremental) => setPassengers(incremental)
+      );
+      if (res.error) {
+        setError(res.error);
+      } else {
+        setPassengers(res.passengers);
+        if (res.diagnostic) {
+          setExtractProgress(res.diagnostic);
+        } else {
+          setExtractProgress(
+            isRtl
+              ? `تم استخراج ${res.passengers.length} راكب بنجاح.`
+              : `Extracted ${res.passengers.length} passenger(s) successfully.`
+          );
+        }
+      }
+      if (res.extractedTrip.customerName && !customerName) {
+        setCustomerName(res.extractedTrip.customerName);
+      }
+      if (res.extractedTrip.originCity) {
+        setOriginCity(res.extractedTrip.originCity);
+        const isPreset = UMRAH_STANDARD_CORRIDORS.some(
+          (c) => c.originCity.toLowerCase() === res.extractedTrip.originCity?.toLowerCase()
+        );
+        if (!isPreset) setRouteMode('CUSTOM');
+      }
+      if (res.extractedTrip.destinationCity) {
+        setDestinationCity(res.extractedTrip.destinationCity);
+        const isPreset = UMRAH_STANDARD_CORRIDORS.some(
+          (c) => c.destinationCity.toLowerCase() === res.extractedTrip.destinationCity?.toLowerCase()
+        );
+        if (!isPreset) setRouteMode('CUSTOM');
+      }
+      if (res.extractedTrip.tripDate) setTripDate(res.extractedTrip.tripDate);
+      if (res.extractedTrip.tripTime) setTripTime(res.extractedTrip.tripTime);
+    } finally {
+      setExtracting(false);
+      e.target.value = '';
+    }
+  };
+
+  const updatePassenger = (idx: number, field: keyof ExtractedPassenger, value: string) => {
+    setPassengers((prev) =>
+      prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p))
     );
-    if (res.error) {
-      setError(res.error);
-      setMessage(null);
-      return;
-    }
-    if (res.passengers.length > 0) {
-      const lines = res.passengers
-        .map((p) => `${p.fullName}, ${p.passportNo}, ${p.nationality}, ${p.visaType}`)
-        .join('\n');
-      setBulkPassengers(lines);
-      setMessage(
-        isRtl
-          ? `تم استخراج ${res.passengers.length} راكب (${res.method}).`
-          : `Extracted ${res.passengers.length} passenger(s) (${res.method}).`
-      );
-    } else {
-      setMessage(res.diagnostic ?? null);
-    }
-    if (res.extractedTrip.customerName && !customerName) {
-      setCustomerName(res.extractedTrip.customerName);
-    }
-    if (res.extractedTrip.originCity) {
-      setOriginCity(res.extractedTrip.originCity);
-      const isPreset = UMRAH_STANDARD_CORRIDORS.some(
-        (c) => c.originCity.toLowerCase() === res.extractedTrip.originCity?.toLowerCase()
-      );
-      if (!isPreset) setRouteMode('CUSTOM');
-    }
-    if (res.extractedTrip.destinationCity) {
-      setDestinationCity(res.extractedTrip.destinationCity);
-      const isPreset = UMRAH_STANDARD_CORRIDORS.some(
-        (c) => c.destinationCity.toLowerCase() === res.extractedTrip.destinationCity?.toLowerCase()
-      );
-      if (!isPreset) setRouteMode('CUSTOM');
-    }
-    if (res.extractedTrip.tripDate) setTripDate(res.extractedTrip.tripDate);
-    if (res.extractedTrip.tripTime) setTripTime(res.extractedTrip.tripTime);
-    e.target.value = '';
+  };
+
+  const addEmptyPassenger = () => {
+    if (passengers.length >= 45) return;
+    setPassengers((prev) => [
+      ...prev,
+      { fullName: '', passportNo: '-', nationality: '-', visaType: 'UMRAH' },
+    ]);
+  };
+
+  const removePassenger = (idx: number) => {
+    setPassengers((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const submitManifest = async (alsoDownloadPdf: boolean) => {
     setError(null);
     setMessage(null);
 
-    if (!driverId || !vehicleId || !customerName.trim() || !originCity.trim() || !destinationCity.trim()) {
+    if (!driverId || !vehicleId || !originCity.trim() || !destinationCity.trim()) {
       setError(
         isRtl
-          ? 'يرجى اختيار السائق والمركبة وإدخال اسم العميل ونقطة الانطلاق والوصول.'
-          : 'Please select a Driver, Vehicle, Customer / Group Name, Origin, and Destination.'
+          ? 'يرجى اختيار السائق والمركبة ونقطة الانطلاق والوصول.'
+          : 'Please select a Driver, Vehicle, Origin, and Destination.'
       );
       return;
     }
+
+    const cleanPassengers = passengers
+      .filter((p) => p.fullName.trim().length > 0)
+      .slice(0, 45)
+      .map((p) => ({
+        fullName: p.fullName.trim(),
+        passportNo: p.passportNo.trim() || '-',
+        nationality: p.nationality.trim() || '-',
+        visaType: p.visaType.trim() || 'UMRAH',
+      }));
 
     setSubmitting(true);
     try {
@@ -235,13 +284,13 @@ export function AdminDispatchCard({
         body: JSON.stringify({
           driverId,
           vehicleId,
-          customerName: customerName.trim(),
-          originCity,
-          destinationCity,
+          customerName: effectiveCustomerName,
+          originCity: originCity.trim(),
+          destinationCity: destinationCity.trim(),
           tripDate,
           tripTime,
           notes: notes.trim() || undefined,
-          passengers: parsedPassengers,
+          passengers: cleanPassengers,
         }),
       });
       const data = (await res.json()) as {
@@ -275,7 +324,8 @@ export function AdminDispatchCard({
             licenseNumber: selectedDriver.licenseNumber ?? '-',
             licenseExpiryDate: selectedDriver.licenseExpiryDate ?? '-',
             mobileNumber: selectedDriver.mobileNumber ?? '-',
-            driverCardNumber: selectedDriver.driverCardNumber ?? selectedDriver.identityNumber ?? '-',
+            driverCardNumber:
+              selectedDriver.driverCardNumber ?? selectedDriver.identityNumber ?? '-',
           },
           vehicle: {
             id: selectedVehicle.id,
@@ -289,23 +339,23 @@ export function AdminDispatchCard({
             sequenceNumber: selectedVehicle.sequenceNumber ?? '-',
           },
           route: {
-            originCity,
-            destinationCity,
+            originCity: originCity.trim(),
+            destinationCity: destinationCity.trim(),
             borderCrossing: null,
           },
           cargo: {
-            descriptionAr: customerName.trim(),
-            descriptionEn: customerName.trim(),
+            descriptionAr: effectiveCustomerName,
+            descriptionEn: effectiveCustomerName,
             totalWeightKg: '0',
             sealNumber: null,
           },
           trip: {
             tripDate,
             tripTime,
-            customerName: customerName.trim(),
+            customerName: effectiveCustomerName,
             notes: notes.trim() || null,
           },
-          passengers: parsedPassengers,
+          passengers: cleanPassengers,
           inspectionChecklist: null,
         });
 
@@ -318,15 +368,16 @@ export function AdminDispatchCard({
       setMessage(
         alsoDownloadPdf
           ? isRtl
-            ? `تم إنشاء وتحميل كشف ${manifestNumber} باسم ${selectedDriver?.fullNameEn ?? ''} (${parsedPassengers.length} راكب).`
-            : `Generated & downloaded Kashaf ${manifestNumber} for ${selectedDriver?.fullNameEn ?? ''} (${parsedPassengers.length} passengers).`
+            ? `تم إنشاء وتحميل كشف ${manifestNumber} باسم ${selectedDriver?.fullNameEn ?? ''} (${cleanPassengers.length} راكب).`
+            : `Generated & downloaded Kashaf ${manifestNumber} for ${selectedDriver?.fullNameEn ?? ''} (${cleanPassengers.length} passengers).`
           : isRtl
-            ? `تم إرسال الرحلة ${manifestNumber} إلى السائق (${parsedPassengers.length} راكب).`
-            : `Dispatched ${manifestNumber} to driver with ${parsedPassengers.length} passengers.`
+            ? `تم إرسال الرحلة ${manifestNumber} إلى السائق (${cleanPassengers.length} راكب).`
+            : `Dispatched ${manifestNumber} to driver (${cleanPassengers.length} passengers).`
       );
       setCustomerName('');
-      setBulkPassengers('');
+      setPassengers([]);
       setNotes('');
+      setStep(1);
       await onDispatched();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to create Kashaf manifest');
@@ -335,282 +386,64 @@ export function AdminDispatchCard({
     }
   };
 
-  const handleDispatch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await submitManifest(false);
-  };
+  const steps = [
+    { id: 1 as const, labelEn: '1. Driver & Route', labelAr: '١. السائق والمسار' },
+    { id: 2 as const, labelEn: `2. Passengers (${passengers.length})`, labelAr: `٢. الركاب (${passengers.length})` },
+    { id: 3 as const, labelEn: '3. Review & PDF', labelAr: '٣. المراجعة و PDF' },
+  ];
 
   return (
-    <section className="rounded-2xl border-2 border-saudi-green bg-surface-pure p-5">
+    <section className="rounded-2xl border-2 border-saudi-green bg-surface-pure p-5 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-extrabold text-slate-deep">
-            {isRtl
-              ? 'إرسال رحلة جديدة للسائق (مع قائمة الركاب)'
-              : 'Dispatch New Umrah Trip & Bulk Passenger Upload'}
+            {isRtl ? 'إنشاء كشف رحلة (معالج الكشف)' : 'Create Kashaf Manifest Wizard'}
           </h2>
           <p className="text-xs font-semibold text-slate-600">
             {isRtl
-              ? 'تظهر الرحلة فوراً في أعلى شاشة السائق للإصدار بضغطة واحدة.'
-              : 'Appears immediately at the top of the driver phone for 1-tap dispatch.'}
+              ? 'اختر أي سائق من الأسطول، ارفع الجوازات/التأشيرات، وأصدر كشف PDF من ٤ صفحات فوراً.'
+              : 'Select any fleet driver, extract passports/visas, and generate a 4-page Kashaf PDF.'}
           </p>
         </div>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="min-h-[48px] rounded-xl bg-saudi-green px-4 text-sm font-extrabold text-white"
+          className="min-h-[44px] rounded-xl bg-saudi-green px-4 text-sm font-extrabold text-white"
         >
           {open
             ? isRtl
-              ? 'إغلاق النموذج'
-              : 'Close Dispatch Form'
+              ? 'إغلاق المعالج'
+              : 'Close Wizard'
             : isRtl
-              ? '+ إرسال رحلة للسائق'
-              : '+ Dispatch Trip to Driver'}
+              ? '+ إنشاء كشف جديد'
+              : '+ Create Kashaf'}
         </button>
       </div>
 
       {open && (
-        <form onSubmit={(e) => void handleDispatch(e)} className="mt-5 space-y-4 border-t border-slate-200 pt-4">
-          <div className="grid gap-3 md:grid-cols-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700">
-                {isRtl ? 'السائق (بحث بالاسم أو الإقامة)' : 'Select Driver (Search Name / Iqama)'}
-              </label>
-              <div className="relative mt-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="search"
-                  value={driverSearch}
-                  onChange={(e) => setDriverSearch(e.target.value)}
-                  placeholder={isRtl ? 'ابحث بالاسم أو رقم الإقامة...' : 'Filter driver by name or Iqama...'}
-                  className="mb-1.5 min-h-[38px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-xs font-semibold"
-                />
-              </div>
-              <select
-                value={driverId}
-                onChange={(e) => handleDriverChange(e.target.value)}
-                className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
-              >
-                <option value="">{isRtl ? '-- اختر السائق --' : '-- Select Driver --'}</option>
-                {filteredDrivers.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.fullNameEn} {d.identityNumber ? `(${d.identityNumber})` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700">
-                {isRtl ? 'المركبة / الحافلة' : 'Vehicle (Plate & Model)'}
-              </label>
-              <select
-                value={vehicleId}
-                onChange={(e) => setVehicleId(e.target.value)}
-                className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
-              >
-                <option value="">{isRtl ? '-- اختر المركبة --' : '-- Select Vehicle --'}</option>
-                {vehicles.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.plateNumberEn} — {v.vehicleModel || 'Hyundai Staria'}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700">
-                {isRtl ? 'اسم العميل / المجموعة' : 'Customer / Umrah Group'}
-              </label>
-              <input
-                type="text"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="Al-Rahmah Umrah Group"
-                className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
-              />
-            </div>
-          </div>
-
-          {/* Preset vs Custom Route Selector */}
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-surface-muted/50 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-slate-700">
-                {isRtl ? 'مسار الرحلة (من → إلى)' : 'Trip Route (Origin → Destination)'}
-              </span>
-              <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-extrabold">
+        <div className="mt-5 space-y-5 border-t border-slate-200 pt-4">
+          {/* 3-Step Wizard Progress Bar */}
+          <div className="grid grid-cols-3 gap-2">
+            {steps.map((s) => {
+              const active = step === s.id;
+              const done = step > s.id;
+              return (
                 <button
+                  key={s.id}
                   type="button"
-                  onClick={() => setRouteMode('PRESET')}
-                  className={`rounded-md px-3 py-1 transition-colors ${
-                    routeMode === 'PRESET'
-                      ? 'bg-saudi-green text-white'
-                      : 'text-slate-600 hover:text-slate-900'
+                  onClick={() => setStep(s.id)}
+                  className={`flex min-h-[44px] items-center justify-center rounded-xl border-2 px-3 text-xs font-extrabold transition-colors ${
+                    active
+                      ? 'border-saudi-green bg-saudi-green text-white'
+                      : done
+                        ? 'border-saudi-green/40 bg-saudi-green-light text-saudi-green-dark'
+                        : 'border-slate-200 bg-surface-muted text-slate-600 hover:border-saudi-green/50'
                   }`}
                 >
-                  {isRtl ? 'مسار جاهز' : 'Preset Route'}
+                  {isRtl ? s.labelAr : s.labelEn}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setRouteMode('CUSTOM')}
-                  className={`rounded-md px-3 py-1 transition-colors ${
-                    routeMode === 'CUSTOM'
-                      ? 'bg-saudi-green text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {isRtl ? 'مسار مخصص' : 'Custom Route'}
-                </button>
-              </div>
-            </div>
-
-            {routeMode === 'PRESET' ? (
-              <select
-                value={selectedCorridorId}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val === '__CUSTOM__') {
-                    setRouteMode('CUSTOM');
-                    setSelectedCorridorId('');
-                    return;
-                  }
-                  setSelectedCorridorId(val);
-                  const c = UMRAH_STANDARD_CORRIDORS.find((x) => x.id === val);
-                  if (c) {
-                    setOriginCity(c.originCity);
-                    setDestinationCity(c.destinationCity);
-                  }
-                }}
-                className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
-              >
-                <option value="">
-                  {isRtl
-                    ? `${originCity} → ${destinationCity} (اختر مساراً آخر...)`
-                    : `${originCity} → ${destinationCity} (Select preset corridor...)`}
-                </option>
-                {UMRAH_STANDARD_CORRIDORS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.originCity} → {c.destinationCity}
-                  </option>
-                ))}
-                <option value="__CUSTOM__">
-                  {isRtl ? 'أخرى (إدخال موقع مخصص)...' : 'Other (Enter Custom Location)...'}
-                </option>
-              </select>
-            ) : (
-              <div className="space-y-2.5">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600">
-                      {isRtl ? 'نقطة الانطلاق (من)' : 'Origin City / Pickup Point (From)'}
-                    </label>
-                    <input
-                      type="text"
-                      value={originCity}
-                      onChange={(e) => setOriginCity(e.target.value)}
-                      placeholder={
-                        isRtl
-                          ? 'مثال: مطار جدة الصالة ١ أو فندق مكة'
-                          : 'e.g. Jeddah Airport T-1, Makkah Hotel, Taif Miqat'
-                      }
-                      className="mt-1 min-h-[44px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600">
-                      {isRtl ? 'نقطة الوصول (إلى)' : 'Destination City / Dropoff Point (To)'}
-                    </label>
-                    <input
-                      type="text"
-                      value={destinationCity}
-                      onChange={(e) => setDestinationCity(e.target.value)}
-                      placeholder={
-                        isRtl
-                          ? 'مثال: محطة قطار المدينة أو فندق الحرم'
-                          : 'e.g. Madinah Train Station, Makkah Haram Hotel'
-                      }
-                      className="mt-1 min-h-[44px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
-                    />
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-slate-500">
-                    {isRtl ? 'تعبئة سريعة:' : 'Quick Hubs:'}
-                  </span>
-                  {QUICK_HUB_CHIPS.map((hub) => (
-                    <button
-                      key={hub}
-                      type="button"
-                      onClick={() => {
-                        if (!originCity.trim() || originCity === destinationCity) {
-                          setOriginCity(hub);
-                        } else {
-                          setDestinationCity(hub);
-                        }
-                      }}
-                      className="rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-700 hover:border-saudi-green hover:text-saudi-green"
-                    >
-                      {hub}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="grid gap-3 md:grid-cols-3">
-            <input
-              type="date"
-              value={tripDate}
-              onChange={(e) => setTripDate(e.target.value)}
-              className="min-h-[48px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
-            />
-            <input
-              type="time"
-              value={tripTime}
-              onChange={(e) => setTripTime(e.target.value)}
-              className="min-h-[48px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
-            />
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder={isRtl ? 'ملاحظات اختيارية' : 'Optional notes'}
-              className="min-h-[48px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
-            />
-          </div>
-
-          {/* Bulk Passenger Paste / CSV Upload */}
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-2 text-xs font-extrabold text-slate-700">
-                <Users className="h-4 w-4 text-saudi-green" />
-                <span>
-                  {isRtl
-                    ? `قائمة الركاب (${parsedPassengers.length} / 45) — الاسم، الجواز، الجنسية، التأشيرة`
-                    : `Bulk Passengers (${parsedPassengers.length} / 45) — Full Name, Passport No, Nationality, Visa Type`}
-                </span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-surface-muted px-3 py-1.5 text-xs font-bold text-slate-700">
-                <Upload className="h-3.5 w-3.5" />
-                <span>{isRtl ? 'رفع صورة / PDF / CSV' : 'Upload Image / PDF / CSV'}</span>
-                <input
-                  type="file"
-                  multiple
-                  accept="image/*,application/pdf,.csv,.txt"
-                  onChange={(e) => void handleCsvUpload(e)}
-                  className="hidden"
-                />
-              </label>
-            </div>
-            <textarea
-              rows={4}
-              value={bulkPassengers}
-              onChange={(e) => setBulkPassengers(e.target.value)}
-              placeholder="Ahmed Ali, AB123456, Pakistan, UMRAH&#10;Fatima Khan, CD789012, Pakistan, UMRAH"
-              className="mt-1.5 w-full rounded-xl border-2 border-slate-300 p-3 text-sm font-semibold"
-            />
+              );
+            })}
           </div>
 
           {error && (
@@ -620,72 +453,451 @@ export function AdminDispatchCard({
           )}
           {message && (
             <p className="flex items-center gap-2 rounded-xl border-2 border-saudi-green bg-saudi-green-light p-3 text-sm font-bold text-saudi-green-dark">
-              <CheckCircle2 className="h-5 w-5" />
+              <CheckCircle2 className="h-5 w-5 shrink-0" />
               <span>{message}</span>
             </p>
           )}
 
-          {selectedDriver && (
-            <div className="flex flex-wrap gap-2 rounded-xl border border-saudi-green/30 bg-saudi-green-light/40 px-3.5 py-2.5 text-xs font-bold text-slate-700">
-              <span>{selectedDriver.fullNameEn}</span>
-              <span>•</span>
-              <span>Iqama: {selectedDriver.identityNumber ?? '-'}</span>
-              <span>•</span>
-              <span>Mobile: {selectedDriver.mobileNumber ?? '-'}</span>
-              {selectedVehicle && (
-                <>
-                  <span>•</span>
-                  <span>
-                    Vehicle: {selectedVehicle.plateNumberEn} ({selectedVehicle.vehicleModel ?? 'Hyundai Staria'})
-                  </span>
-                  {selectedVehicle.operatingCardNumber && (
-                    <>
-                      <span>•</span>
-                      <span>Op Card: {selectedVehicle.operatingCardNumber}</span>
-                    </>
-                  )}
-                </>
-              )}
+          {/* STEP 1: DRIVER, VEHICLE & ROUTE */}
+          {step === 1 && (
+            <div className="space-y-4">
+              {/* Driver & Vehicle Selector Card */}
+              <div className="rounded-2xl border border-slate-200 bg-surface-muted/40 p-4 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-saudi-green-dark">
+                  <UserCheck className="h-4 w-4" />
+                  <span>{isRtl ? 'ملف السائق والمركبة' : 'Driver Profile & Assigned Vehicle'}</span>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isRtl ? 'اختر السائق (بحث بالاسم أو الإقامة)' : 'Select Driver (Name / Iqama)'}
+                    </label>
+                    <div className="relative mt-1">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="search"
+                        value={driverSearch}
+                        onChange={(e) => setDriverSearch(e.target.value)}
+                        placeholder={isRtl ? 'ابحث بالاسم أو رقم الإقامة...' : 'Search by name or Iqama...'}
+                        className="mb-1.5 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs font-semibold"
+                      />
+                    </div>
+                    <select
+                      value={driverId}
+                      onChange={(e) => handleDriverChange(e.target.value)}
+                      className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                    >
+                      <option value="">{isRtl ? '-- اختر السائق --' : '-- Select Driver --'}</option>
+                      {filteredDrivers.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.fullNameEn} {d.identityNumber ? `(${d.identityNumber})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isRtl ? 'المركبة المعينة (يمكن التبديل)' : 'Assigned Vehicle (Switchable)'}
+                    </label>
+                    <select
+                      value={vehicleId}
+                      onChange={(e) => setVehicleId(e.target.value)}
+                      className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                    >
+                      <option value="">{isRtl ? '-- اختر المركبة --' : '-- Select Vehicle --'}</option>
+                      {vehicles.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.plateNumberEn} — {v.vehicleModel || 'Hyundai Staria'}
+                          {v.seatCapacity ? ` (${v.seatCapacity} seats)` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {selectedDriver && (
+                  <div className="flex flex-wrap gap-2 rounded-xl border border-saudi-green/30 bg-saudi-green-light/50 px-3 py-2 text-xs font-bold text-slate-700">
+                    <span>{selectedDriver.fullNameEn}</span>
+                    <span>•</span>
+                    <span>Iqama: {selectedDriver.identityNumber ?? '-'}</span>
+                    <span>•</span>
+                    <span>Mobile: {selectedDriver.mobileNumber ?? '-'}</span>
+                    {selectedVehicle && (
+                      <>
+                        <span>•</span>
+                        <span>Plate: {selectedVehicle.plateNumberEn}</span>
+                        {selectedVehicle.operatingCardNumber && (
+                          <>
+                            <span>•</span>
+                            <span>Op Card: {selectedVehicle.operatingCardNumber}</span>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Route Card (Preset | Custom) */}
+              <div className="rounded-2xl border border-slate-200 bg-surface-muted/40 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-saudi-green-dark">
+                    <MapPin className="h-4 w-4" />
+                    <span>{isRtl ? 'مسار الرحلة (من → إلى)' : 'Trip Route (Origin → Destination)'}</span>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-extrabold">
+                    <button
+                      type="button"
+                      onClick={() => setRouteMode('PRESET')}
+                      className={`rounded-md px-3 py-1 ${
+                        routeMode === 'PRESET' ? 'bg-saudi-green text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      {isRtl ? 'مسار جاهز' : 'Preset Route'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRouteMode('CUSTOM')}
+                      className={`rounded-md px-3 py-1 ${
+                        routeMode === 'CUSTOM' ? 'bg-saudi-green text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      {isRtl ? 'مسار مخصص' : 'Custom Route'}
+                    </button>
+                  </div>
+                </div>
+
+                {routeMode === 'PRESET' ? (
+                  <select
+                    value={selectedCorridorId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '__CUSTOM__') {
+                        setRouteMode('CUSTOM');
+                        setSelectedCorridorId('');
+                        return;
+                      }
+                      setSelectedCorridorId(val);
+                      const c = UMRAH_STANDARD_CORRIDORS.find((x) => x.id === val);
+                      if (c) {
+                        setOriginCity(c.originCity);
+                        setDestinationCity(c.destinationCity);
+                      }
+                    }}
+                    className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                  >
+                    <option value="">
+                      {`${originCity} → ${destinationCity}`}
+                    </option>
+                    {UMRAH_STANDARD_CORRIDORS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.originCity} → {c.destinationCity}
+                      </option>
+                    ))}
+                    <option value="__CUSTOM__">
+                      {isRtl ? 'أخرى (إدخال موقع مخصص)...' : 'Other (Enter Custom Location)...'}
+                    </option>
+                  </select>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <input
+                        type="text"
+                        value={originCity}
+                        onChange={(e) => setOriginCity(e.target.value)}
+                        placeholder={isRtl ? 'نقطة الانطلاق (من)' : 'Origin City / Pickup Point'}
+                        className="min-h-[46px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                      />
+                      <input
+                        type="text"
+                        value={destinationCity}
+                        onChange={(e) => setDestinationCity(e.target.value)}
+                        placeholder={isRtl ? 'نقطة الوصول (إلى)' : 'Destination City / Dropoff Point'}
+                        className="min-h-[46px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-500">
+                        {isRtl ? 'تعبئة سريعة:' : 'Quick Hubs:'}
+                      </span>
+                      {QUICK_HUB_CHIPS.map((hub) => (
+                        <button
+                          key={hub}
+                          type="button"
+                          onClick={() => {
+                            if (!originCity.trim() || originCity === destinationCity) {
+                              setOriginCity(hub);
+                            } else {
+                              setDestinationCity(hub);
+                            }
+                          }}
+                          className="rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-700 hover:border-saudi-green hover:text-saudi-green"
+                        >
+                          {hub}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid gap-3 md:grid-cols-4">
+                  <input
+                    type="date"
+                    value={tripDate}
+                    onChange={(e) => setTripDate(e.target.value)}
+                    className="min-h-[44px] rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                  />
+                  <input
+                    type="time"
+                    value={tripTime}
+                    onChange={(e) => setTripTime(e.target.value)}
+                    className="min-h-[44px] rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder={isRtl ? 'اسم العميل / المجموعة (اختياري)' : 'Customer / Group (Optional)'}
+                    className="min-h-[44px] rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder={isRtl ? 'ملاحظات (اختياري)' : 'Notes (Optional)'}
+                    className="min-h-[44px] rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-saudi-green px-6 text-sm font-extrabold text-white"
+                >
+                  <span>{isRtl ? 'التالي: الركاب والاستخراج' : 'Next: Passengers & OCR'}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void submitManifest(true)}
-              className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-saudi-green px-6 text-sm font-black text-white"
-            >
-              <FileText className="h-5 w-5" />
-              <span>
-                {submitting
-                  ? isRtl
-                    ? 'جاري إنشاء الكشف...'
-                    : 'Generating Kashaf...'
-                  : isRtl
-                    ? `إنشاء وتحميل كشف PDF (${parsedPassengers.length} راكب)`
-                    : `Create & Download Kashaf PDF (${parsedPassengers.length})`}
-              </span>
-            </button>
+          {/* STEP 2: PASSENGERS & OCR UPLOAD */}
+          {step === 2 && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-dashed border-saudi-green/50 bg-saudi-green-light/30 p-4">
+                <div>
+                  <p className="text-sm font-extrabold text-slate-deep">
+                    {isRtl
+                      ? 'رفع الجوازات / التأشيرات / PDF / CSV / رسالة صوتية'
+                      : 'Upload Passports, Visas, PDFs, CSV/TXT, or Voice Notes'}
+                  </p>
+                  <p className="text-xs font-semibold text-slate-600">
+                    {extractProgress ??
+                      (isRtl
+                        ? 'استخراج تلقائي سريع حتى ٤٥ راكب مع تصنيف نوع التأشيرة'
+                        : 'Fast batch OCR up to 45 passengers with automatic 4-tier visa classification')}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl bg-saudi-green px-4 text-xs font-extrabold text-white">
+                    <Upload className="h-4 w-4" />
+                    <span>
+                      {extracting
+                        ? isRtl
+                          ? 'جاري الاستخراج...'
+                          : 'Extracting...'
+                        : isRtl
+                          ? 'اختيار ملفات'
+                          : 'Select Files'}
+                    </span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*,application/pdf,.csv,.txt,audio/*"
+                      onChange={(e) => void handleFileUpload(e)}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={addEmptyPassenger}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-3 text-xs font-extrabold text-slate-700"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{isRtl ? 'إضافة راكب' : 'Add Row'}</span>
+                  </button>
+                </div>
+              </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl border-2 border-saudi-green bg-white px-6 text-sm font-black text-saudi-green"
-            >
-              <Send className="h-5 w-5" />
-              <span>
-                {submitting
-                  ? isRtl
-                    ? 'جاري الإرسال...'
-                    : 'Dispatching...'
-                  : isRtl
-                    ? `إرسال الرحلة للسائق فقط`
-                    : `Dispatch Trip Only`}
-              </span>
-            </button>
-          </div>
-        </form>
+              {/* Editable Passenger Cards */}
+              {passengers.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 bg-surface-muted p-6 text-center text-xs font-bold text-slate-500">
+                  <Users className="mx-auto mb-2 h-6 w-6 text-slate-400" />
+                  {isRtl
+                    ? 'لم تتم إضافة ركاب بعد — ارفع صور الجوازات أو أضف راكباً يدوياً.'
+                    : 'No passengers yet — upload passport/visa images or click Add Row.'}
+                </div>
+              ) : (
+                <div className="max-h-[340px] space-y-2 overflow-y-auto pr-1">
+                  {passengers.map((p, idx) => (
+                    <div
+                      key={idx}
+                      className="grid gap-2 rounded-xl border border-slate-200 bg-white p-2.5 sm:grid-cols-[28px_1.5fr_1fr_1fr_1fr_36px] sm:items-center"
+                    >
+                      <span className="text-center text-xs font-black text-slate-400">
+                        {idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={p.fullName}
+                        onChange={(e) => updatePassenger(idx, 'fullName', e.target.value)}
+                        placeholder="Full Name"
+                        className="min-h-[38px] rounded-lg border border-slate-300 px-2.5 text-xs font-bold"
+                      />
+                      <input
+                        type="text"
+                        value={p.passportNo}
+                        onChange={(e) => updatePassenger(idx, 'passportNo', e.target.value)}
+                        placeholder="Passport No"
+                        className="min-h-[38px] rounded-lg border border-slate-300 px-2.5 text-xs font-bold"
+                      />
+                      <input
+                        type="text"
+                        value={p.nationality}
+                        onChange={(e) => updatePassenger(idx, 'nationality', e.target.value)}
+                        placeholder="Nationality"
+                        className="min-h-[38px] rounded-lg border border-slate-300 px-2.5 text-xs font-bold"
+                      />
+                      <input
+                        type="text"
+                        value={p.visaType}
+                        onChange={(e) => updatePassenger(idx, 'visaType', e.target.value)}
+                        placeholder="Visa Type"
+                        className="min-h-[38px] rounded-lg border border-slate-300 px-2.5 text-xs font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removePassenger(idx)}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg text-red-600 hover:bg-red-50"
+                        aria-label="Remove passenger"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-extrabold text-slate-700"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>{isRtl ? 'السابق' : 'Back'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-xl bg-saudi-green px-6 text-sm font-extrabold text-white"
+                >
+                  <span>{isRtl ? 'التالي: المراجعة وإصدار PDF' : 'Next: Review & PDF'}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: REVIEW & GENERATE PDF */}
+          {step === 3 && (
+            <div className="space-y-4">
+              <div className="grid gap-3 rounded-2xl border border-slate-200 bg-surface-muted/50 p-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <p className="font-bold text-slate-500">{isRtl ? 'السائق' : 'Driver'}</p>
+                  <p className="mt-0.5 font-extrabold text-slate-deep">
+                    {selectedDriver?.fullNameEn ?? (isRtl ? 'غير محدد' : 'Not selected')}
+                  </p>
+                  <p className="text-slate-600">
+                    Iqama: {selectedDriver?.identityNumber ?? '-'} • {selectedDriver?.mobileNumber ?? '-'}
+                  </p>
+                </div>
+                <div>
+                  <p className="font-bold text-slate-500">{isRtl ? 'المركبة' : 'Vehicle'}</p>
+                  <p className="mt-0.5 font-extrabold text-slate-deep">
+                    {selectedVehicle?.plateNumberEn ?? (isRtl ? 'غير محددة' : 'Not selected')}
+                  </p>
+                  <p className="text-slate-600">
+                    {selectedVehicle?.vehicleModel ?? 'Hyundai Staria'} • Op Card:{' '}
+                    {selectedVehicle?.operatingCardNumber ?? '-'}
+                  </p>
+                </div>
+                <div>
+                  <p className="font-bold text-slate-500">{isRtl ? 'المسار والركاب' : 'Route & Passengers'}</p>
+                  <p className="mt-0.5 font-extrabold text-slate-deep">
+                    {originCity} → {destinationCity}
+                  </p>
+                  <p className="text-slate-600">
+                    {tripDate} {tripTime} • {effectiveCustomerName} • {passengers.length} pax
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void submitManifest(true)}
+                  className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-saudi-green px-6 text-sm font-black text-white"
+                >
+                  <FileText className="h-5 w-5" />
+                  <span>
+                    {submitting
+                      ? isRtl
+                        ? 'جاري إنشاء الكشف...'
+                        : 'Generating Kashaf...'
+                      : isRtl
+                        ? `إنشاء وتحميل كشف PDF (${passengers.length} راكب)`
+                        : `Create & Download Kashaf PDF (${passengers.length})`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void submitManifest(false)}
+                  className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl border-2 border-saudi-green bg-white px-6 text-sm font-black text-saudi-green"
+                >
+                  <Send className="h-5 w-5" />
+                  <span>
+                    {submitting
+                      ? isRtl
+                        ? 'جاري الإرسال...'
+                        : 'Dispatching...'
+                      : isRtl
+                        ? 'إرسال الرحلة للسائق فقط'
+                        : 'Dispatch to Driver Only'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="flex justify-start">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-extrabold text-slate-700"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>{isRtl ? 'العودة للركاب' : 'Back to Passengers'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
     </section>
   );
