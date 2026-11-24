@@ -68,12 +68,11 @@ export interface AdminDispatchCardProps {
 }
 
 const QUICK_HUB_CHIPS = [
-  'Jeddah - KAIA Airport',
-  'Makkah - Haram & Hotels',
-  'Madinah - Prophet Mosque & Hotels',
-  'Taif - Miqat Qarn Al-Manazil',
-  'Riyadh',
-  'Yanbu',
+  'Jeddah Airport (KAIA)',
+  'Makkah Hotels',
+  'Madinah Hotels',
+  'Madinah Airport',
+  'Jeddah City',
 ] as const;
 
 function getAuthHeaders(): Record<string, string> {
@@ -103,8 +102,8 @@ export function AdminDispatchCard({
 
   const [routeMode, setRouteMode] = React.useState<'PRESET' | 'CUSTOM'>('PRESET');
   const [selectedCorridorId, setSelectedCorridorId] = React.useState('');
-  const [originCity, setOriginCity] = React.useState('Jeddah - KAIA Airport');
-  const [destinationCity, setDestinationCity] = React.useState('Makkah - Haram & Hotels');
+  const [originCity, setOriginCity] = React.useState('Jeddah Airport (KAIA)');
+  const [destinationCity, setDestinationCity] = React.useState('Makkah Hotels');
   const [tripDate, setTripDate] = React.useState(() => new Date().toISOString().slice(0, 10));
   const [tripTime, setTripTime] = React.useState(() => new Date().toTimeString().slice(0, 5));
   const [customerName, setCustomerName] = React.useState('');
