@@ -43,9 +43,9 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     sequenceNumber: '1000267002',
     identityNumber: '2594266401',
     driverCardNumber: '2594266401',
-    operatingCardNumber: null,
+    operatingCardNumber: '240743320',
     licenseNumber: 'DL-FT-0002',
-    mobileNumber: '+966500000002',
+    mobileNumber: '0567429627',
     email: 'driver2@ftinternational.sa',
   },
   {
@@ -90,7 +90,7 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     driverCardNumber: '2550780056',
     operatingCardNumber: null,
     licenseNumber: 'DL-FT-0005',
-    mobileNumber: '+966500000005',
+    mobileNumber: '0531216225',
     email: 'driver5@ftinternational.sa',
   },
 ];
@@ -166,7 +166,7 @@ export async function bootstrapOperatorAccount(): Promise<void> {
     })
     .onConflictDoNothing();
 
-  // Idempotently seed the 5 Hyundai Staria fleet vehicles & PIN-enabled drivers
+  // Idempotently upsert the 5 Hyundai Staria fleet vehicles & drivers
   for (const item of FLEET_SEED_DRIVERS) {
     await db
       .insert(vehicles)
@@ -183,7 +183,17 @@ export async function bootstrapOperatorAccount(): Promise<void> {
         sequenceNumber: item.sequenceNumber,
         status: 'ACTIVE',
       })
-      .onConflictDoNothing();
+      .onConflictDoUpdate({
+        target: vehicles.chassisNumber,
+        set: {
+          plateNumberEn: item.plateEn,
+          plateNumberAr: item.plateAr,
+          vehicleModel: 'Hyundai Staria',
+          operatingCardNumber: item.operatingCardNumber ?? null,
+          sequenceNumber: item.sequenceNumber,
+          status: 'ACTIVE',
+        },
+      });
 
     const [vehicle] = await db
       .select({ id: vehicles.id })
@@ -210,7 +220,19 @@ export async function bootstrapOperatorAccount(): Promise<void> {
         assignedVehicleId: vehicle?.id ?? null,
         trackingStatus: 'OFFLINE',
       })
-      .onConflictDoNothing();
+      .onConflictDoUpdate({
+        target: drivers.identityNumber,
+        set: {
+          fullNameEn: item.fullNameEn,
+          fullNameAr: item.fullNameAr,
+          mobileNumber: item.mobileNumber,
+          licenseNumber: item.licenseNumber,
+          driverPin: item.pin,
+          driverCardNumber: item.driverCardNumber ?? null,
+          operatingCardNumber: item.operatingCardNumber ?? null,
+          assignedVehicleId: vehicle?.id ?? null,
+        },
+      });
 
     const [driver] = await db
       .select({ id: drivers.id })
@@ -227,10 +249,17 @@ export async function bootstrapOperatorAccount(): Promise<void> {
           email: item.email,
           mobileNumber: item.mobileNumber,
           role: 'DRIVER',
-          passwordHash: hashPassword(`FTDriver${item.pin}!`),
+          passwordHash: hashPassword(`FTDriver${item.pin ?? '0'}!`),
           isActive: true,
         })
-        .onConflictDoNothing();
+        .onConflictDoUpdate({
+          target: appUsers.email,
+          set: {
+            driverId: driver.id,
+            mobileNumber: item.mobileNumber,
+            isActive: true,
+          },
+        });
     }
   }
 
