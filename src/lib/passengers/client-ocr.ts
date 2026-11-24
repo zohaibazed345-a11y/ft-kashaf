@@ -252,7 +252,7 @@ export async function extractPassengersFromFile(
       body: formData,
       signal:
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(12000)
+          ? AbortSignal.timeout(22000)
           : undefined,
     });
 
@@ -407,8 +407,8 @@ function buildFallbackPassengerFromFile(file: File, index: number): ExtractedPas
   return {
     fullName: isGenericCameraName ? `Passenger ${index + 1}` : rawBase.slice(0, 60),
     passportNo: '-',
-    nationality: 'Pakistan',
-    visaType: 'UMRAH',
+    nationality: '-',
+    visaType: '-',
   };
 }
 
@@ -433,6 +433,7 @@ export async function extractPassengersFromFiles(
   const mergedTrip: ExtractedTripMetadata = {};
   const methods: string[] = [];
   let lastDiagnostic: string | undefined;
+  let realExtractedCount = 0;
   let hitCap = false;
 
   const CONCURRENCY = Math.min(4, Math.max(1, files.length));
@@ -460,8 +461,17 @@ export async function extractPassengersFromFiles(
       try {
         const res = await extractPassengersFromFile(file);
         if (res.method) methods.push(res.method);
-        if (res.diagnostic) lastDiagnostic = res.diagnostic;
+        const fileDiag = res.diagnostic ?? res.error;
+        if (fileDiag) {
+          lastDiagnostic = `${file.name}: ${fileDiag}`;
+          if (res.passengers.length === 0) {
+            console.warn(`[passenger-extract] ${file.name}:`, fileDiag);
+          }
+        }
 
+        if (res.passengers.length > 0) {
+          realExtractedCount += res.passengers.length;
+        }
         const filePassengers =
           res.passengers.length > 0
             ? res.passengers
@@ -526,7 +536,7 @@ export async function extractPassengersFromFiles(
     method: methods[0] ?? 'multi_file_pool',
     diagnostic: hitCap
       ? 'Max 45 passengers per manifest reached'
-      : merged.length > existingPassengers.length
+      : realExtractedCount > 0
         ? undefined
         : lastDiagnostic,
   };

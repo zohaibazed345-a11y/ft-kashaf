@@ -928,9 +928,18 @@ export async function POST(request: Request) {
         { status: err.statusCode }
       );
     }
-    return NextResponse.json(
-      { error: 'Failed to extract passengers from file' },
-      { status: 500 }
-    );
+    const errMsg = err instanceof Error ? err.message : 'Unexpected extraction error';
+    return NextResponse.json({
+      ok: true,
+      passengers: [],
+      extractedTrip: {},
+      method: 'server_error_fallback',
+      needsClientOcr: true,
+      diagnostic: `Server extraction fallback: ${errMsg}`,
+      debug: {
+        method: 'server_error_fallback',
+        error: errMsg,
+      },
+    });
   }
 }
