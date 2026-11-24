@@ -63,6 +63,15 @@ function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+const QUICK_HUB_CHIPS = [
+  'Jeddah - KAIA Airport',
+  'Makkah - Haram & Hotels',
+  'Madinah - Prophet Mosque & Hotels',
+  'Taif - Miqat Qarn Al-Manazil',
+  'Riyadh',
+  'Yanbu',
+] as const;
+
 export function AdminDispatchCard({
   onDispatched,
   initialDriverId,
@@ -77,8 +86,10 @@ export function AdminDispatchCard({
   const [driverId, setDriverId] = React.useState(initialDriverId ?? '');
   const [vehicleId, setVehicleId] = React.useState('');
   const [customerName, setCustomerName] = React.useState('');
-  const [originCity, setOriginCity] = React.useState('Jeddah — KAIA Airport');
-  const [destinationCity, setDestinationCity] = React.useState('Makkah — Haram & Hotels');
+  const [routeMode, setRouteMode] = React.useState<'PRESET' | 'CUSTOM'>('PRESET');
+  const [selectedCorridorId, setSelectedCorridorId] = React.useState('');
+  const [originCity, setOriginCity] = React.useState('Jeddah - KAIA Airport');
+  const [destinationCity, setDestinationCity] = React.useState('Makkah - Haram & Hotels');
   const [tripDate, setTripDate] = React.useState(() => new Date().toISOString().slice(0, 10));
   const [tripTime, setTripTime] = React.useState(() => new Date().toTimeString().slice(0, 5));
   const [notes, setNotes] = React.useState('');
@@ -184,8 +195,20 @@ export function AdminDispatchCard({
     if (res.extractedTrip.customerName && !customerName) {
       setCustomerName(res.extractedTrip.customerName);
     }
-    if (res.extractedTrip.originCity) setOriginCity(res.extractedTrip.originCity);
-    if (res.extractedTrip.destinationCity) setDestinationCity(res.extractedTrip.destinationCity);
+    if (res.extractedTrip.originCity) {
+      setOriginCity(res.extractedTrip.originCity);
+      const isPreset = UMRAH_STANDARD_CORRIDORS.some(
+        (c) => c.originCity.toLowerCase() === res.extractedTrip.originCity?.toLowerCase()
+      );
+      if (!isPreset) setRouteMode('CUSTOM');
+    }
+    if (res.extractedTrip.destinationCity) {
+      setDestinationCity(res.extractedTrip.destinationCity);
+      const isPreset = UMRAH_STANDARD_CORRIDORS.some(
+        (c) => c.destinationCity.toLowerCase() === res.extractedTrip.destinationCity?.toLowerCase()
+      );
+      if (!isPreset) setRouteMode('CUSTOM');
+    }
     if (res.extractedTrip.tripDate) setTripDate(res.extractedTrip.tripDate);
     if (res.extractedTrip.tripTime) setTripTime(res.extractedTrip.tripTime);
     e.target.value = '';
@@ -195,11 +218,11 @@ export function AdminDispatchCard({
     setError(null);
     setMessage(null);
 
-    if (!driverId || !vehicleId || !customerName.trim()) {
+    if (!driverId || !vehicleId || !customerName.trim() || !originCity.trim() || !destinationCity.trim()) {
       setError(
         isRtl
-          ? 'يرجى اختيار السائق والمركبة وإدخال اسم العميل.'
-          : 'Please select a Driver, Vehicle, and Customer / Group Name.'
+          ? 'يرجى اختيار السائق والمركبة وإدخال اسم العميل ونقطة الانطلاق والوصول.'
+          : 'Please select a Driver, Vehicle, Customer / Group Name, Origin, and Destination.'
       );
       return;
     }
@@ -410,24 +433,133 @@ export function AdminDispatchCard({
             </div>
           </div>
 
-          <div className="grid gap-3 md:grid-cols-4">
-            <select
-              onChange={(e) => {
-                const c = UMRAH_STANDARD_CORRIDORS.find((x) => x.id === e.target.value);
-                if (c) {
-                  setOriginCity(c.originCity);
-                  setDestinationCity(c.destinationCity);
-                }
-              }}
-              className="min-h-[48px] rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
-            >
-              <option value="">{isRtl ? 'مسار سريع...' : 'Quick Umrah Route...'}</option>
-              {UMRAH_STANDARD_CORRIDORS.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.originCity} → {c.destinationCity}
+          {/* Preset vs Custom Route Selector */}
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-surface-muted/50 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-slate-700">
+                {isRtl ? 'مسار الرحلة (من → إلى)' : 'Trip Route (Origin → Destination)'}
+              </span>
+              <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-extrabold">
+                <button
+                  type="button"
+                  onClick={() => setRouteMode('PRESET')}
+                  className={`rounded-md px-3 py-1 transition-colors ${
+                    routeMode === 'PRESET'
+                      ? 'bg-saudi-green text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {isRtl ? 'مسار جاهز' : 'Preset Route'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRouteMode('CUSTOM')}
+                  className={`rounded-md px-3 py-1 transition-colors ${
+                    routeMode === 'CUSTOM'
+                      ? 'bg-saudi-green text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {isRtl ? 'مسار مخصص' : 'Custom Route'}
+                </button>
+              </div>
+            </div>
+
+            {routeMode === 'PRESET' ? (
+              <select
+                value={selectedCorridorId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__CUSTOM__') {
+                    setRouteMode('CUSTOM');
+                    setSelectedCorridorId('');
+                    return;
+                  }
+                  setSelectedCorridorId(val);
+                  const c = UMRAH_STANDARD_CORRIDORS.find((x) => x.id === val);
+                  if (c) {
+                    setOriginCity(c.originCity);
+                    setDestinationCity(c.destinationCity);
+                  }
+                }}
+                className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+              >
+                <option value="">
+                  {isRtl
+                    ? `${originCity} → ${destinationCity} (اختر مساراً آخر...)`
+                    : `${originCity} → ${destinationCity} (Select preset corridor...)`}
                 </option>
-              ))}
-            </select>
+                {UMRAH_STANDARD_CORRIDORS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.originCity} → {c.destinationCity}
+                  </option>
+                ))}
+                <option value="__CUSTOM__">
+                  {isRtl ? 'أخرى (إدخال موقع مخصص)...' : 'Other (Enter Custom Location)...'}
+                </option>
+              </select>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600">
+                      {isRtl ? 'نقطة الانطلاق (من)' : 'Origin City / Pickup Point (From)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={originCity}
+                      onChange={(e) => setOriginCity(e.target.value)}
+                      placeholder={
+                        isRtl
+                          ? 'مثال: مطار جدة الصالة ١ أو فندق مكة'
+                          : 'e.g. Jeddah Airport T-1, Makkah Hotel, Taif Miqat'
+                      }
+                      className="mt-1 min-h-[44px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600">
+                      {isRtl ? 'نقطة الوصول (إلى)' : 'Destination City / Dropoff Point (To)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={destinationCity}
+                      onChange={(e) => setDestinationCity(e.target.value)}
+                      placeholder={
+                        isRtl
+                          ? 'مثال: محطة قطار المدينة أو فندق الحرم'
+                          : 'e.g. Madinah Train Station, Makkah Haram Hotel'
+                      }
+                      className="mt-1 min-h-[44px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {isRtl ? 'تعبئة سريعة:' : 'Quick Hubs:'}
+                  </span>
+                  {QUICK_HUB_CHIPS.map((hub) => (
+                    <button
+                      key={hub}
+                      type="button"
+                      onClick={() => {
+                        if (!originCity.trim() || originCity === destinationCity) {
+                          setOriginCity(hub);
+                        } else {
+                          setDestinationCity(hub);
+                        }
+                      }}
+                      className="rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-700 hover:border-saudi-green hover:text-saudi-green"
+                    >
+                      {hub}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-3">
             <input
               type="date"
               value={tripDate}
