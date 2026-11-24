@@ -9,6 +9,7 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
   fullNameAr: string;
   plateEn: string;
   plateAr: string;
+  seatCapacity?: number;
   chassisNumber: string;
   sequenceNumber: string;
   identityNumber: string;
@@ -92,6 +93,22 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     licenseNumber: 'DL-FT-0005',
     mobileNumber: '0531216225',
     email: 'driver5@ftinternational.sa',
+  },
+  {
+    pin: '6',
+    fullNameEn: 'Zain Ul Abedin Muhammad Ahsan',
+    fullNameAr: 'زين العابدين محمد احسان',
+    plateEn: '7872-SXA',
+    plateAr: '٧٨٧٢ أ ص س',
+    seatCapacity: 11,
+    chassisNumber: 'KMHYA811BNU044110',
+    sequenceNumber: '116847120',
+    identityNumber: '2602169514',
+    driverCardNumber: '2602169514',
+    operatingCardNumber: null,
+    licenseNumber: 'DL-FT-0006',
+    mobileNumber: '0537617561',
+    email: 'driver6@ftinternational.sa',
   },
 ];
 
@@ -178,7 +195,7 @@ export async function bootstrapOperatorAccount(): Promise<void> {
         vehicleType: 'H1_VAN',
         vehicleModel: 'Hyundai Staria',
         operatingCardNumber: item.operatingCardNumber ?? null,
-        seatCapacity: 9,
+        seatCapacity: item.seatCapacity ?? 9,
         chassisNumber: item.chassisNumber,
         sequenceNumber: item.sequenceNumber,
         status: 'ACTIVE',
@@ -190,6 +207,7 @@ export async function bootstrapOperatorAccount(): Promise<void> {
           plateNumberAr: item.plateAr,
           vehicleModel: 'Hyundai Staria',
           operatingCardNumber: item.operatingCardNumber ?? null,
+          seatCapacity: item.seatCapacity ?? 9,
           sequenceNumber: item.sequenceNumber,
           status: 'ACTIVE',
         },
