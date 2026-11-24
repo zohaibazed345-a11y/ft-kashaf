@@ -362,15 +362,39 @@ export async function extractPassengersFromFile(
           })
         );
         const combinedPassengers: ExtractedPassenger[] = [];
+        const seenPdfPassports = new Set<string>();
         const combinedTrip: ExtractedTripMetadata = {};
-        for (const pr of pageResults as Array<{
-          passengers?: ExtractedPassenger[];
-          extractedTrip?: ExtractedTripMetadata;
-        }>) {
-          if (Array.isArray(pr.passengers)) {
-            combinedPassengers.push(...pr.passengers);
+        for (let pIdx = 0; pIdx < pageResults.length; pIdx++) {
+          const pr = pageResults[pIdx];
+          let pagePax = Array.isArray(pr?.passengers) ? pr.passengers : [];
+          if (
+            pagePax.length > 0 &&
+            pagePax.some((p) => clientNeedsFieldOcr(p)) &&
+            pageJpegs[pIdx]
+          ) {
+            try {
+              const worker = await getReusableTesseractWorker();
+              const ocrResult = await worker.recognize(pageJpegs[pIdx]);
+              const ocrText = ocrResult.data.text ?? '';
+              if (ocrText.trim().length > 0) {
+                const ocrRes = await parseOcrTextViaApi(ocrText);
+                if (ocrRes.passengers.length > 0) {
+                  pagePax = mergeClientVerifiedPassengers(pagePax, ocrRes.passengers);
+                }
+              }
+            } catch {
+              cachedTesseractWorker = null;
+            }
           }
-          if (pr.extractedTrip) {
+          for (const pax of pagePax) {
+            const key = (pax.passportNo || '').trim().toUpperCase();
+            if (key && key !== '-' && key.length >= 4) {
+              if (seenPdfPassports.has(key)) continue;
+              seenPdfPassports.add(key);
+            }
+            combinedPassengers.push(pax);
+          }
+          if (pr?.extractedTrip) {
             Object.assign(combinedTrip, pr.extractedTrip);
           }
         }

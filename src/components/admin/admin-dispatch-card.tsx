@@ -212,19 +212,23 @@ export function AdminDispatchCard({
       if (res.extractedTrip.customerName && !customerName) {
         setCustomerName(res.extractedTrip.customerName);
       }
-      if (res.extractedTrip.originCity) {
-        setOriginCity(res.extractedTrip.originCity);
-        const isPreset = UMRAH_STANDARD_CORRIDORS.some(
-          (c) => c.originCity.toLowerCase() === res.extractedTrip.originCity?.toLowerCase()
+      const nextOrigin = res.extractedTrip.originCity ?? originCity;
+      const nextDest = res.extractedTrip.destinationCity ?? destinationCity;
+      if (res.extractedTrip.originCity || res.extractedTrip.destinationCity) {
+        if (res.extractedTrip.originCity) setOriginCity(res.extractedTrip.originCity);
+        if (res.extractedTrip.destinationCity) setDestinationCity(res.extractedTrip.destinationCity);
+        const matchedCorridor = UMRAH_STANDARD_CORRIDORS.find(
+          (c) =>
+            c.originCity.toLowerCase() === nextOrigin.toLowerCase() &&
+            c.destinationCity.toLowerCase() === nextDest.toLowerCase()
         );
-        if (!isPreset) setRouteMode('CUSTOM');
-      }
-      if (res.extractedTrip.destinationCity) {
-        setDestinationCity(res.extractedTrip.destinationCity);
-        const isPreset = UMRAH_STANDARD_CORRIDORS.some(
-          (c) => c.destinationCity.toLowerCase() === res.extractedTrip.destinationCity?.toLowerCase()
-        );
-        if (!isPreset) setRouteMode('CUSTOM');
+        if (matchedCorridor) {
+          setSelectedCorridorId(matchedCorridor.id);
+          setRouteMode('PRESET');
+        } else {
+          setSelectedCorridorId('');
+          setRouteMode('CUSTOM');
+        }
       }
       if (res.extractedTrip.tripDate) setTripDate(res.extractedTrip.tripDate);
       if (res.extractedTrip.tripTime) setTripTime(res.extractedTrip.tripTime);
@@ -376,6 +380,8 @@ export function AdminDispatchCard({
       setCustomerName('');
       setPassengers([]);
       setNotes('');
+      setSelectedCorridorId('');
+      setRouteMode('PRESET');
       setStep(1);
       await onDispatched();
     } catch (err: unknown) {
