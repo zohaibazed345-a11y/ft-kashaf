@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, appUsers, companies, drivers, driverSessions, vehicles, type UserRole } from '@/db';
 import {
@@ -10,6 +10,14 @@ import {
 } from '@/lib/auth/session';
 
 const SESSION_COOKIE_NAME = 'ft_kashaf_session';
+
+function normalizeIqamaInput(raw: string): string {
+  return raw
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\s\-]+/g, '')
+    .trim();
+}
 
 const authRequestSchema = z.discriminatedUnion('action', [
   z.object({
@@ -371,11 +379,16 @@ export async function POST(request: Request) {
     }
 
     try {
-      const normalizedIqama = body.iqamaNumber.replace(/\s+/g, '').trim();
+      const normalizedIqama = normalizeIqamaInput(body.iqamaNumber);
       const [driverRecord] = await db
         .select()
         .from(drivers)
-        .where(eq(drivers.identityNumber, normalizedIqama))
+        .where(
+          or(
+            eq(drivers.identityNumber, normalizedIqama),
+            eq(drivers.driverCardNumber, normalizedIqama)
+          )
+        )
         .limit(1);
 
       if (!driverRecord) {
