@@ -1,7 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { AlertTriangle, Edit3, Plus, Search, Trash2, Users } from 'lucide-react';
+import Link from 'next/link';
+import { AlertTriangle, Edit3, FileText, Plus, Search, Trash2, Users } from 'lucide-react';
 import { AppHeader } from '@/components/layout/app-header';
 import { RoleGate } from '@/components/auth/role-gate';
 import {
@@ -305,7 +306,14 @@ export default function AdminDriversPage() {
                     </div>
                   </dl>
 
-                  <div className="mt-4 flex gap-2 border-t border-slate-200 pt-3">
+                  <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-200 pt-3">
+                    <Link
+                      href={`/manifests?createKashaf=1&driverId=${encodeURIComponent(d.id)}`}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-saudi-green px-3 text-xs font-extrabold text-white hover:bg-saudi-green-dark"
+                    >
+                      <FileText className="h-4 w-4" />
+                      <span>{isRtl ? 'إنشاء كشف' : 'Create Kashaf'}</span>
+                    </Link>
                     <Button
                       type="button"
                       variant="outline"

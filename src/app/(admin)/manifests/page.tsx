@@ -102,6 +102,19 @@ export default function AdminManifestsPage() {
     Record<string, 'VERIFIED' | 'UNVERIFIED'>
   >({});
   const [error, setError] = React.useState<string | null>(null);
+  const [initialDriverId, setInitialDriverId] = React.useState<string | null>(null);
+  const [defaultCreateOpen, setDefaultCreateOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const dId = params.get('driverId');
+    const createFlag = params.get('createKashaf');
+    if (dId) setInitialDriverId(dId);
+    if (createFlag === '1' || createFlag === 'true' || dId) {
+      setDefaultCreateOpen(true);
+    }
+  }, []);
 
   const loadManifests = React.useCallback(async () => {
     setError(null);
@@ -252,8 +265,12 @@ export default function AdminManifestsPage() {
             </div>
           )}
 
-          {/* Admin Dispatch & Bulk Passenger Upload */}
-          <AdminDispatchCard onDispatched={loadManifests} />
+          {/* Admin Create Kashaf & Bulk Passenger Upload */}
+          <AdminDispatchCard
+            onDispatched={loadManifests}
+            initialDriverId={initialDriverId}
+            defaultOpen={defaultCreateOpen}
+          />
 
           {/* Filters */}
           <div className="grid gap-3 md:grid-cols-3">

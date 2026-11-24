@@ -1,17 +1,27 @@
 'use client';
 
 import * as React from 'react';
-import { CheckCircle2, Send, Upload, Users } from 'lucide-react';
+import { CheckCircle2, FileText, Search, Send, Upload, Users } from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { loadOfflineAuthSession } from '@/lib/offline/auth-session';
 import { parsePassengersBulkText } from '@/components/driver/passengers-drawer';
 import { UMRAH_STANDARD_CORRIDORS } from '@/lib/compliance/ksa-corridors';
 import { extractPassengersFromFiles } from '@/lib/passengers/client-ocr';
+import { generateKashafPdfBlob } from '@/lib/pdf/kashaf-pdf';
+import { saveKashafPdfLocally } from '@/lib/native/file-share-bridge';
 
 interface DriverOption {
   id: string;
   fullNameEn: string;
   fullNameAr: string;
+  identityType?: string;
+  identityNumber?: string;
+  nationality?: string;
+  mobileNumber?: string;
+  licenseNumber?: string;
+  licenseExpiryDate?: string;
+  driverCardNumber?: string | null;
+  operatingCardNumber?: string | null;
   driverPin?: string | null;
   assignedVehicleId?: string | null;
 }
@@ -19,11 +29,29 @@ interface DriverOption {
 interface VehicleOption {
   id: string;
   plateNumberEn: string;
+  plateNumberAr?: string;
+  plateType?: string;
   vehicleModel?: string | null;
+  seatCapacity?: number;
+  operatingCardNumber?: string | null;
+  chassisNumber?: string;
+  sequenceNumber?: string;
+}
+
+interface CompanyOption {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  crNumber: string;
+  tgaLicenseNumber: string;
+  logoUrl?: string | null;
+  officeAddress?: string | null;
 }
 
 export interface AdminDispatchCardProps {
   onDispatched: () => Promise<void>;
+  initialDriverId?: string | null;
+  defaultOpen?: boolean;
 }
 
 function getAuthHeaders(): Record<string, string> {
@@ -35,12 +63,18 @@ function getAuthHeaders(): Record<string, string> {
   return headers;
 }
 
-export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
+export function AdminDispatchCard({
+  onDispatched,
+  initialDriverId,
+  defaultOpen = false,
+}: AdminDispatchCardProps) {
   const { isRtl } = useLanguage();
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(defaultOpen || Boolean(initialDriverId));
   const [drivers, setDrivers] = React.useState<DriverOption[]>([]);
   const [vehicles, setVehicles] = React.useState<VehicleOption[]>([]);
-  const [driverId, setDriverId] = React.useState('');
+  const [company, setCompany] = React.useState<CompanyOption | null>(null);
+  const [driverSearch, setDriverSearch] = React.useState('');
+  const [driverId, setDriverId] = React.useState(initialDriverId ?? '');
   const [vehicleId, setVehicleId] = React.useState('');
   const [customerName, setCustomerName] = React.useState('');
   const [originCity, setOriginCity] = React.useState('Jeddah — KAIA Airport');
@@ -54,18 +88,54 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
+    if (initialDriverId) {
+      setOpen(true);
+      setDriverId(initialDriverId);
+    }
+  }, [initialDriverId]);
+
+  React.useEffect(() => {
     if (!open) return;
     const headers = getAuthHeaders();
     void Promise.all([
       fetch('/api/v1/admin/drivers', { headers }).then((r) => r.json()),
       fetch('/api/v1/admin/vehicles', { headers }).then((r) => r.json()),
+      fetch('/api/v1/admin/company', { headers }).then((r) => r.json()).catch(() => ({})),
     ])
-      .then(([dRes, vRes]) => {
-        if (Array.isArray(dRes.drivers)) setDrivers(dRes.drivers);
-        if (Array.isArray(vRes.vehicles)) setVehicles(vRes.vehicles);
+      .then(([dRes, vRes, cRes]) => {
+        const loadedDrivers: DriverOption[] = Array.isArray(dRes.drivers) ? dRes.drivers : [];
+        const loadedVehicles: VehicleOption[] = Array.isArray(vRes.vehicles) ? vRes.vehicles : [];
+        setDrivers(loadedDrivers);
+        setVehicles(loadedVehicles);
+        if (cRes?.company) setCompany(cRes.company as CompanyOption);
+        if (initialDriverId) {
+          const pre = loadedDrivers.find((d) => d.id === initialDriverId);
+          if (pre?.assignedVehicleId) setVehicleId(pre.assignedVehicleId);
+        }
       })
       .catch(() => {});
-  }, [open]);
+  }, [open, initialDriverId]);
+
+  const filteredDrivers = React.useMemo(() => {
+    const q = driverSearch.trim().toLowerCase();
+    if (!q) return drivers;
+    return drivers.filter(
+      (d) =>
+        d.fullNameEn.toLowerCase().includes(q) ||
+        d.fullNameAr.toLowerCase().includes(q) ||
+        (d.identityNumber ?? '').toLowerCase().includes(q) ||
+        (d.mobileNumber ?? '').toLowerCase().includes(q)
+    );
+  }, [drivers, driverSearch]);
+
+  const selectedDriver = React.useMemo(
+    () => drivers.find((d) => d.id === driverId) ?? null,
+    [drivers, driverId]
+  );
+  const selectedVehicle = React.useMemo(
+    () => vehicles.find((v) => v.id === vehicleId) ?? null,
+    [vehicles, vehicleId]
+  );
 
   const parsedPassengers = React.useMemo(
     () => parsePassengersBulkText(bulkPassengers).slice(0, 45),
@@ -121,8 +191,7 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
     e.target.value = '';
   };
 
-  const handleDispatch = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitManifest = async (alsoDownloadPdf: boolean) => {
     setError(null);
     setMessage(null);
 
@@ -152,24 +221,100 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
           passengers: parsedPassengers,
         }),
       });
-      const data = (await res.json()) as { error?: string; manifest?: { manifestNumber: string } };
+      const data = (await res.json()) as {
+        error?: string;
+        manifest?: { manifestNumber: string; createdAt?: string; status?: string };
+      };
       if (!res.ok) {
         throw new Error(data.error ?? `HTTP ${res.status}`);
       }
+      const manifestNumber = data.manifest?.manifestNumber ?? `KSH-${Date.now()}`;
+
+      if (alsoDownloadPdf && selectedDriver && selectedVehicle) {
+        const generated = await generateKashafPdfBlob({
+          manifestNumber,
+          status: data.manifest?.status ?? 'ISSUED',
+          issuedAt: data.manifest?.createdAt ?? new Date().toISOString(),
+          company: company ?? {
+            id: 'company',
+            nameAr: 'شركة إف تي إنترناشونال للخدمات',
+            nameEn: 'FT International Services',
+            crNumber: '7054629014',
+            tgaLicenseNumber: '-',
+          },
+          driver: {
+            id: selectedDriver.id,
+            fullNameAr: selectedDriver.fullNameAr,
+            fullNameEn: selectedDriver.fullNameEn,
+            identityType: selectedDriver.identityType ?? 'IQAMA',
+            identityNumber: selectedDriver.identityNumber ?? '-',
+            nationality: selectedDriver.nationality ?? 'Pakistan',
+            licenseNumber: selectedDriver.licenseNumber ?? '-',
+            licenseExpiryDate: selectedDriver.licenseExpiryDate ?? '-',
+            mobileNumber: selectedDriver.mobileNumber ?? '-',
+            driverCardNumber: selectedDriver.driverCardNumber ?? selectedDriver.identityNumber ?? '-',
+          },
+          vehicle: {
+            id: selectedVehicle.id,
+            plateNumberAr: selectedVehicle.plateNumberAr ?? selectedVehicle.plateNumberEn,
+            plateNumberEn: selectedVehicle.plateNumberEn,
+            plateType: selectedVehicle.plateType ?? 'PUBLIC_TRANSPORT',
+            vehicleModel: selectedVehicle.vehicleModel ?? 'Hyundai Staria',
+            operatingCardNumber:
+              selectedVehicle.operatingCardNumber ?? selectedDriver.operatingCardNumber ?? '-',
+            chassisNumber: selectedVehicle.chassisNumber ?? '-',
+            sequenceNumber: selectedVehicle.sequenceNumber ?? '-',
+          },
+          route: {
+            originCity,
+            destinationCity,
+            borderCrossing: null,
+          },
+          cargo: {
+            descriptionAr: customerName.trim(),
+            descriptionEn: customerName.trim(),
+            totalWeightKg: '0',
+            sealNumber: null,
+          },
+          trip: {
+            tripDate,
+            tripTime,
+            customerName: customerName.trim(),
+            notes: notes.trim() || null,
+          },
+          passengers: parsedPassengers,
+          inspectionChecklist: null,
+        });
+
+        await saveKashafPdfLocally({
+          fileName: manifestNumber,
+          pdfBytes: generated.pdfBytes,
+        });
+      }
+
       setMessage(
-        isRtl
-          ? `تم إرسال الرحلة ${data.manifest?.manifestNumber ?? ''} إلى السائق (${parsedPassengers.length} راكب).`
-          : `Dispatched ${data.manifest?.manifestNumber ?? ''} to driver with ${parsedPassengers.length} passengers.`
+        alsoDownloadPdf
+          ? isRtl
+            ? `تم إنشاء وتحميل كشف ${manifestNumber} باسم ${selectedDriver?.fullNameEn ?? ''} (${parsedPassengers.length} راكب).`
+            : `Generated & downloaded Kashaf ${manifestNumber} for ${selectedDriver?.fullNameEn ?? ''} (${parsedPassengers.length} passengers).`
+          : isRtl
+            ? `تم إرسال الرحلة ${manifestNumber} إلى السائق (${parsedPassengers.length} راكب).`
+            : `Dispatched ${manifestNumber} to driver with ${parsedPassengers.length} passengers.`
       );
       setCustomerName('');
       setBulkPassengers('');
       setNotes('');
       await onDispatched();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to dispatch trip');
+      setError(err instanceof Error ? err.message : 'Failed to create Kashaf manifest');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleDispatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitManifest(false);
   };
 
   return (
@@ -207,18 +352,27 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
           <div className="grid gap-3 md:grid-cols-3">
             <div>
               <label className="block text-xs font-bold text-slate-700">
-                {isRtl ? 'السائق (PIN)' : 'Assign Driver (PIN)'}
+                {isRtl ? 'السائق (بحث بالاسم أو الإقامة)' : 'Select Driver (Search Name / Iqama)'}
               </label>
+              <div className="relative mt-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={driverSearch}
+                  onChange={(e) => setDriverSearch(e.target.value)}
+                  placeholder={isRtl ? 'ابحث بالاسم أو رقم الإقامة...' : 'Filter driver by name or Iqama...'}
+                  className="mb-1.5 min-h-[38px] w-full rounded-lg border border-slate-300 pl-9 pr-3 text-xs font-semibold"
+                />
+              </div>
               <select
                 value={driverId}
                 onChange={(e) => handleDriverChange(e.target.value)}
-                className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
+                className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 px-3 text-sm font-bold"
               >
                 <option value="">{isRtl ? '-- اختر السائق --' : '-- Select Driver --'}</option>
-                {drivers.map((d) => (
+                {filteredDrivers.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.driverPin ? `[PIN ${d.driverPin}] ` : ''}
-                    {d.fullNameEn}
+                    {d.fullNameEn} {d.identityNumber ? `(${d.identityNumber})` : ''}
                   </option>
                 ))}
               </select>
@@ -339,22 +493,66 @@ export function AdminDispatchCard({ onDispatched }: AdminDispatchCardProps) {
             </p>
           )}
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-saudi-green px-6 text-base font-black text-white"
-          >
-            <Send className="h-5 w-5" />
-            <span>
-              {submitting
-                ? isRtl
-                  ? 'جاري الإرسال...'
-                  : 'Dispatching...'
-                : isRtl
-                  ? `إرسال الرحلة للسائق (${parsedPassengers.length} راكب)`
-                  : `Dispatch Trip to Driver (${parsedPassengers.length} Passengers)`}
-            </span>
-          </button>
+          {selectedDriver && (
+            <div className="flex flex-wrap gap-2 rounded-xl border border-saudi-green/30 bg-saudi-green-light/40 px-3.5 py-2.5 text-xs font-bold text-slate-700">
+              <span>{selectedDriver.fullNameEn}</span>
+              <span>•</span>
+              <span>Iqama: {selectedDriver.identityNumber ?? '-'}</span>
+              <span>•</span>
+              <span>Mobile: {selectedDriver.mobileNumber ?? '-'}</span>
+              {selectedVehicle && (
+                <>
+                  <span>•</span>
+                  <span>
+                    Vehicle: {selectedVehicle.plateNumberEn} ({selectedVehicle.vehicleModel ?? 'Hyundai Staria'})
+                  </span>
+                  {selectedVehicle.operatingCardNumber && (
+                    <>
+                      <span>•</span>
+                      <span>Op Card: {selectedVehicle.operatingCardNumber}</span>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void submitManifest(true)}
+              className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl bg-saudi-green px-6 text-sm font-black text-white"
+            >
+              <FileText className="h-5 w-5" />
+              <span>
+                {submitting
+                  ? isRtl
+                    ? 'جاري إنشاء الكشف...'
+                    : 'Generating Kashaf...'
+                  : isRtl
+                    ? `إنشاء وتحميل كشف PDF (${parsedPassengers.length} راكب)`
+                    : `Create & Download Kashaf PDF (${parsedPassengers.length})`}
+              </span>
+            </button>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-xl border-2 border-saudi-green bg-white px-6 text-sm font-black text-saudi-green"
+            >
+              <Send className="h-5 w-5" />
+              <span>
+                {submitting
+                  ? isRtl
+                    ? 'جاري الإرسال...'
+                    : 'Dispatching...'
+                  : isRtl
+                    ? `إرسال الرحلة للسائق فقط`
+                    : `Dispatch Trip Only`}
+              </span>
+            </button>
+          </div>
         </form>
       )}
     </section>
