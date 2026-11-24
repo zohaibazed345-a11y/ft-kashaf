@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db, drivers, driverLocations, driverSessions } from '@/db';
+import { getSessionFromRequest } from '@/lib/auth/session';
+import { AuthError, assertRole, canAccessDriverResource } from '@/lib/auth/rbac';
 
 const heartbeatSchema = z.object({
   driverId: z.string().uuid(),
@@ -19,24 +21,34 @@ const heartbeatSchema = z.object({
 });
 
 export async function POST(request: Request) {
-  let rawBody: unknown;
   try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
-  }
+    const session = assertRole(getSessionFromRequest(request), [
+      'ADMIN',
+      'DRIVER',
+    ]);
 
-  const parsed = heartbeatSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: 'Validation failed', details: parsed.error.flatten() },
-      { status: 400 }
-    );
-  }
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+    }
 
-  const ping = parsed.data;
+    const parsed = heartbeatSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: 'Validation failed', details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
 
-  try {
+    const ping = parsed.data;
+    if (!canAccessDriverResource(session, ping.driverId)) {
+      return NextResponse.json(
+        { error: 'Forbidden: cannot submit telemetry for another driver' },
+        { status: 403 }
+      );
+    }
     // Verify active Admin-approved driver session (also enforces single-device lock)
     if (ping.driverSessionId) {
       const [sess] = await db
@@ -147,7 +159,13 @@ export async function POST(request: Request) {
       sessionStatus: 'ACTIVE',
       recordedAt: recordedDate.toISOString(),
     });
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return NextResponse.json(
+        { error: err.message },
+        { status: err.statusCode }
+      );
+    }
     return NextResponse.json(
       { error: 'Telemetry heartbeat failed' },
       { status: 500 }

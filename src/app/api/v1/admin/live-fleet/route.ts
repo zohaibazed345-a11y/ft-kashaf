@@ -126,7 +126,9 @@ export async function GET(request: Request) {
             ? 'OFF'
             : 'ON';
 
-      const locationState: 'ON' | 'OFF' = gpsState === 'ON' ? 'ON' : 'OFF';
+      const isExplicitlyOffline = d.trackingStatus === 'OFFLINE';
+      const locationState: 'ON' | 'OFF' =
+        !isExplicitlyOffline && gpsState !== 'ON' ? 'OFF' : 'ON';
       const lastSeenIso = d.lastSeenAt ? d.lastSeenAt.toISOString() : null;
       const lastLocationIso = d.lastLocationAt ? d.lastLocationAt.toISOString() : null;
       const locationOffSinceIso =
@@ -140,7 +142,7 @@ export async function GET(request: Request) {
       const signalDelayedSinceIso = isSignalDelayed ? lastSeenIso : null;
 
       const telemetryStatus: 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF' =
-        locationState === 'OFF'
+        !isExplicitlyOffline && locationState === 'OFF'
           ? 'LOCATION_OFF'
           : isSignalDelayed || d.lastSeenAt === null
             ? 'SIGNAL_DELAYED'
