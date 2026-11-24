@@ -196,14 +196,17 @@ function sanitizeAiResult(
         .trim()
         .toUpperCase();
       const isVisaDoc = docType === 'VISA';
+      const hasExplicitVisa = Boolean(normVisa && normVisa !== '-');
 
       let finalVisa = normVisa;
       if (isVisaDoc) {
-        finalVisa = normVisa || '-';
+        finalVisa = hasExplicitVisa ? normVisa : '-';
       } else if (normVisa === 'RESIDENT' || normVisa === 'TOURIST VISIT') {
         finalVisa = normVisa;
-      } else if (docType === 'PASSPORT' || !normVisa || normVisa === '-') {
+      } else if (docType === 'PASSPORT' || !hasExplicitVisa) {
         finalVisa = classifyPassportVisaType(normNat, rawContext);
+      } else {
+        finalVisa = normVisa;
       }
 
       return {
@@ -237,7 +240,8 @@ function sanitizeAiResult(
 async function tryGeminiExtraction(
   base64Data: string,
   mimeType: string,
-  promptText: string = AI_EXTRACTION_PROMPT
+  promptText: string = AI_EXTRACTION_PROMPT,
+  rawContext?: string
 ): Promise<{
   result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
   modelUsed?: string;
@@ -306,7 +310,7 @@ async function tryGeminiExtraction(
     }
 
     const parsedJson = parseJsonSafely(text);
-    const sanitized = sanitizeAiResult(parsedJson);
+    const sanitized = sanitizeAiResult(parsedJson, rawContext);
     if (sanitized.passengers.length === 0) {
       errors.push(`${model}: returned 200 with 0 passengers`);
     }
@@ -794,7 +798,8 @@ export async function POST(request: Request) {
               const geminiVerify = await tryGeminiExtraction(
                 base64Data,
                 mimeType,
-                REVERIFICATION_PROMPT
+                REVERIFICATION_PROMPT,
+                pdfText
               );
               if (geminiVerify.result && geminiVerify.result.passengers.length > 0) {
                 finalPassengers = mergeVerifiedPassengers(
