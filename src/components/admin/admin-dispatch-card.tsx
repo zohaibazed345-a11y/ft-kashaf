@@ -101,7 +101,7 @@ export function AdminDispatchCard({
   const [vehicleId, setVehicleId] = React.useState('');
 
   const [routeMode, setRouteMode] = React.useState<'PRESET' | 'CUSTOM'>('PRESET');
-  const [selectedCorridorId, setSelectedCorridorId] = React.useState('');
+  const [selectedCorridorId, setSelectedCorridorId] = React.useState('UMR-KAIA-MKH');
   const [originCity, setOriginCity] = React.useState('Jeddah Airport (KAIA)');
   const [destinationCity, setDestinationCity] = React.useState('Makkah Hotels');
   const [tripDate, setTripDate] = React.useState(() => new Date().toISOString().slice(0, 10));
@@ -279,6 +279,14 @@ export function AdminDispatchCard({
         visaType: p.visaType.trim() || 'UMRAH',
       }));
 
+    const activeCorridor = UMRAH_STANDARD_CORRIDORS.find(
+      (c) =>
+        c.id === selectedCorridorId ||
+        (c.originCity.toLowerCase() === originCity.trim().toLowerCase() &&
+          c.destinationCity.toLowerCase() === destinationCity.trim().toLowerCase())
+    );
+    const resolvedBorderCrossing = activeCorridor?.borderCrossing ?? null;
+
     setSubmitting(true);
     try {
       const res = await fetch('/api/v1/admin/manifests', {
@@ -290,6 +298,8 @@ export function AdminDispatchCard({
           customerName: effectiveCustomerName,
           originCity: originCity.trim(),
           destinationCity: destinationCity.trim(),
+          borderCrossing: resolvedBorderCrossing,
+          tripType: activeCorridor?.tripType,
           tripDate,
           tripTime,
           notes: notes.trim() || undefined,
@@ -344,7 +354,7 @@ export function AdminDispatchCard({
           route: {
             originCity: originCity.trim(),
             destinationCity: destinationCity.trim(),
-            borderCrossing: null,
+            borderCrossing: resolvedBorderCrossing,
           },
           cargo: {
             descriptionAr: effectiveCustomerName,

@@ -11,7 +11,10 @@ import {
 } from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
-import { generateKashafManifestNumber } from '@/lib/compliance/ksa-corridors';
+import {
+  UMRAH_STANDARD_CORRIDORS,
+  generateKashafManifestNumber,
+} from '@/lib/compliance/ksa-corridors';
 
 const dispatchTripSchema = z.object({
   driverId: z.string().uuid(),
@@ -19,6 +22,10 @@ const dispatchTripSchema = z.object({
   customerName: z.string().trim().min(2),
   originCity: z.string().trim().min(2),
   destinationCity: z.string().trim().min(2),
+  borderCrossing: z.string().trim().max(100).nullable().optional(),
+  tripType: z.string().trim().max(30).optional(),
+  operatingCardNumber: z.string().trim().max(80).nullable().optional(),
+  driverCardNumber: z.string().trim().max(80).nullable().optional(),
   tripDate: z.string().trim().optional(),
   tripTime: z.string().trim().optional(),
   notes: z.string().trim().optional(),
@@ -258,6 +265,46 @@ export async function POST(request: Request) {
     const now = new Date();
     const manifestNumber = generateKashafManifestNumber(now);
 
+    const [[driverRec], [vehicleRec]] = await Promise.all([
+      db
+        .select({
+          identityNumber: drivers.identityNumber,
+          driverCardNumber: drivers.driverCardNumber,
+          operatingCardNumber: drivers.operatingCardNumber,
+        })
+        .from(drivers)
+        .where(eq(drivers.id, data.driverId))
+        .limit(1),
+      db
+        .select({ operatingCardNumber: vehicles.operatingCardNumber })
+        .from(vehicles)
+        .where(eq(vehicles.id, data.vehicleId))
+        .limit(1),
+    ]);
+
+    const matchedCorridor = UMRAH_STANDARD_CORRIDORS.find(
+      (c) =>
+        c.originCity.toLowerCase() === data.originCity.toLowerCase() &&
+        c.destinationCity.toLowerCase() === data.destinationCity.toLowerCase()
+    );
+
+    const resolvedBorderCrossing =
+      data.borderCrossing !== undefined
+        ? data.borderCrossing
+        : matchedCorridor?.borderCrossing ?? null;
+    const resolvedTripType =
+      data.tripType || matchedCorridor?.tripType || 'AIRPORT_PICKUP';
+    const resolvedOperatingCard =
+      data.operatingCardNumber ??
+      vehicleRec?.operatingCardNumber ??
+      driverRec?.operatingCardNumber ??
+      null;
+    const resolvedDriverCard =
+      data.driverCardNumber ??
+      driverRec?.driverCardNumber ??
+      driverRec?.identityNumber ??
+      null;
+
     const [created] = await db
       .insert(manifests)
       .values({
@@ -267,7 +314,10 @@ export async function POST(request: Request) {
         vehicleId: data.vehicleId,
         originCity: data.originCity,
         destinationCity: data.destinationCity,
-        tripType: 'AIRPORT_PICKUP',
+        borderCrossing: resolvedBorderCrossing,
+        tripType: resolvedTripType,
+        operatingCardNumber: resolvedOperatingCard,
+        driverCardNumber: resolvedDriverCard,
         umrahGroupName: data.customerName,
         customerName: data.customerName,
         mutamerCount: data.passengers.length,

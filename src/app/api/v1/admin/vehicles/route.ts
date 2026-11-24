@@ -6,12 +6,22 @@ import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
 import { vehicleComplianceSchema } from '@/lib/compliance/schemas';
 
+const createVehicleSchema = z.intersection(
+  vehicleComplianceSchema,
+  z.object({
+    vehicleModel: z.string().trim().max(100).nullable().optional(),
+    operatingCardNumber: z.string().trim().max(80).nullable().optional(),
+  })
+);
+
 const patchVehicleSchema = z.object({
   id: z.string().uuid(),
   plateNumberAr: z.string().trim().min(3).optional(),
   plateNumberEn: z.string().trim().min(3).optional(),
   plateType: z.string().trim().min(2).optional(),
   vehicleType: z.enum(['BUS_49', 'COASTER_28', 'H1_VAN', 'GMC_VIP']).optional(),
+  vehicleModel: z.string().trim().max(100).nullable().optional(),
+  operatingCardNumber: z.string().trim().max(80).nullable().optional(),
   seatCapacity: z.coerce.number().int().min(4).max(70).optional(),
   chassisNumber: z.string().trim().length(17).optional(),
   sequenceNumber: z.string().trim().min(7).max(12).optional(),
@@ -54,7 +64,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
     }
 
-    const parsed = vehicleComplianceSchema.safeParse(rawBody);
+    const parsed = createVehicleSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Validation failed', details: parsed.error.flatten() },
@@ -86,6 +96,8 @@ export async function POST(request: Request) {
         plateNumberEn: data.plateNumberEn.trim().toUpperCase(),
         plateType: data.plateType,
         vehicleType: data.vehicleType,
+        vehicleModel: data.vehicleModel ?? null,
+        operatingCardNumber: data.operatingCardNumber ?? null,
         seatCapacity: data.seatCapacity,
         chassisNumber: normalizedVin,
         sequenceNumber: data.sequenceNumber.trim(),
@@ -138,6 +150,12 @@ export async function PATCH(request: Request) {
           : {}),
         ...(updates.plateType ? { plateType: updates.plateType } : {}),
         ...(updates.vehicleType ? { vehicleType: updates.vehicleType } : {}),
+        ...(updates.vehicleModel !== undefined
+          ? { vehicleModel: updates.vehicleModel || null }
+          : {}),
+        ...(updates.operatingCardNumber !== undefined
+          ? { operatingCardNumber: updates.operatingCardNumber || null }
+          : {}),
         ...(updates.seatCapacity ? { seatCapacity: updates.seatCapacity } : {}),
         ...(updates.chassisNumber
           ? { chassisNumber: updates.chassisNumber.toUpperCase() }
