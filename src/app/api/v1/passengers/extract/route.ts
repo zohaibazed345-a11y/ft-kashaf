@@ -145,7 +145,10 @@ function parseJsonSafely(rawText: string): unknown {
   }
 }
 
-function sanitizeAiResult(raw: unknown): {
+function sanitizeAiResult(
+  raw: unknown,
+  rawContext?: string
+): {
   passengers: ExtractedPassenger[];
   extractedTrip: ExtractedTripMetadata;
 } {
@@ -200,7 +203,7 @@ function sanitizeAiResult(raw: unknown): {
       } else if (normVisa === 'RESIDENT' || normVisa === 'TOURIST VISIT') {
         finalVisa = normVisa;
       } else if (docType === 'PASSPORT' || !normVisa || normVisa === '-') {
-        finalVisa = classifyPassportVisaType(normNat);
+        finalVisa = classifyPassportVisaType(normNat, rawContext);
       }
 
       return {
@@ -523,7 +526,7 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
       const content = json.choices?.[0]?.message?.content;
       if (!content) continue;
 
-      const sanitized = sanitizeAiResult(parseJsonSafely(content));
+      const sanitized = sanitizeAiResult(parseJsonSafely(content), rawText);
       cachedWinningGroqTextModel = model;
       return {
         result: sanitized,

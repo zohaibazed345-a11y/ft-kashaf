@@ -518,11 +518,14 @@ export function parsePassengersAndTripFromText(text: string): {
               ? detectNationality(rawNatCell) || rawNatCell
               : detectNationality(line);
             const rawVisa = parts[3] ? detectVisaType(parts[3]) || sanitizeCleanText(parts[3]).toUpperCase() : detectVisaType(line);
+            const normNat = normalizeNationality(rawNat);
+            const finalVisa =
+              rawVisa || (normNat ? classifyPassportVisaType(normNat, line) : '-');
             passengers.push({
               fullName: nameCandidate,
               passportNo: normPassport,
-              nationality: normalizeNationality(rawNat) || '-',
-              visaType: rawVisa || '-',
+              nationality: normNat || '-',
+              visaType: finalVisa || '-',
             });
           }
         }
@@ -559,11 +562,13 @@ export function parsePassengersAndTripFromText(text: string): {
 
       if (isValidHumanName(fullName)) {
         seenPassports.add(passportNo);
+        const finalVisa =
+          visaType || (nationality ? classifyPassportVisaType(nationality, line) : '-');
         passengers.push({
           fullName,
           passportNo,
           nationality: nationality || '-',
-          visaType: visaType || '-',
+          visaType: finalVisa || '-',
         });
       }
     }
