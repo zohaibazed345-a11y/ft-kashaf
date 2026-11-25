@@ -39,7 +39,7 @@ export function parsePassengersBulkText(raw: string): PassengerDraftRow[] {
     parsed.push({
       fullName: parts[0],
       passportNo: parts[1] || '-',
-      nationality: parts[2] || 'Pakistan',
+      nationality: parts[2] || '-',
       visaType: parts[3] || 'UMRAH',
     });
   }
@@ -83,7 +83,7 @@ export function PassengersDrawer({
         ? {
             fullName: editDraft.fullName.trim() || p.fullName,
             passportNo: editDraft.passportNo.trim().toUpperCase() || '-',
-            nationality: editDraft.nationality.trim() || 'Pakistan',
+            nationality: editDraft.nationality.trim() || '-',
             visaType: editDraft.visaType.trim().toUpperCase() || 'UMRAH',
           }
         : p
@@ -428,7 +428,7 @@ export function PassengersDrawer({
               type="button"
               disabled={extracting}
               onClick={() => void handleBulkImport()}
-              className="mt-2 min-h-[48px] w-full rounded-2xl bg-[#162657] px-4 text-sm font-extrabold text-white hover:bg-[#263C83] disabled:opacity-60"
+              className="mt-2 min-h-[56px] w-full rounded-2xl bg-[#162657] px-4 text-sm font-extrabold text-white hover:bg-[#263C83] disabled:opacity-60"
             >
               {locale === 'ar-SA'
                 ? 'استخراج من رسالة واتساب (AI)'
@@ -445,28 +445,29 @@ export function PassengersDrawer({
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder={locale === 'ar-SA' ? 'اسم الراكب' : locale === 'ur-PK' ? 'مسافر کا نام' : 'Full Name'}
-              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+              className="min-h-[52px] min-w-0 rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
             />
             <input
               type="text"
+              dir="ltr"
               value={passportNo}
               onChange={(e) => setPassportNo(e.target.value)}
               placeholder={locale === 'ar-SA' ? 'رقم الجواز' : locale === 'ur-PK' ? 'پاسپورٹ نمبر' : 'Passport No.'}
-              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+              className="min-h-[52px] min-w-0 rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold uppercase text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
             />
             <input
               type="text"
               value={nationality}
               onChange={(e) => setNationality(e.target.value)}
               placeholder={locale === 'ar-SA' ? 'الجنسية' : locale === 'ur-PK' ? 'قومیت' : 'Nationality'}
-              className="min-h-[48px] rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+              className="min-h-[52px] min-w-0 rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
             />
             <button
               type="button"
               onClick={handleAddSingle}
-              className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-[#F47C20] px-3 text-sm font-extrabold text-white hover:bg-[#D9650F]"
+              className="flex min-h-[56px] items-center justify-center gap-1.5 rounded-2xl bg-[#F47C20] px-3 text-sm font-extrabold text-white hover:bg-[#D9650F]"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 shrink-0" />
               <span>{locale === 'ar-SA' ? 'إضافة' : locale === 'ur-PK' ? 'شامل کریں' : 'Add'}</span>
             </button>
           </div>
@@ -589,7 +590,7 @@ export function PassengersDrawer({
                         <button
                           type="button"
                           onClick={() => startEditing(idx)}
-                          className="rounded-lg p-2 text-[#162657] hover:bg-white"
+                          className="flex h-10 w-10 items-center justify-center rounded-xl text-[#162657] hover:bg-white"
                           aria-label="Edit passenger"
                           title={locale === 'ar-SA' ? 'تعديل' : locale === 'ur-PK' ? 'ترمیم' : 'Edit'}
                         >
@@ -598,7 +599,7 @@ export function PassengersDrawer({
                         <button
                           type="button"
                           onClick={() => handleRemove(idx)}
-                          className="rounded-lg p-2 text-red-600 hover:bg-red-50"
+                          className="flex h-10 w-10 items-center justify-center rounded-xl text-red-600 hover:bg-red-50"
                           aria-label="Remove passenger"
                           title={locale === 'ar-SA' ? 'حذف' : locale === 'ur-PK' ? 'حذف کریں' : 'Remove'}
                         >

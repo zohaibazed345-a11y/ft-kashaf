@@ -6,10 +6,12 @@
   html {
     color: #0F172A;
     background-color: #FFFFFF;
+    overflow-x: hidden;
   }
 
   body {
     min-height: 100vh;
+    overflow-x: hidden;
     font-feature-settings: "rlig" 1, "calt" 1;
     -webkit-font-smoothing: antialiased;
     -webkit-tap-highlight-color: transparent;

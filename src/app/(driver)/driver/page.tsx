@@ -34,7 +34,10 @@ import { saveOfflineManifest } from '@/lib/offline/offline-store';
 import { runTwoWaySync } from '@/lib/offline/sync-engine';
 import { captureSingleManifestPoint } from '@/lib/telemetry/gps-tracker';
 import type { KashafPdfInput } from '@/lib/pdf/kashaf-pdf';
-import { generateKashafManifestNumber } from '@/lib/compliance/ksa-corridors';
+import {
+  UMRAH_STANDARD_CORRIDORS,
+  generateKashafManifestNumber,
+} from '@/lib/compliance/ksa-corridors';
 import {
   createEmptyWizardDraft,
   normalizeIsoDate,
@@ -43,58 +46,23 @@ import {
   type PassengerDraftRow,
 } from '@/lib/driver/wizard-draft';
 
-const QUICK_ROUTES = [
-  {
-    id: 'jed-mkh',
-    labelEn: 'Jeddah Airport → Makkah',
-    labelUr: 'جدہ ایئرپورٹ ← مکہ مکرمہ',
-    labelAr: 'مطار جدة ← مكة المكرمة',
-    origin: 'Jeddah — KAIA Airport',
-    destination: 'Makkah — Haram & Hotels',
-    checkpoint: 'Al-Shumaysi Checkpoint (Makkah Entry)',
-    tripType: 'AIRPORT_PICKUP' as const,
-  },
-  {
-    id: 'mkh-med',
-    labelEn: 'Makkah → Madinah',
-    labelUr: 'مکہ مکرمہ ← مدینہ منورہ',
-    labelAr: 'مكة المكرمة ← المدينة المنورة',
-    origin: 'Makkah — Haram & Hotels',
-    destination: 'Madinah — Prophet Mosque & Hotels',
-    checkpoint: 'Al-Nawarriyah Checkpoint (Makkah–Madinah)',
-    tripType: 'MAKKAH_MADINAH' as const,
-  },
-  {
-    id: 'med-jed',
-    labelEn: 'Madinah → Jeddah Airport',
-    labelUr: 'مدینہ منورہ ← جدہ ایئرپورٹ',
-    labelAr: 'المدينة المنورة ← مطار جدة',
-    origin: 'Madinah — Prophet Mosque & Hotels',
-    destination: 'Jeddah — KAIA Airport',
-    checkpoint: 'Al-Hijrah Highway TGA Checkpoint',
-    tripType: 'AIRPORT_DROPOFF' as const,
-  },
-  {
-    id: 'mkh-zry',
-    labelEn: 'Makkah Ziyarah',
-    labelUr: 'زیارات مکہ مکرمہ',
-    labelAr: 'مزارات مكة المكرمة',
-    origin: 'Makkah — Haram & Hotels',
-    destination: 'Makkah — Ziyarah Sites',
-    checkpoint: '',
-    tripType: 'ZIYARAH' as const,
-  },
-  {
-    id: 'med-zry',
-    labelEn: 'Madinah Ziyarah',
-    labelUr: 'زیارات مدینہ منورہ',
-    labelAr: 'مزارات المدينة المنورة',
-    origin: 'Madinah — Prophet Mosque & Hotels',
-    destination: 'Madinah — Ziyarah Sites (Quba / Uhud)',
-    checkpoint: '',
-    tripType: 'ZIYARAH' as const,
-  },
-] as const;
+const ROUTE_LABELS_BY_ID: Record<
+  string,
+  { ar: string; ur: string }
+> = {
+  'UMR-KAIA-MKH': { ar: 'مطار جدة ← فنادق مكة', ur: 'جدہ ایئرپورٹ ← مکہ ہوٹلز' },
+  'UMR-MKH-KAIA': { ar: 'فنادق مكة ← مطار جدة', ur: 'مکہ ہوٹلز ← جدہ ایئرپورٹ' },
+  'UMR-MKH-MED': { ar: 'فنادق مكة ← فنادق المدينة', ur: 'مکہ ہوٹلز ← مدینہ ہوٹلز' },
+  'UMR-MED-MKH': { ar: 'فنادق المدينة ← فنادق مكة', ur: 'مدینہ ہوٹلز ← مکہ ہوٹلز' },
+  'UMR-MEDAPT-MED': { ar: 'مطار المدينة ← فنادق المدينة', ur: 'مدینہ ایئرپورٹ ← مدینہ ہوٹلز' },
+  'UMR-MED-MEDAPT': { ar: 'فنادق المدينة ← مطار المدينة', ur: 'مدینہ ہوٹلز ← مدینہ ایئرپورٹ' },
+  'UMR-KAIA-MED': { ar: 'مطار جدة ← فنادق المدينة', ur: 'جدہ ایئرپورٹ ← مدینہ ہوٹلز' },
+  'UMR-MED-KAIA': { ar: 'فنادق المدينة ← مطار جدة', ur: 'مدینہ ہوٹلز ← جدہ ایئرپورٹ' },
+  'UMR-JEDCTY-MKH': { ar: 'مدينة جدة ← فنادق مكة', ur: 'جدہ سٹی ← مکہ ہوٹلز' },
+  'UMR-MKH-JEDCTY': { ar: 'فنادق مكة ← مدينة جدة', ur: 'مکہ ہوٹلز ← جدہ سٹی' },
+  'UMR-JEDCTY-MED': { ar: 'مدينة جدة ← فنادق المدينة', ur: 'جدہ سٹی ← مدینہ ہوٹلز' },
+  'UMR-MED-JEDCTY': { ar: 'فنادق المدينة ← مدينة جدة', ur: 'مدینہ ہوٹلز ← جدہ سٹی' },
+};
 
 export default function DriverMinimalPage() {
   const {
@@ -639,7 +607,7 @@ export default function DriverMinimalPage() {
   };
 
   return (
-    <div dir={dir} className="ft-safe-area min-h-screen bg-[#F5F7FB] text-[#162657]">
+    <div dir={dir} className="ft-safe-area min-h-screen overflow-x-hidden bg-[#F5F7FB] text-[#162657]">
       {/* Minimal Clutter-Free Driver Top Bar (No Admin/Home links) */}
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-surface-pure/95 px-4 py-2.5 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">
@@ -706,17 +674,17 @@ export default function DriverMinimalPage() {
           {/* Top Auto-Filled Driver & Vehicle Banner + Switch Vehicle Selector */}
           <section className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#162657] text-white shadow-sm">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#162657] text-white shadow-sm">
                   <Bus className="h-6 w-6" />
                 </div>
-                <div>
-                  <h1 className="text-base font-black text-[#162657]">
+                <div className="min-w-0 flex-1">
+                  <h1 className="truncate text-base font-black text-[#162657]">
                     {isRtl
                       ? draft.driverNameAr || draft.driverNameEn || user?.email
                       : draft.driverNameEn || user?.email}
                   </h1>
-                  <p className="text-xs font-extrabold text-[#F47C20]">
+                  <p className="truncate text-xs font-extrabold text-[#F47C20]" dir="ltr">
                     {draft.plateNumberEn || '-'} •{' '}
                     {draft.vehicleModel || '-'}
                   </p>
@@ -811,39 +779,95 @@ export default function DriverMinimalPage() {
               </span>
             </div>
 
-            {/* Horizontal scrollable 1-tap route pills */}
+            {/* Exact 12 Preset Routes Selector + Scrollable Pills */}
+            <div className="mb-3">
+              <select
+                value={
+                  UMRAH_STANDARD_CORRIDORS.find(
+                    (c) =>
+                      c.originCity === draft.originCity &&
+                      c.destinationCity === draft.destinationCity
+                  )?.id ?? ''
+                }
+                onChange={(e) => {
+                  const chosen = UMRAH_STANDARD_CORRIDORS.find(
+                    (c) => c.id === e.target.value
+                  );
+                  if (chosen) {
+                    updateDraft({
+                      originCity: chosen.originCity,
+                      destinationCity: chosen.destinationCity,
+                      checkpointName: chosen.borderCrossing ?? '',
+                      borderCrossing: chosen.borderCrossing ?? '',
+                      tripType: (chosen.tripType as KashafWizardDraft['tripType']) ?? 'AIRPORT_PICKUP',
+                    });
+                  }
+                }}
+                className="min-h-[50px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-xs font-extrabold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+              >
+                <option value="">
+                  {locale === 'ar-SA'
+                    ? '-- اختر المسار الجاهز (١٢ مساراً) --'
+                    : locale === 'ur-PK'
+                      ? '-- تیار روٹ منتخب کریں (12 روٹس) --'
+                      : '-- Select Preset Route (12 Routes) --'}
+                </option>
+                {UMRAH_STANDARD_CORRIDORS.map((c) => {
+                  const loc = ROUTE_LABELS_BY_ID[c.id];
+                  const label =
+                    locale === 'ar-SA' && loc
+                      ? loc.ar
+                      : locale === 'ur-PK' && loc
+                        ? loc.ur
+                        : `${c.originCity} to ${c.destinationCity}`;
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {label}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
             <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
-              {QUICK_ROUTES.map((r) => {
+              {UMRAH_STANDARD_CORRIDORS.map((r) => {
                 const active =
-                  draft.originCity === r.origin &&
-                  draft.destinationCity === r.destination;
+                  draft.originCity === r.originCity &&
+                  draft.destinationCity === r.destinationCity;
+                const loc = ROUTE_LABELS_BY_ID[r.id];
+                const chipLabel =
+                  locale === 'ar-SA' && loc
+                    ? loc.ar
+                    : locale === 'ur-PK' && loc
+                      ? loc.ur
+                      : `${r.originCity} → ${r.destinationCity}`;
                 return (
                   <button
                     key={r.id}
                     type="button"
                     onClick={() =>
                       updateDraft({
-                        originCity: r.origin,
-                        destinationCity: r.destination,
-                        checkpointName: r.checkpoint,
-                        borderCrossing: r.checkpoint,
-                        tripType: r.tripType,
+                        originCity: r.originCity,
+                        destinationCity: r.destinationCity,
+                        checkpointName: r.borderCrossing ?? '',
+                        borderCrossing: r.borderCrossing ?? '',
+                        tripType: (r.tripType as KashafWizardDraft['tripType']) ?? 'AIRPORT_PICKUP',
                       })
                     }
-                    className={`shrink-0 whitespace-nowrap rounded-full px-4 py-2.5 text-xs font-extrabold transition-colors ${
+                    className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-full px-4 py-2 text-xs font-extrabold transition-colors ${
                       active
                         ? 'bg-[#111C44] text-white shadow-sm'
                         : 'border border-slate-200 bg-white text-[#111C44] hover:bg-[#EEF2F7]'
                     }`}
                   >
-                    {locale === 'ar-SA' ? r.labelAr : locale === 'ur-PK' ? r.labelUr : r.labelEn}
+                    {chipLabel}
                   </button>
                 );
               })}
             </div>
 
-            {/* Stacked Pick-up & Drop-off with Floating Edge Swap Button */}
-            <div className="relative space-y-3">
+            {/* Stacked Pick-up & Drop-off with Non-Overlapping Swap Pill */}
+            <div className="space-y-3">
               <div>
                 <label className="mb-1.5 block text-xs font-extrabold text-[#162657]">
                   {locale === 'ar-SA'
@@ -861,14 +885,14 @@ export default function DriverMinimalPage() {
                       ? 'مطار جدة'
                       : locale === 'ur-PK'
                         ? 'روانگی کا مقام درج کریں'
-                        : 'Pick-up location'
+                        : 'Jeddah Airport (KAIA)'
                   }
                   className="min-h-[54px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
                 />
               </div>
 
-              <div className="relative">
-                <div className="mb-1.5 flex items-center justify-between">
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
                   <label className="block text-xs font-extrabold text-[#162657]">
                     {locale === 'ar-SA'
                       ? 'نقطة الوصول'
@@ -878,13 +902,29 @@ export default function DriverMinimalPage() {
                   </label>
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const nextOrigin = draft.destinationCity;
+                      const nextDest = draft.originCity;
+                      const reverseMatch = UMRAH_STANDARD_CORRIDORS.find(
+                        (c) =>
+                          c.originCity.toLowerCase() === nextOrigin.toLowerCase() &&
+                          c.destinationCity.toLowerCase() === nextDest.toLowerCase()
+                      );
                       updateDraft({
-                        originCity: draft.destinationCity,
-                        destinationCity: draft.originCity,
-                      })
-                    }
-                    className="ft-press -mb-4 z-10 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-[#162657] shadow-sm hover:border-[#F47C20] hover:text-[#F47C20]"
+                        originCity: nextOrigin,
+                        destinationCity: nextDest,
+                        ...(reverseMatch
+                          ? {
+                              checkpointName: reverseMatch.borderCrossing ?? '',
+                              borderCrossing: reverseMatch.borderCrossing ?? '',
+                              tripType:
+                                (reverseMatch.tripType as KashafWizardDraft['tripType']) ??
+                                draft.tripType,
+                            }
+                          : {}),
+                      });
+                    }}
+                    className="ft-press inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-extrabold text-[#162657] shadow-sm hover:border-[#F47C20] hover:text-[#F47C20]"
                     title={
                       locale === 'ar-SA'
                         ? 'تبديل الانطلاق والوصول'
@@ -894,7 +934,10 @@ export default function DriverMinimalPage() {
                     }
                     aria-label="Swap Origin and Destination"
                   >
-                    <ArrowUpDown className="h-4 w-4" />
+                    <ArrowUpDown className="h-3.5 w-3.5" />
+                    <span>
+                      {locale === 'ar-SA' ? 'تبديل' : locale === 'ur-PK' ? 'تبدیل' : 'Swap'}
+                    </span>
                   </button>
                 </div>
                 <input
@@ -903,10 +946,10 @@ export default function DriverMinimalPage() {
                   onChange={(e) => updateDraft({ destinationCity: e.target.value })}
                   placeholder={
                     locale === 'ar-SA'
-                      ? 'مكة المكرمة'
+                      ? 'فنادق مكة'
                       : locale === 'ur-PK'
                         ? 'منزل درج کریں'
-                        : 'Drop-off location'
+                        : 'Makkah Hotels'
                   }
                   className="min-h-[54px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
                 />
@@ -914,8 +957,8 @@ export default function DriverMinimalPage() {
             </div>
 
             {/* Bottom Two-Column Row: Journey Date + Journey Time & Now Badge */}
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div>
+            <div className="mt-4 grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-extrabold text-[#162657]">
                   {locale === 'ar-SA'
                     ? 'تاريخ الرحلة'
@@ -925,12 +968,13 @@ export default function DriverMinimalPage() {
                 </label>
                 <input
                   type="date"
+                  dir="ltr"
                   value={normalizeIsoDate(draft.tripDate)}
                   onChange={(e) => updateDraft({ tripDate: normalizeIsoDate(e.target.value) })}
-                  className="min-h-[50px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-extrabold text-[#111C44] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                  className="min-h-[52px] w-full min-w-0 rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3 text-sm font-extrabold text-[#111C44] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="mb-1.5 flex items-center justify-between gap-1">
                   <label className="truncate text-xs font-extrabold text-[#162657]">
                     {locale === 'ar-SA'
@@ -955,9 +999,10 @@ export default function DriverMinimalPage() {
                 </div>
                 <input
                   type="time"
+                  dir="ltr"
                   value={draft.tripTime}
                   onChange={(e) => updateDraft({ tripTime: e.target.value })}
-                  className="min-h-[50px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-sm font-extrabold text-[#111C44] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                  className="min-h-[52px] w-full min-w-0 rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3 text-sm font-extrabold text-[#111C44] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -1130,35 +1175,39 @@ export default function DriverMinimalPage() {
             </div>
           )}
 
-          {/* 1 Huge Primary Action Button */}
+          {/* 1 Huge Primary Action Button (>= 68px touch target, trilingual EN/AR/UR) */}
           <button
             type="button"
             disabled={submitting || isGenerating || isSaving}
             onClick={() => void handleGenerateAndSend()}
-            className="ft-press flex min-h-[72px] w-full items-center justify-center gap-3 rounded-2xl bg-[#F47C20] px-6 text-xl font-black text-white shadow-lg hover:bg-[#D9650F] hover:text-white disabled:opacity-60"
+            className="ft-press flex min-h-[68px] w-full items-center justify-center gap-3 rounded-2xl bg-[#F47C20] px-5 text-lg font-black text-white shadow-lg hover:bg-[#D9650F] hover:text-white disabled:opacity-60 sm:text-xl"
           >
             {submitting || isGenerating ? (
-              <FileCheck2 className="h-7 w-7 animate-pulse" />
+              <FileCheck2 className="h-6 w-6 shrink-0 animate-pulse sm:h-7 sm:w-7" />
             ) : (
-              <Send className="h-7 w-7" />
+              <Send className="h-6 w-6 shrink-0 sm:h-7 sm:w-7" />
             )}
-            <span>
+            <span className="truncate">
               {submitting || isGenerating
-                ? isRtl
-                  ? 'کَشَف تیار ہو رہا ہے...'
-                  : 'Generating Manifest...'
-                : isRtl
-                  ? 'کَشَف جاری اور ارسال کریں (PDF)'
-                  : 'Generate & Send Manifest (PDF)'}
+                ? locale === 'ar-SA'
+                  ? 'جاري إعداد الكشف...'
+                  : locale === 'ur-PK'
+                    ? 'کَشَف تیار ہو رہا ہے...'
+                    : 'Generating Manifest...'
+                : locale === 'ar-SA'
+                  ? 'إصدار وإرسال الكشف (PDF)'
+                  : locale === 'ur-PK'
+                    ? 'کَشَف جاری اور ارسال کریں (PDF)'
+                    : 'Generate & Send Manifest (PDF)'}
             </span>
           </button>
 
           {/* Post-Issue Success & One-Tap WhatsApp Share / View PDF */}
           {statusMessage && (
             <div className="space-y-3 rounded-3xl border border-[#162657]/20 bg-white p-5 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
-              <div className="flex items-center gap-2 text-base font-black text-[#162657]">
-                <CheckCircle2 className="h-6 w-6 shrink-0 text-[#F47C20]" />
-                <span>{statusMessage}</span>
+              <div className="flex items-start gap-2.5 text-sm font-black text-[#162657] sm:text-base">
+                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#F47C20]" />
+                <span className="min-w-0 break-words">{statusMessage}</span>
               </div>
 
               {issuedHash && (
@@ -1167,29 +1216,47 @@ export default function DriverMinimalPage() {
                     type="button"
                     disabled={isSharing}
                     onClick={() => void generateAndShare(buildPdfInput())}
-                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-base font-black text-white shadow-sm"
+                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-black text-white shadow-sm sm:text-base"
                   >
-                    <Share2 className="h-5 w-5" />
-                    <span>{isRtl ? 'واٹس ایپ شیئر / PDF' : 'WhatsApp Share'}</span>
+                    <Share2 className="h-5 w-5 shrink-0" />
+                    <span>
+                      {locale === 'ar-SA'
+                        ? 'مشاركة واتساب / PDF'
+                        : locale === 'ur-PK'
+                          ? 'واٹس ایپ شیئر / PDF'
+                          : 'WhatsApp Share'}
+                    </span>
                   </button>
 
                   <button
                     type="button"
                     disabled={isSaving}
                     onClick={() => void generateAndSaveLocal(buildPdfInput())}
-                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-saudi-green bg-surface-pure px-4 text-base font-black text-saudi-green-dark"
+                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-saudi-green bg-surface-pure px-4 text-sm font-black text-saudi-green-dark sm:text-base"
                   >
-                    <Download className="h-5 w-5" />
-                    <span>{isRtl ? 'PDF دیکھیں / محفوظ کریں' : 'View / Save PDF'}</span>
+                    <Download className="h-5 w-5 shrink-0" />
+                    <span>
+                      {locale === 'ar-SA'
+                        ? 'عرض / حفظ PDF'
+                        : locale === 'ur-PK'
+                          ? 'PDF دیکھیں / محفوظ کریں'
+                          : 'View / Save PDF'}
+                    </span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleNewTrip}
-                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-slate-400 bg-surface-pure px-4 text-base font-black text-slate-800"
+                    className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-slate-400 bg-surface-pure px-4 text-sm font-black text-slate-800 sm:text-base"
                   >
-                    <RotateCcw className="h-5 w-5" />
-                    <span>{isRtl ? 'نیا سفر' : 'New Trip'}</span>
+                    <RotateCcw className="h-5 w-5 shrink-0" />
+                    <span>
+                      {locale === 'ar-SA'
+                        ? 'رحلة جديدة'
+                        : locale === 'ur-PK'
+                          ? 'نیا سفر'
+                          : 'New Trip'}
+                    </span>
                   </button>
                 </div>
               )}
