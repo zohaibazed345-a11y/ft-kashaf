@@ -20,7 +20,8 @@ import {
 
 export interface UseDriverGpsReturn {
   permissionStatus: GpsPermissionStatus;
-  gateState: DriverLocationGateState;
+  gateState: DriverLocationGateState | 'CHECKING';
+  isCheckingGate: boolean;
   lastPosition: GpsPositionSample | null;
   isTracking: boolean;
   error: string | null;
@@ -69,7 +70,8 @@ export function useDriverGps(): UseDriverGpsReturn {
   const [permissionStatus, setPermissionStatus] =
     React.useState<GpsPermissionStatus>('prompt');
   const [gateState, setGateState] =
-    React.useState<DriverLocationGateState>('GRANTED_ALWAYS');
+    React.useState<DriverLocationGateState | 'CHECKING'>('CHECKING');
+  const [isCheckingGate, setIsCheckingGate] = React.useState(true);
   const [lastPosition, setLastPosition] =
     React.useState<GpsPositionSample | null>(null);
   const [isTracking, setIsTracking] = React.useState(false);
@@ -79,15 +81,24 @@ export function useDriverGps(): UseDriverGpsReturn {
 
   const recheckGateState = React.useCallback(
     async (driverId?: string, vehicleId?: string | null) => {
-      const next = await checkDriverLocationGateState();
-      setGateState(next);
-      if (next !== 'GRANTED_ALWAYS' && driverId) {
-        void reportBlockedLocationHeartbeat(driverId, next, vehicleId);
+      setIsCheckingGate(true);
+      try {
+        const next = await checkDriverLocationGateState();
+        setGateState(next);
+        if (next !== 'GRANTED_ALWAYS' && driverId) {
+          void reportBlockedLocationHeartbeat(driverId, next, vehicleId);
+        }
+        return next;
+      } finally {
+        setIsCheckingGate(false);
       }
-      return next;
     },
     []
   );
+
+  React.useEffect(() => {
+    void recheckGateState();
+  }, [recheckGateState]);
 
   const stopTracking = React.useCallback(async () => {
     if (watchRef.current) {
@@ -174,6 +185,7 @@ export function useDriverGps(): UseDriverGpsReturn {
   return {
     permissionStatus,
     gateState,
+    isCheckingGate,
     lastPosition,
     isTracking,
     error,

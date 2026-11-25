@@ -27,6 +27,7 @@ export function LocationRequiredGate({
   children,
 }: LocationRequiredGateProps) {
   const [gateState, setGateState] = React.useState<DriverLocationGateState | 'CHECKING'>('CHECKING');
+  const [initialVerified, setInitialVerified] = React.useState(false);
   const [checking, setChecking] = React.useState(false);
   const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
 
@@ -35,6 +36,7 @@ export function LocationRequiredGate({
     try {
       const next = await checkDriverLocationGateState();
       setGateState(next);
+      setInitialVerified(true);
       if (next !== 'GRANTED_ALWAYS') {
         void reportBlockedLocationHeartbeat(driverId, next, vehicleId);
       } else {
@@ -84,7 +86,7 @@ export function LocationRequiredGate({
     }, 800);
   };
 
-  if (gateState === 'CHECKING') {
+  if (!initialVerified || gateState === 'CHECKING') {
     return (
       <div className="mx-auto max-w-md px-4 py-16 text-center">
         <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">

@@ -57,7 +57,8 @@ export async function checkDriverLocationGateState(): Promise<DriverLocationGate
         enableHighAccuracy: true,
         timeout: 6000,
       });
-      return 'GRANTED_ALWAYS';
+      // Native fallback cannot confirm ACCESS_BACKGROUND_LOCATION -> strictly require FOREGROUND_ONLY gate
+      return 'FOREGROUND_ONLY';
     } catch {
       return 'GPS_DISABLED';
     }
