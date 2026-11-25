@@ -29,10 +29,10 @@ const ALLOWED_MIME_TYPES = new Set([
 
 const GEMINI_CANDIDATE_MODELS = [
   'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
   'gemini-3.8-flash',
   'gemini-2.5-flash',
   'gemini-flash-latest',
-  'gemini-2.0-flash',
 ] as const;
 
 // Track models that explicitly returned 404 (not found on endpoint) so temporary 429 rate limits NEVER demote gemini-3.5-flash-lite
@@ -82,15 +82,16 @@ async function discoverAvailableGeminiFlashModels(
       )
       .map((m) => (m.name as string).replace(/^models\//, ''));
 
-    // Sort: gemini-3.5-flash-lite / flash-lite first, then 3.8-flash / flash, then other gemini models
+    // Sort: gemini-3.5-flash-lite -> gemini-3.5-flash -> 3.8-flash -> flash -> other gemini models
     const rankModel = (name: string): number => {
       const lower = name.toLowerCase();
       if (lower.includes('3.5-flash-lite')) return 0;
-      if (lower.includes('flash-lite')) return 1;
-      if (lower.includes('3.8-flash')) return 2;
-      if (lower.includes('flash')) return 3;
-      if (lower.includes('gemini')) return 4;
-      return 5;
+      if (lower.includes('3.5-flash')) return 1;
+      if (lower.includes('flash-lite')) return 2;
+      if (lower.includes('3.8-flash')) return 3;
+      if (lower.includes('flash')) return 4;
+      if (lower.includes('gemini')) return 5;
+      return 6;
     };
 
     return valid
@@ -360,7 +361,7 @@ async function tryGeminiExtraction(
         }),
         signal:
           typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-            ? AbortSignal.timeout(14000)
+            ? AbortSignal.timeout(10000)
             : undefined,
       }
     );
@@ -373,7 +374,7 @@ async function tryGeminiExtraction(
         error?: { message?: string; status?: string };
       };
       const msg = errBody.error?.message ?? errBody.error?.status ?? `HTTP ${res.status}`;
-      errors.push(`${model}: ${res.status} ${msg.slice(0, 120)}`);
+      errors.push(`${model}[key#${apiKeys.indexOf(apiKey) + 1}]: ${res.status} ${msg.slice(0, 120)}`);
       return { status: res.status, result: null };
     }
 
@@ -391,6 +392,9 @@ async function tryGeminiExtraction(
     return { status: 200, result: sanitized };
   };
 
+  // Key-first failover per model tier: try active day's primary key first, and on 503 / 429 /
+  // timeout / quota / auth failure, immediately retry the SAME model on the alternate API key
+  // before downgrading to the next fallback model.
   for (const model of modelsToTry) {
     let modelNotFound = false;
     for (let kIdx = 0; kIdx < apiKeys.length; kIdx++) {
@@ -408,21 +412,28 @@ async function tryGeminiExtraction(
         if (attempt.status === 404) {
           unavailableGeminiModels404.add(model);
           modelNotFound = true;
-          break; // 404 is model-level, no need to retry same model with key 2
+          break; // 404 is model-level; move to next model tier
         }
-        if (
-          attempt.status === 429 ||
-          attempt.status === 401 ||
-          attempt.status === 403 ||
-          attempt.status >= 500
-        ) {
-          // Immediately rotate to secondary Gemini API key if available
-          continue;
+        // If only 1 key is configured and model returned transient 503, do one quick 250ms retry on same model before downgrading
+        if (attempt.status === 503 && apiKeys.length === 1) {
+          await new Promise((r) => setTimeout(r, 250));
+          const retry503 = await attemptWithKeyAndModel(key, model);
+          if (retry503.result) {
+            return {
+              result: retry503.result,
+              modelUsed: model,
+              keySlot: 1,
+            };
+          }
         }
+        // On 503, 429, 401, 403, or >=500: immediately fail over to alternate API key on the exact same model
+        continue;
       } catch (err: unknown) {
         errors.push(
-          `${model}: ${err instanceof Error ? err.message : 'parse/network error'}`
+          `${model}[key#${kIdx + 1}]: ${err instanceof Error ? err.message : 'timeout/network error'}`
         );
+        // Timeout / network error on key 1 -> immediately retry same model on key 2
+        continue;
       }
     }
     if (modelNotFound) continue;
