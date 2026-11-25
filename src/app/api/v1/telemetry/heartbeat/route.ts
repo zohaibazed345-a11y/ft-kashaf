@@ -22,11 +22,6 @@ const heartbeatSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const session = assertRole(getSessionFromRequest(request), [
-      'ADMIN',
-      'DRIVER',
-    ]);
-
     let rawBody: unknown;
     try {
       rawBody = await request.json();
@@ -43,10 +38,21 @@ export async function POST(request: Request) {
     }
 
     const ping = parsed.data;
-    if (!canAccessDriverResource(session, ping.driverId)) {
+    const rawJwtSession = getSessionFromRequest(request);
+
+    // Authenticate via JWT session OR active Admin-approved driverSessionId (for long-running Android foreground service)
+    if (rawJwtSession) {
+      const session = assertRole(rawJwtSession, ['ADMIN', 'DRIVER']);
+      if (!canAccessDriverResource(session, ping.driverId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: cannot submit telemetry for another driver' },
+          { status: 403 }
+        );
+      }
+    } else if (!ping.driverSessionId) {
       return NextResponse.json(
-        { error: 'Forbidden: cannot submit telemetry for another driver' },
-        { status: 403 }
+        { error: 'Authentication required for telemetry heartbeat' },
+        { status: 401 }
       );
     }
     // Verify active Admin-approved driver session (also enforces single-device lock)

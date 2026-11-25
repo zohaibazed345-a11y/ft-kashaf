@@ -25,6 +25,7 @@ import { LanguageSwitcher } from '@/components/ui/language-switcher';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useLanguage } from '@/components/providers/language-provider';
 import { PinLoginScreen } from '@/components/driver/pin-login-screen';
+import { LocationRequiredGate } from '@/components/driver/location-required-gate';
 import { PassengersDrawer } from '@/components/driver/passengers-drawer';
 import { useKashafPdfActions } from '@/hooks/use-kashaf-pdf-actions';
 import { useOfflineStatus } from '@/hooks/use-offline-status';
@@ -248,7 +249,7 @@ export default function DriverMinimalPage() {
             driverSessionId: session.driverSessionId,
             deviceId: getOrCreateDeviceId(),
             vehicleId: assignedVehicle?.id ?? '',
-            authToken: session.accessToken ?? '',
+            authToken: session.refreshToken ?? session.accessToken ?? '',
           })
           .catch(() => {});
       }
@@ -668,30 +669,13 @@ export default function DriverMinimalPage() {
         <FtPreloader label={isRtl ? 'لوڈ ہو رہا ہے...' : 'Loading FT Kashaf...'} />
       ) : !isAuthenticated ? (
         <PinLoginScreen />
-      ) : locationBlocked ? (
-        <div className="mx-auto max-w-md px-4 py-12 text-center">
-          <div className="rounded-3xl border-2 border-red-600 bg-white p-6 shadow-md">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-100 text-red-600">
-              <MapPin className="h-9 w-9" />
-            </div>
-            <h1 className="mt-4 text-xl font-black text-red-700">
-              {isRtl ? 'موبائل لوکیشن بند ہے!' : 'Device Location is Turned Off!'}
-            </h1>
-            <p className="mt-2 text-sm font-semibold text-slate-600">
-              {isRtl
-                ? 'جاری رکھنے کے لیے براہ کرم اپنے فون کی سیٹنگز سے لوکیشن (GPS) آن کریں۔ ایڈمن پینل کو مطلع کر دیا گیا ہے۔'
-                : 'Please re-enable Location (GPS) in your phone settings to continue. The Admin Panel has been notified.'}
-            </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="ft-press mt-6 min-h-[56px] w-full rounded-2xl bg-[#F47C20] px-6 text-base font-black text-white shadow-md hover:bg-[#D9650F] hover:text-white"
-            >
-              {isRtl ? 'لوکیشن دوبارہ چیک کریں' : 'Re-Check Location'}
-            </button>
-          </div>
-        </div>
       ) : (
+        <LocationRequiredGate
+          driverId={driverProfile?.id ?? user?.driverId ?? ''}
+          vehicleId={assignedVehicle?.id ?? null}
+          externalBlocked={locationBlocked}
+          onUnlocked={() => setLocationBlocked(false)}
+        >
         <main className="ft-fade-up mx-auto max-w-2xl space-y-4 px-4 py-5 pb-12">
           {/* 1-Week Pre-Expiry Warning Popup on Every App Open (Other Companies: 50 SAR/mo) */}
           {membership?.showExpiryWarning && !expiryDismissed && (
@@ -1212,6 +1196,7 @@ export default function DriverMinimalPage() {
             </div>
           )}
         </main>
+        </LocationRequiredGate>
       )}
     </div>
   );

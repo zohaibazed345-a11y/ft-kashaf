@@ -377,7 +377,7 @@ public class LocationForegroundService extends Service implements LocationListen
         );
 
         Notification notif = new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("FT Kashaf")
+            .setContentTitle("FT Kashaf — Active Fleet Tracking")
             .setContentText("Shift active • شفٹ جاری ہے • الوردية نشطة")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)

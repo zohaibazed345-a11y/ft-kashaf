@@ -7,6 +7,148 @@ export type GpsPermissionStatus =
   | 'prompt'
   | 'unsupported';
 
+export type DriverLocationGateState =
+  | 'GRANTED_ALWAYS'
+  | 'FOREGROUND_ONLY'
+  | 'DENIED'
+  | 'GPS_DISABLED';
+
+interface FtLocationNativePlugin {
+  checkBackgroundLocationState?: () => Promise<{
+    state: DriverLocationGateState;
+    gpsEnabled: boolean;
+    foregroundGranted: boolean;
+    backgroundGranted: boolean;
+  }>;
+  requestBackgroundPermissions?: () => Promise<void>;
+  openLocationSettings?: (opts: { mode: 'gps' | 'app' }) => Promise<void>;
+  startTracking?: (cfg: Record<string, string>) => Promise<void>;
+  stopTracking?: () => Promise<void>;
+}
+
+function getFtNativeLocationPlugin(): FtLocationNativePlugin | null {
+  if (!Capacitor.isNativePlatform()) return null;
+  const plugins = (Capacitor as unknown as { Plugins?: { FtLocationService?: FtLocationNativePlugin } })
+    .Plugins;
+  return plugins?.FtLocationService ?? null;
+}
+
+/**
+ * Evaluates exact GPS hardware + Foreground + Background ("Allow all the time") permission state.
+ */
+export async function checkDriverLocationGateState(): Promise<DriverLocationGateState> {
+  if (Capacitor.isNativePlatform()) {
+    const ftPlugin = getFtNativeLocationPlugin();
+    if (ftPlugin?.checkBackgroundLocationState) {
+      try {
+        const res = await ftPlugin.checkBackgroundLocationState();
+        if (res?.state) return res.state;
+      } catch {
+        // Fall through to Capacitor Geolocation fallback
+      }
+    }
+
+    try {
+      const perms = await Geolocation.checkPermissions();
+      const fgGranted =
+        perms.location === 'granted' || perms.coarseLocation === 'granted';
+      if (!fgGranted) return 'DENIED';
+      await Geolocation.getCurrentPosition({
+        enableHighAccuracy: true,
+        timeout: 6000,
+      });
+      return 'GRANTED_ALWAYS';
+    } catch {
+      return 'GPS_DISABLED';
+    }
+  }
+
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return 'GPS_DISABLED';
+  }
+
+  if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+    try {
+      const perm = await navigator.permissions.query({ name: 'geolocation' });
+      if (perm.state === 'denied') return 'DENIED';
+    } catch {
+      // Ignore Permissions API quirks on mobile WebViews/Safari
+    }
+  }
+
+  return new Promise<DriverLocationGateState>((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      () => resolve('GRANTED_ALWAYS'),
+      (err) => {
+        if (err.code === 1) {
+          resolve('DENIED');
+        } else {
+          resolve('GPS_DISABLED');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 7000, maximumAge: 10000 }
+    );
+  });
+}
+
+/**
+ * Triggers the native permission dialog or opens Android App / Device Location Settings.
+ */
+export async function triggerEnableBackgroundLocation(
+  currentState: DriverLocationGateState
+): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    const ftPlugin = getFtNativeLocationPlugin();
+    if (currentState === 'GPS_DISABLED') {
+      if (ftPlugin?.openLocationSettings) {
+        await ftPlugin.openLocationSettings({ mode: 'gps' });
+        return;
+      }
+    }
+    if (currentState === 'DENIED') {
+      try {
+        await Geolocation.requestPermissions();
+      } catch {
+        // Ignore and fall back to native plugin / settings
+      }
+      if (ftPlugin?.requestBackgroundPermissions) {
+        await ftPlugin.requestBackgroundPermissions();
+        return;
+      }
+      if (ftPlugin?.openLocationSettings) {
+        await ftPlugin.openLocationSettings({ mode: 'app' });
+      }
+      return;
+    }
+    if (currentState === 'FOREGROUND_ONLY') {
+      if (ftPlugin?.requestBackgroundPermissions) {
+        await ftPlugin.requestBackgroundPermissions();
+      } else if (ftPlugin?.openLocationSettings) {
+        await ftPlugin.openLocationSettings({ mode: 'app' });
+      }
+      return;
+    }
+    return;
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.geolocation) {
+    await new Promise<void>((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        () => resolve(),
+        () => resolve(),
+        { enableHighAccuracy: true, timeout: 7000, maximumAge: 0 }
+      );
+    });
+  }
+}
+
+export async function openNativeLocationSettings(mode: 'gps' | 'app'): Promise<void> {
+  const ftPlugin = getFtNativeLocationPlugin();
+  if (ftPlugin?.openLocationSettings) {
+    await ftPlugin.openLocationSettings({ mode });
+  }
+}
+
 export interface GpsPositionSample {
   latitude: number;
   longitude: number;

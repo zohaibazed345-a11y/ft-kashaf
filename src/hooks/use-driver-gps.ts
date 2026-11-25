@@ -2,12 +2,15 @@
 
 import * as React from 'react';
 import {
+  checkDriverLocationGateState,
   getCurrentGpsPosition,
   requestGpsPermissions,
+  type DriverLocationGateState,
   type GpsPermissionStatus,
   type GpsPositionSample,
   type GpsWatchHandle,
 } from '@/lib/telemetry/gps-bridge';
+import { getOrCreateDeviceId, loadOfflineAuthSession } from '@/lib/offline/auth-session';
 import {
   captureSingleManifestPoint,
   startDriverGpsTracker,
@@ -17,10 +20,12 @@ import {
 
 export interface UseDriverGpsReturn {
   permissionStatus: GpsPermissionStatus;
+  gateState: DriverLocationGateState;
   lastPosition: GpsPositionSample | null;
   isTracking: boolean;
   error: string | null;
   requestPermission: () => Promise<GpsPermissionStatus>;
+  recheckGateState: (driverId?: string, vehicleId?: string | null) => Promise<DriverLocationGateState>;
   captureNow: (context?: DriverGpsContext) => Promise<GpsPositionSample | null>;
   startTracking: (
     params: Omit<StartDriverGpsTrackerParams, 'onSampleRecorded' | 'onError'>
@@ -28,15 +33,61 @@ export interface UseDriverGpsReturn {
   stopTracking: () => Promise<void>;
 }
 
+export async function reportBlockedLocationHeartbeat(
+  driverId: string,
+  state: DriverLocationGateState,
+  vehicleId?: string | null
+): Promise<void> {
+  if (!driverId || state === 'GRANTED_ALWAYS') return;
+  const session = loadOfflineAuthSession();
+  if (!session?.accessToken && !session?.driverSessionId) return;
+  const gpsErrorReason =
+    state === 'GPS_DISABLED' ? 'LOCATION_OFF' : 'PERMISSION_REVOKED';
+  try {
+    await fetch('/api/v1/telemetry/heartbeat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(session.accessToken ? { Authorization: `Bearer ${session.accessToken}` } : {}),
+      },
+      body: JSON.stringify({
+        driverId,
+        driverSessionId: session.driverSessionId ?? undefined,
+        deviceId: getOrCreateDeviceId(),
+        vehicleId: vehicleId ?? undefined,
+        gpsEnabled: false,
+        gpsErrorReason,
+        recordedAt: Date.now(),
+      }),
+    });
+  } catch {
+    // Ignore transient offline errors
+  }
+}
+
 export function useDriverGps(): UseDriverGpsReturn {
   const [permissionStatus, setPermissionStatus] =
     React.useState<GpsPermissionStatus>('prompt');
+  const [gateState, setGateState] =
+    React.useState<DriverLocationGateState>('GRANTED_ALWAYS');
   const [lastPosition, setLastPosition] =
     React.useState<GpsPositionSample | null>(null);
   const [isTracking, setIsTracking] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   const watchRef = React.useRef<GpsWatchHandle | null>(null);
+
+  const recheckGateState = React.useCallback(
+    async (driverId?: string, vehicleId?: string | null) => {
+      const next = await checkDriverLocationGateState();
+      setGateState(next);
+      if (next !== 'GRANTED_ALWAYS' && driverId) {
+        void reportBlockedLocationHeartbeat(driverId, next, vehicleId);
+      }
+      return next;
+    },
+    []
+  );
 
   const stopTracking = React.useCallback(async () => {
     if (watchRef.current) {
@@ -122,10 +173,12 @@ export function useDriverGps(): UseDriverGpsReturn {
 
   return {
     permissionStatus,
+    gateState,
     lastPosition,
     isTracking,
     error,
     requestPermission,
+    recheckGateState,
     captureNow,
     startTracking,
     stopTracking,
