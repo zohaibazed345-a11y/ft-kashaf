@@ -4,6 +4,8 @@ import { AuthError, assertRole } from '@/lib/auth/rbac';
 import {
   classifyPassportVisaType,
   extractTextFromPdfBuffer,
+  isLikelyGarbageText,
+  isVerifiedExtractedPassenger,
   mergeVerifiedPassengers,
   needsReverification,
   normalizeNationality,
@@ -14,7 +16,8 @@ import {
   type ExtractedTripMetadata,
 } from '@/lib/passengers/extractor';
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB per file
+const MAX_BATCH_FILES = 6;
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -25,12 +28,35 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 const GEMINI_CANDIDATE_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-2.5-flash',
   'gemini-flash-latest',
   'gemini-2.0-flash',
 ] as const;
 
-let cachedWinningGeminiModel: string | null = null;
+// Track models that explicitly returned 404 (not found on endpoint) so temporary 429 rate limits NEVER demote gemini-3.5-flash-lite
+const unavailableGeminiModels404 = new Set<string>();
+
+/**
+ * Alternate-day automatic API key rotation:
+ * - Even UTC day (0): GEMINI_API_KEY first -> fallback to GEMINI_API_KEY_2 on 429/quota/auth failure
+ * - Odd UTC day (1):  GEMINI_API_KEY_2 first -> fallback to GEMINI_API_KEY on 429/quota/auth failure
+ * Never logs or exposes secret values.
+ */
+function getRotatedGeminiApiKeys(): string[] {
+  const key1 = process.env.GEMINI_API_KEY?.trim() || '';
+  const key2 = process.env.GEMINI_API_KEY_2?.trim() || '';
+  const dayParity = Math.floor(Date.now() / 86_400_000) % 2;
+  const ordered = dayParity === 0 ? [key1, key2] : [key2, key1];
+  const unique: string[] = [];
+  for (const k of ordered) {
+    if (k && !unique.includes(k)) {
+      unique.push(k);
+    }
+  }
+  return unique;
+}
 
 async function discoverAvailableGeminiFlashModels(
   apiKey: string
@@ -56,39 +82,45 @@ async function discoverAvailableGeminiFlashModels(
       )
       .map((m) => (m.name as string).replace(/^models\//, ''));
 
-    // Prefer flash models first, then any other gemini models
-    const flashModels = valid.filter((name) => name.toLowerCase().includes('flash'));
-    const otherGemini = valid.filter(
-      (name) =>
-        !name.toLowerCase().includes('flash') && name.toLowerCase().includes('gemini')
-    );
-    return [...flashModels, ...otherGemini].slice(0, 6);
+    // Sort: gemini-3.5-flash-lite / flash-lite first, then 3.8-flash / flash, then other gemini models
+    const rankModel = (name: string): number => {
+      const lower = name.toLowerCase();
+      if (lower.includes('3.5-flash-lite')) return 0;
+      if (lower.includes('flash-lite')) return 1;
+      if (lower.includes('3.8-flash')) return 2;
+      if (lower.includes('flash')) return 3;
+      if (lower.includes('gemini')) return 4;
+      return 5;
+    };
+
+    return valid
+      .filter((name) => name.toLowerCase().includes('gemini'))
+      .sort((a, b) => rankModel(a) - rankModel(b))
+      .slice(0, 6);
   } catch {
     return [];
   }
 }
 
-const AI_EXTRACTION_PROMPT = `Extract ALL passenger records from this Passport, Visa, Iqama, or Travel Document (up to 45; if 1 document return 1, never pad).
-IMPORTANT:
-- Extract the EXACT passport number (5-12 alphanumeric chars from Passport No / Document No / رقم الجواز / MRZ line 2). Never leave blank if visible.
-- Extract the passenger's OWN nationality ONLY from Nationality / Citizen / الجنسية / MRZ country code (e.g. Tajikistan, Uzbekistan, Pakistan, India, Indonesia, Turkey, Egypt; expand TJK->Tajikistan, UZB->Uzbekistan). NEVER copy Saudi Arabia from the visa header, embassy, sponsor, hotel, or address.
-- Set "documentType" to "VISA" if this is a visa document, or "PASSPORT" if it is a standalone passport/residency document.
-- If "documentType" is "VISA", extract the EXACT visa type printed on the visa (e.g. UMRAH, TOURIST, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL).
-- If "documentType" is "PASSPORT":
-  1) If Saudi resident / Iqama -> "RESIDENT"
-  2) If GCC (Bahrain/Kuwait/Oman/Qatar/UAE) resident, US Green Card, UK ILR/Settled Status, EU permanent resident, or valid used US/UK/Schengen visit/business visa -> "TOURIST VISIT"
-  3) Otherwise return "-" so the server applies the 72-country TOURIST VISIT / UMRAH rule.
+const AI_EXTRACTION_PROMPT = `Extract ALL clearly legible passenger records from the provided Passport, Visa, Iqama, or Travel Document(s) (up to 45; never pad).
+STRICT ANTI-HALLUCINATION & ACCURACY RULES:
+1. Extract ONLY characters and fields clearly visible and legible in the document. NEVER invent, guess, extrapolate, or fabricate names, passport numbers, nationalities, dates, or visa types if blurry, cut off, or unreadable.
+2. If an image/document is blurry, cut off, or has no clearly readable passenger name + passport/ID number, omit it (return "passengers": [] if none are readable) and increment "unreadableCount".
+3. Extract the EXACT passport/ID number (5-12 alphanumeric chars from Passport No / Document No / رقم الجواز / MRZ line 2).
+4. Extract the passenger's OWN nationality ONLY from Nationality / Citizen / الجنسية / MRZ country code (expand TJK->Tajikistan, UZB->Uzbekistan, PAK->Pakistan, IND->India, IDN->Indonesia, EGY->Egypt, TUR->Turkey, GBR->United Kingdom, USA->United States). NEVER copy Saudi Arabia from the visa header, embassy, sponsor, hotel, or address.
+5. Set "documentType" to "VISA" for visa documents (keeping the EXACT printed visa type: UMRAH, TOURIST, TOURIST VISIT, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL) or "PASSPORT" for standalone passports/Iqama ("RESIDENT" if Saudi Iqama, "TOURIST VISIT" if GCC/US/UK/EU resident or valid used US/UK/Schengen visa, otherwise "-").
+6. Set "confidence" to "HIGH" ONLY when both fullName and passportNo are 100% legible, otherwise "LOW".
 Return ONLY valid JSON:
-{"documentType":"VISA|PASSPORT","passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
+{"documentType":"VISA|PASSPORT","unreadableCount":0,"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT","confidence":"HIGH|LOW"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
-const REVERIFICATION_PROMPT = `Targeted Verification Pass: Carefully re-read this passport/visa/Iqama document and verify EACH passenger's exact fields independently.
-RULES:
-1. Check MRZ lines (P<XXX... and Line 2 passport + 3-letter country code) and explicit labels (Passport No / رقم الجواز, Nationality / الجنسية, Visa Type / نوع التأشيرة).
+const REVERIFICATION_PROMPT = `Targeted Verification Pass: Re-read this passport/visa/Iqama document and verify EACH passenger's exact fields independently.
+STRICT RULES:
+1. NEVER guess or invent unreadable characters. Only return fields clearly visible in MRZ lines (P<XXX... and Line 2) or explicit labels (Passport No / رقم الجواز, Nationality / الجنسية, Visa Type / نوع التأشيرة).
 2. Never copy nationality or visaType from another passenger or from Saudi visa/embassy/hotel headers.
 3. Expand 3-letter ISO codes (TJK->Tajikistan, UZB->Uzbekistan, IDN->Indonesia, PAK->Pakistan, EGY->Egypt, IND->India, TUR->Turkey).
-4. Set "documentType" to "VISA" for visa documents (keeping the exact printed visa type) or "PASSPORT" for standalone passports/Iqama ("RESIDENT" if Saudi Iqama, "TOURIST VISIT" if GCC/US/UK/EU resident or valid US/UK/Schengen visa).
+4. Set "documentType" to "VISA" for visa documents (preserving printed visa type) or "PASSPORT" for standalone passports/Iqama ("RESIDENT" if Saudi Iqama, "TOURIST VISIT" if GCC/US/UK/EU resident or valid US/UK/Schengen visa).
 Return ONLY valid JSON:
-{"documentType":"VISA|PASSPORT","passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
+{"documentType":"VISA|PASSPORT","unreadableCount":0,"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT","confidence":"HIGH|LOW"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
 function inferMimeType(file: File): string {
   const rawType = (file.type || '').trim().toLowerCase();
@@ -133,12 +165,27 @@ function parseJsonSafely(rawText: string): unknown {
   }
 }
 
+function sanitizeTripField(val: unknown, maxLen = 120): string | undefined {
+  if (val === null || val === undefined) return undefined;
+  const cleaned = sanitizeCleanText(String(val));
+  if (
+    !cleaned ||
+    cleaned.length < 2 ||
+    /^(null|undefined|unknown|unreadable|none|n\/?a|-)$/i.test(cleaned) ||
+    isLikelyGarbageText(cleaned)
+  ) {
+    return undefined;
+  }
+  return cleaned.slice(0, maxLen);
+}
+
 function sanitizeAiResult(
   raw: unknown,
   rawContext?: string
 ): {
   passengers: ExtractedPassenger[];
   extractedTrip: ExtractedTripMetadata;
+  rejectedCount: number;
 } {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   let rawPassengers: unknown[] = [];
@@ -153,62 +200,80 @@ function sanitizeAiResult(
     rawPassengers = [obj];
   }
 
-  const passengers: ExtractedPassenger[] = rawPassengers
-    .slice(0, 45)
-    .map((p) => {
-      const item = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
-      const rawName =
-        item.fullName ??
-        item.name ??
-        item.passengerName ??
-        item.passenger_name ??
-        item.full_name ??
-        '';
-      const rawPassport =
-        item.passportNo ??
-        item.passportNumber ??
-        item.passport_no ??
-        item.passport_number ??
-        item.passport ??
-        item.documentNo ??
-        '';
-      const rawNationality =
-        item.nationality ?? item.country ?? '';
-      const rawVisa =
-        item.visaType ?? item.visa_type ?? item.visa ?? '';
+  let rejectedCount =
+    typeof obj.unreadableCount === 'number' && obj.unreadableCount > 0
+      ? Math.floor(obj.unreadableCount)
+      : 0;
 
-      const normPassport = normalizePassportNo(String(rawPassport));
-      const normNat = normalizeNationality(String(rawNationality));
-      const normVisa = sanitizeCleanText(String(rawVisa)).toUpperCase();
-      const docType = String(item.documentType ?? obj.documentType ?? '')
-        .trim()
-        .toUpperCase();
-      const isVisaDoc = docType === 'VISA';
-      const hasExplicitVisa = Boolean(normVisa && normVisa !== '-');
+  const passengers: ExtractedPassenger[] = [];
+  for (const p of rawPassengers.slice(0, 45)) {
+    const item = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
+    const confidence = String(item.confidence ?? 'HIGH').trim().toUpperCase();
+    if (confidence === 'LOW') {
+      rejectedCount += 1;
+      continue;
+    }
 
-      let finalVisa = normVisa;
-      if (isVisaDoc) {
-        finalVisa = hasExplicitVisa
-          ? normVisa
-          : normNat || rawContext
-            ? classifyPassportVisaType(normNat, rawContext)
-            : '-';
-      } else if (normVisa === 'RESIDENT' || normVisa === 'TOURIST VISIT') {
-        finalVisa = normVisa;
-      } else if (docType === 'PASSPORT' || !hasExplicitVisa) {
-        finalVisa = classifyPassportVisaType(normNat, rawContext);
-      } else {
-        finalVisa = normVisa;
-      }
+    const rawName =
+      item.fullName ??
+      item.name ??
+      item.passengerName ??
+      item.passenger_name ??
+      item.full_name ??
+      '';
+    const rawPassport =
+      item.passportNo ??
+      item.passportNumber ??
+      item.passport_no ??
+      item.passport_number ??
+      item.passport ??
+      item.documentNo ??
+      '';
+    const rawNationality = item.nationality ?? item.country ?? '';
+    const rawVisa = item.visaType ?? item.visa_type ?? item.visa ?? '';
 
-      return {
-        fullName: sanitizeCleanText(String(rawName)),
-        passportNo: normPassport,
-        nationality: normNat || '-',
-        visaType: finalVisa || '-',
-      };
-    })
-    .filter((p) => p.fullName.length >= 2);
+    const normPassport = normalizePassportNo(String(rawPassport));
+    const normNat = normalizeNationality(String(rawNationality));
+    const normVisa = sanitizeCleanText(String(rawVisa)).toUpperCase();
+    const docType = String(item.documentType ?? obj.documentType ?? '')
+      .trim()
+      .toUpperCase();
+    const isVisaDoc = docType === 'VISA';
+    const hasExplicitVisa = Boolean(
+      normVisa &&
+        normVisa !== '-' &&
+        !/^(NULL|UNDEFINED|UNKNOWN|NONE|N\/?A)$/i.test(normVisa)
+    );
+
+    let finalVisa = normVisa;
+    if (isVisaDoc) {
+      finalVisa = hasExplicitVisa
+        ? normVisa
+        : normNat || rawContext
+          ? classifyPassportVisaType(normNat, rawContext)
+          : '-';
+    } else if (normVisa === 'RESIDENT' || normVisa === 'TOURIST VISIT') {
+      finalVisa = normVisa;
+    } else if (docType === 'PASSPORT' || !hasExplicitVisa) {
+      finalVisa = classifyPassportVisaType(normNat, rawContext);
+    } else {
+      finalVisa = normVisa;
+    }
+
+    const candidate: ExtractedPassenger = {
+      fullName: sanitizeCleanText(String(rawName)),
+      passportNo: normPassport,
+      nationality: normNat || '-',
+      visaType: finalVisa || '-',
+    };
+
+    if (!isVerifiedExtractedPassenger(candidate)) {
+      rejectedCount += 1;
+      continue;
+    }
+
+    passengers.push(candidate);
+  }
 
   const rawTrip = (
     obj.extractedTrip && typeof obj.extractedTrip === 'object'
@@ -216,42 +281,69 @@ function sanitizeAiResult(
       : {}
   ) as Record<string, unknown>;
 
+  const customerName = sanitizeTripField(rawTrip.customerName);
+  const originCity = sanitizeTripField(rawTrip.originCity);
+  const destinationCity = sanitizeTripField(rawTrip.destinationCity);
+  const tripDate = sanitizeTripField(rawTrip.tripDate, 30);
+  const tripTime = sanitizeTripField(rawTrip.tripTime, 20);
+
   const extractedTrip: ExtractedTripMetadata = {
-    ...(rawTrip.customerName ? { customerName: sanitizeCleanText(String(rawTrip.customerName)) } : {}),
-    ...(rawTrip.originCity ? { originCity: sanitizeCleanText(String(rawTrip.originCity)) } : {}),
-    ...(rawTrip.destinationCity
-      ? { destinationCity: sanitizeCleanText(String(rawTrip.destinationCity)) }
-      : {}),
-    ...(rawTrip.tripDate ? { tripDate: sanitizeCleanText(String(rawTrip.tripDate)) } : {}),
-    ...(rawTrip.tripTime ? { tripTime: sanitizeCleanText(String(rawTrip.tripTime)) } : {}),
+    ...(customerName ? { customerName } : {}),
+    ...(originCity ? { originCity } : {}),
+    ...(destinationCity ? { destinationCity } : {}),
+    ...(tripDate ? { tripDate } : {}),
+    ...(tripTime ? { tripTime } : {}),
   };
 
-  return { passengers, extractedTrip };
+  return { passengers, extractedTrip, rejectedCount };
+}
+
+interface GeminiInlineMedia {
+  mimeType: string;
+  base64Data: string;
 }
 
 async function tryGeminiExtraction(
-  base64Data: string,
-  mimeType: string,
+  mediaParts: GeminiInlineMedia[],
   promptText: string = AI_EXTRACTION_PROMPT,
   rawContext?: string
 ): Promise<{
-  result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
+  result: {
+    passengers: ExtractedPassenger[];
+    extractedTrip: ExtractedTripMetadata;
+    rejectedCount: number;
+  } | null;
   modelUsed?: string;
+  keySlot?: number;
   diagnostic?: string;
 }> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return { result: null };
+  const apiKeys = getRotatedGeminiApiKeys();
+  if (apiKeys.length === 0) return { result: null };
 
   const errors: string[] = [];
-  const tried = new Set<string>();
-  const modelsToTry: string[] = cachedWinningGeminiModel
-    ? [cachedWinningGeminiModel, ...GEMINI_CANDIDATE_MODELS]
-    : [...GEMINI_CANDIDATE_MODELS];
+  const baseModels = GEMINI_CANDIDATE_MODELS.filter(
+    (m) => !unavailableGeminiModels404.has(m)
+  );
+  const modelsToTry: string[] =
+    baseModels.length > 0 ? [...baseModels] : [...GEMINI_CANDIDATE_MODELS];
 
-  const attemptModel = async (model: string, useJsonMode = true): Promise<{
+  const attemptWithKeyAndModel = async (
+    apiKey: string,
+    model: string,
+    useJsonMode = true
+  ): Promise<{
     status: number;
-    result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
+    result: {
+      passengers: ExtractedPassenger[];
+      extractedTrip: ExtractedTripMetadata;
+      rejectedCount: number;
+    } | null;
   }> => {
+    const parts: Array<Record<string, unknown>> = [{ text: promptText }];
+    for (const m of mediaParts) {
+      parts.push({ inlineData: { mimeType: m.mimeType, data: m.base64Data } });
+    }
+
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
@@ -261,34 +353,27 @@ async function tryGeminiExtraction(
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: promptText },
-                { inlineData: { mimeType, data: base64Data } },
-              ],
-            },
-          ],
+          contents: [{ parts }],
           generationConfig: useJsonMode
-            ? { responseMimeType: 'application/json', temperature: 0.1 }
-            : { temperature: 0.1 },
+            ? { responseMimeType: 'application/json', temperature: 0.0 }
+            : { temperature: 0.0 },
         }),
         signal:
           typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-            ? AbortSignal.timeout(10000)
+            ? AbortSignal.timeout(14000)
             : undefined,
       }
     );
 
     if (!res.ok) {
-      if (useJsonMode && (res.status === 400 || res.status === 404)) {
-        return attemptModel(model, false);
+      if (useJsonMode && res.status === 400) {
+        return attemptWithKeyAndModel(apiKey, model, false);
       }
       const errBody = (await res.json().catch(() => ({}))) as {
         error?: { message?: string; status?: string };
       };
       const msg = errBody.error?.message ?? errBody.error?.status ?? `HTTP ${res.status}`;
-      errors.push(`${model}: ${res.status} ${msg}`);
+      errors.push(`${model}: ${res.status} ${msg.slice(0, 120)}`);
       return { status: res.status, result: null };
     }
 
@@ -303,49 +388,36 @@ async function tryGeminiExtraction(
 
     const parsedJson = parseJsonSafely(text);
     const sanitized = sanitizeAiResult(parsedJson, rawContext);
-    if (sanitized.passengers.length === 0) {
-      errors.push(`${model}: returned 200 with 0 passengers`);
-    }
     return { status: 200, result: sanitized };
   };
 
-  let saw404 = false;
   for (const model of modelsToTry) {
-    if (tried.has(model)) continue;
-    tried.add(model);
-    try {
-      const attempt = await attemptModel(model);
-      if (attempt.result) {
-        cachedWinningGeminiModel = model;
-        return { result: attempt.result, modelUsed: model };
-      }
-      if (attempt.status === 401 || attempt.status === 403) {
-        break;
-      }
-      if (attempt.status === 404) {
-        saw404 = true;
-      }
-    } catch (err: unknown) {
-      errors.push(
-        `${model}: ${err instanceof Error ? err.message : 'parse/network error'}`
-      );
-    }
-  }
-
-  // Dynamic model discovery fallback if hardcoded models returned 404
-  if (saw404) {
-    const discovered = await discoverAvailableGeminiFlashModels(apiKey);
-    for (const model of discovered) {
-      if (tried.has(model)) continue;
-      tried.add(model);
+    let modelNotFound = false;
+    for (let kIdx = 0; kIdx < apiKeys.length; kIdx++) {
+      const key = apiKeys[kIdx];
+      if (!key) continue;
       try {
-        const attempt = await attemptModel(model);
+        const attempt = await attemptWithKeyAndModel(key, model);
         if (attempt.result) {
-          cachedWinningGeminiModel = model;
-          return { result: attempt.result, modelUsed: model };
+          return {
+            result: attempt.result,
+            modelUsed: model,
+            keySlot: kIdx + 1,
+          };
         }
-        if (attempt.status === 401 || attempt.status === 403) {
-          break;
+        if (attempt.status === 404) {
+          unavailableGeminiModels404.add(model);
+          modelNotFound = true;
+          break; // 404 is model-level, no need to retry same model with key 2
+        }
+        if (
+          attempt.status === 429 ||
+          attempt.status === 401 ||
+          attempt.status === 403 ||
+          attempt.status >= 500
+        ) {
+          // Immediately rotate to secondary Gemini API key if available
+          continue;
         }
       } catch (err: unknown) {
         errors.push(
@@ -353,11 +425,39 @@ async function tryGeminiExtraction(
         );
       }
     }
+    if (modelNotFound) continue;
+  }
+
+  // Dynamic model discovery fallback if hardcoded models returned 404
+  if (apiKeys[0]) {
+    const discovered = await discoverAvailableGeminiFlashModels(apiKeys[0]);
+    for (const model of discovered) {
+      if (modelsToTry.includes(model)) continue;
+      for (let kIdx = 0; kIdx < apiKeys.length; kIdx++) {
+        const key = apiKeys[kIdx];
+        if (!key) continue;
+        try {
+          const attempt = await attemptWithKeyAndModel(key, model);
+          if (attempt.result) {
+            return {
+              result: attempt.result,
+              modelUsed: model,
+              keySlot: kIdx + 1,
+            };
+          }
+          if (attempt.status === 404) break;
+        } catch (err: unknown) {
+          errors.push(
+            `${model}: ${err instanceof Error ? err.message : 'parse/network error'}`
+          );
+        }
+      }
+    }
   }
 
   return {
     result: null,
-    diagnostic: errors.length > 0 ? `Gemini error: ${errors[0]}` : undefined,
+    diagnostic: errors.length > 0 ? `Gemini: ${errors[0]}` : undefined,
   };
 }
 
@@ -367,10 +467,10 @@ const GROQ_VISION_MODELS = [
 ] as const;
 
 const GROQ_TEXT_MODELS = [
-  'llama-3.1-8b-instant',
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
   'qwen/qwen3-32b',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'llama-3.1-8b-instant',
 ] as const;
 
 let cachedWinningGroqTextModel: string | null = null;
@@ -379,7 +479,11 @@ async function tryGroqVisionExtraction(
   base64Data: string,
   mimeType: string
 ): Promise<{
-  result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
+  result: {
+    passengers: ExtractedPassenger[];
+    extractedTrip: ExtractedTripMetadata;
+    rejectedCount: number;
+  } | null;
   diagnostic?: string;
 }> {
   const groqKey = process.env.GROQ_API_KEY?.trim();
@@ -396,7 +500,7 @@ async function tryGroqVisionExtraction(
         },
         body: JSON.stringify({
           model,
-          temperature: 0.1,
+          temperature: 0.0,
           max_tokens: 950,
           response_format: { type: 'json_object' },
           messages: [
@@ -414,7 +518,7 @@ async function tryGroqVisionExtraction(
         }),
         signal:
           typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-            ? AbortSignal.timeout(7500)
+            ? AbortSignal.timeout(8500)
             : undefined,
       });
 
@@ -447,7 +551,7 @@ async function tryGroqVisionExtraction(
         result: sanitized,
         diagnostic:
           sanitized.passengers.length === 0
-            ? 'Groq vision returned 0 passengers'
+            ? 'No verified passengers could be read clearly from image.'
             : undefined,
       };
     } catch (err: unknown) {
@@ -458,7 +562,11 @@ async function tryGroqVisionExtraction(
 }
 
 async function tryGroqTextExtraction(rawText: string): Promise<{
-  result: { passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null;
+  result: {
+    passengers: ExtractedPassenger[];
+    extractedTrip: ExtractedTripMetadata;
+    rejectedCount: number;
+  } | null;
   diagnostic?: string;
 }> {
   const groqKey = process.env.GROQ_API_KEY?.trim();
@@ -482,7 +590,7 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
         },
         body: JSON.stringify({
           model,
-          temperature: 0.1,
+          temperature: 0.0,
           max_tokens: 950,
           response_format: { type: 'json_object' },
           messages: [
@@ -494,7 +602,7 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
         }),
         signal:
           typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-            ? AbortSignal.timeout(7500)
+            ? AbortSignal.timeout(8000)
             : undefined,
       });
 
@@ -537,61 +645,103 @@ async function tryGroqTextExtraction(rawText: string): Promise<{
   return { result: null, diagnostic: lastDiagnostic };
 }
 
-async function tryOpenAiExtraction(
-  base64Data: string,
-  mimeType: string
-): Promise<{ passengers: ExtractedPassenger[]; extractedTrip: ExtractedTripMetadata } | null> {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey || !mimeType.startsWith('image/')) return null;
-
-  try {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: AI_EXTRACTION_PROMPT },
-              {
-                type: 'image_url',
-                image_url: { url: `data:${mimeType};base64,${base64Data}` },
-              },
-            ],
-          },
-        ],
-      }),
-    });
-
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = json.choices?.[0]?.message?.content;
-    if (!content) return null;
-    return sanitizeAiResult(JSON.parse(extractJsonText(content)));
-  } catch {
-    return null;
-  }
-}
-
 export async function POST(request: Request) {
   try {
     assertRole(getSessionFromRequest(request), ['ADMIN', 'DRIVER']);
 
+    const geminiKeys = getRotatedGeminiApiKeys();
+    const hasGeminiKey = geminiKeys.length > 0;
     const hasGroqKey = Boolean(process.env.GROQ_API_KEY?.trim());
-    const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
+
     const formData = await request.formData();
-    const file = formData.get('file');
+    const batchEntries = formData
+      .getAll('files')
+      .filter((f): f is File => f instanceof File);
+    const singleFile = formData.get('file');
     const ocrText = formData.get('ocrText');
 
-    if (typeof ocrText === 'string' && ocrText.trim().length > 0 && !(file instanceof File)) {
+    // A. Multi-Image Batch Upload (up to 6 images in a single Gemini 3.5 Flash-Lite call)
+    if (batchEntries.length > 0) {
+      const slice = batchEntries.slice(0, MAX_BATCH_FILES);
+      const mediaParts: GeminiInlineMedia[] = [];
+      for (const f of slice) {
+        if (f.size > MAX_FILE_BYTES) continue;
+        const mt = inferMimeType(f);
+        if (!mt.startsWith('image/')) continue;
+        const buf = Buffer.from(await f.arrayBuffer());
+        mediaParts.push({ mimeType: mt, base64Data: buf.toString('base64') });
+      }
+
+      if (mediaParts.length === 0) {
+        return NextResponse.json(
+          { error: 'No valid image files in batch' },
+          { status: 400 }
+        );
+      }
+
+      if (hasGeminiKey) {
+        const geminiBatch = await tryGeminiExtraction(mediaParts, AI_EXTRACTION_PROMPT);
+        if (geminiBatch.result && geminiBatch.result.passengers.length > 0) {
+          const unverifiedCount = Math.max(
+            geminiBatch.result.rejectedCount,
+            mediaParts.length > geminiBatch.result.passengers.length
+              ? mediaParts.length - geminiBatch.result.passengers.length
+              : 0
+          );
+          return NextResponse.json({
+            ok: true,
+            passengers: geminiBatch.result.passengers,
+            extractedTrip: geminiBatch.result.extractedTrip,
+            unverifiedCount,
+            method: `gemini:${geminiBatch.modelUsed ?? 'gemini-3.5-flash-lite'}:batch`,
+          });
+        }
+      }
+
+      // Fallback per-image via Groq Vision if Gemini rate-limited or unavailable
+      const fallbackPassengers: ExtractedPassenger[] = [];
+      const fallbackTrip: ExtractedTripMetadata = {};
+      let unverifiedCount = 0;
+      for (const part of mediaParts) {
+        const gv = await tryGroqVisionExtraction(part.base64Data, part.mimeType);
+        if (gv.result && gv.result.passengers.length > 0) {
+          fallbackPassengers.push(...gv.result.passengers);
+          Object.assign(fallbackTrip, gv.result.extractedTrip);
+          unverifiedCount += gv.result.rejectedCount;
+        } else {
+          unverifiedCount += 1;
+        }
+      }
+
+      return NextResponse.json({
+        ok: true,
+        passengers: fallbackPassengers.slice(0, 45),
+        extractedTrip: fallbackTrip,
+        unverifiedCount,
+        needsClientOcr: fallbackPassengers.length === 0,
+        method: fallbackPassengers.length > 0 ? 'groq:vision_batch' : 'batch_needs_ocr',
+      });
+    }
+
+    // B. Text / Client OCR Text Submission
+    if (typeof ocrText === 'string' && ocrText.trim().length > 0 && !(singleFile instanceof File)) {
+      if (hasGeminiKey) {
+        const geminiTxt = await tryGeminiExtraction(
+          [],
+          `${AI_EXTRACTION_PROMPT}\n\nText:\n${ocrText.slice(0, 12000)}`,
+          ocrText
+        );
+        if (geminiTxt.result && geminiTxt.result.passengers.length > 0) {
+          return NextResponse.json({
+            ok: true,
+            passengers: geminiTxt.result.passengers,
+            extractedTrip: geminiTxt.result.extractedTrip,
+            unverifiedCount: geminiTxt.result.rejectedCount,
+            method: `gemini:${geminiTxt.modelUsed ?? 'gemini-3.5-flash-lite'}`,
+          });
+        }
+      }
+
       const groqOcr = await tryGroqTextExtraction(ocrText);
       if (groqOcr.result && groqOcr.result.passengers.length > 0) {
         const activeMethod = `groq:${cachedWinningGroqTextModel ?? 'text'}`;
@@ -599,48 +749,41 @@ export async function POST(request: Request) {
           ok: true,
           passengers: groqOcr.result.passengers,
           extractedTrip: groqOcr.result.extractedTrip,
+          unverifiedCount: groqOcr.result.rejectedCount,
           method: activeMethod,
-          debug: {
-            method: activeMethod,
-            hasGroqKey,
-            hasGeminiKey,
-            ocrTextLength: ocrText.trim().length,
-          },
         });
       }
 
       const parsed = parsePassengersAndTripFromText(ocrText);
+      const verifiedParsed = parsed.passengers.filter((p) => isVerifiedExtractedPassenger(p));
       return NextResponse.json({
         ok: true,
-        passengers: parsed.passengers,
+        passengers: verifiedParsed,
         extractedTrip: parsed.extractedTrip,
+        unverifiedCount: parsed.passengers.length - verifiedParsed.length,
         method: 'ocr_text_parser',
-        diagnostic: groqOcr.diagnostic,
-        debug: {
-          method: 'ocr_text_parser',
-          hasGroqKey,
-          hasGeminiKey,
-          groqStatus: groqOcr.diagnostic,
-          ocrTextLength: ocrText.trim().length,
-        },
+        diagnostic:
+          verifiedParsed.length === 0
+            ? 'Could not verify legible passenger name & passport number from text.'
+            : undefined,
       });
     }
 
-    if (!(file instanceof File)) {
+    if (!(singleFile instanceof File)) {
       return NextResponse.json(
         { error: 'Missing file in multipart/form-data' },
         { status: 400 }
       );
     }
 
-    if (file.size > MAX_FILE_BYTES) {
+    if (singleFile.size > MAX_FILE_BYTES) {
       return NextResponse.json(
         { error: 'File exceeds maximum allowed size of 10 MB' },
         { status: 413 }
       );
     }
 
-    const mimeType = inferMimeType(file);
+    const mimeType = inferMimeType(singleFile);
     if (!ALLOWED_MIME_TYPES.has(mimeType)) {
       return NextResponse.json(
         {
@@ -651,218 +794,140 @@ export async function POST(request: Request) {
       );
     }
 
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
+    const buffer = Buffer.from(await singleFile.arrayBuffer());
     const base64Data = buffer.toString('base64');
+    const extractedPdfOrRawText =
+      mimeType === 'application/pdf'
+        ? extractTextFromPdfBuffer(buffer)
+        : mimeType === 'text/plain' || mimeType === 'text/csv'
+          ? buffer.toString('utf8')
+          : undefined;
 
+    // 1. PRIMARY: Gemini (gemini-3.5-flash-lite first + alternate-day key rotation)
+    let geminiDiagnostic: string | undefined;
+    if (hasGeminiKey) {
+      const geminiPrimary =
+        mimeType === 'text/plain' || mimeType === 'text/csv'
+          ? await tryGeminiExtraction(
+              [],
+              `${AI_EXTRACTION_PROMPT}\n\nText:\n${(extractedPdfOrRawText ?? '').slice(0, 12000)}`,
+              extractedPdfOrRawText
+            )
+          : await tryGeminiExtraction(
+              [{ mimeType, base64Data }],
+              AI_EXTRACTION_PROMPT,
+              extractedPdfOrRawText
+            );
+      geminiDiagnostic = geminiPrimary.diagnostic;
+
+      if (geminiPrimary.result && geminiPrimary.result.passengers.length > 0) {
+        let finalPassengers = geminiPrimary.result.passengers;
+        let reverified = false;
+
+        if (
+          extractedPdfOrRawText &&
+          finalPassengers.some((p) => needsReverification(p, extractedPdfOrRawText))
+        ) {
+          const detParsed = parsePassengersAndTripFromText(extractedPdfOrRawText);
+          const verifiedDet = detParsed.passengers.filter((p) =>
+            isVerifiedExtractedPassenger(p)
+          );
+          if (verifiedDet.length > 0) {
+            finalPassengers = mergeVerifiedPassengers(
+              finalPassengers,
+              verifiedDet,
+              extractedPdfOrRawText
+            ).filter((p) => isVerifiedExtractedPassenger(p));
+            reverified = true;
+          }
+        }
+
+        return NextResponse.json({
+          ok: true,
+          passengers: finalPassengers,
+          extractedTrip: geminiPrimary.result.extractedTrip,
+          unverifiedCount: geminiPrimary.result.rejectedCount,
+          method: `gemini:${geminiPrimary.modelUsed ?? 'gemini-3.5-flash-lite'}`,
+          reverified,
+        });
+      }
+    }
+
+    // 2. FALLBACK: Groq Vision / Groq Text (qwen/qwen3.8-27b -> qwen3-32b -> llama-4-scout)
     let groqDiagnostic: string | undefined;
-
-    // 1. Primary: Fast Groq extraction (Vision for images, Text LLM for clean PDF/CSV/TXT)
     if (mimeType.startsWith('image/')) {
       const groqVision = await tryGroqVisionExtraction(base64Data, mimeType);
       groqDiagnostic = groqVision.diagnostic;
       if (groqVision.result && groqVision.result.passengers.length > 0) {
-        let finalPassengers = groqVision.result.passengers;
-        let finalMethod = 'groq:llama-4-scout-17b-16e-instruct';
-        let reverified = false;
-
-        if (hasGeminiKey && finalPassengers.some((p) => needsReverification(p))) {
-          const geminiVerify = await tryGeminiExtraction(
-            base64Data,
-            mimeType,
-            REVERIFICATION_PROMPT
-          );
-          if (geminiVerify.result && geminiVerify.result.passengers.length > 0) {
-            finalPassengers = mergeVerifiedPassengers(
-              finalPassengers,
-              geminiVerify.result.passengers
-            );
-            finalMethod = `groq+gemini_verified:${geminiVerify.modelUsed ?? 'flash'}`;
-            reverified = true;
-          }
-        }
-
         return NextResponse.json({
           ok: true,
-          passengers: finalPassengers,
+          passengers: groqVision.result.passengers,
           extractedTrip: groqVision.result.extractedTrip,
-          method: finalMethod,
-          reverified,
+          unverifiedCount: groqVision.result.rejectedCount,
+          method: 'groq:vision_fallback',
         });
       }
-    } else if (mimeType === 'application/pdf') {
-      const pdfText = extractTextFromPdfBuffer(buffer);
-      if (pdfText.trim().length >= 20) {
-        const groqPdf = await tryGroqTextExtraction(pdfText);
-        groqDiagnostic = groqPdf.diagnostic;
-        if (groqPdf.result && groqPdf.result.passengers.length > 0) {
-          let finalPassengers = groqPdf.result.passengers;
-          let finalMethod = `groq:${cachedWinningGroqTextModel ?? 'text'}`;
-          let reverified = false;
-
-          if (finalPassengers.some((p) => needsReverification(p, pdfText))) {
-            const detParsed = parsePassengersAndTripFromText(pdfText);
-            if (detParsed.passengers.length > 0) {
-              finalPassengers = mergeVerifiedPassengers(
-                finalPassengers,
-                detParsed.passengers,
-                pdfText
-              );
-              reverified = true;
-            }
-            if (hasGeminiKey && finalPassengers.some((p) => needsReverification(p, pdfText))) {
-              const geminiVerify = await tryGeminiExtraction(
-                base64Data,
-                mimeType,
-                REVERIFICATION_PROMPT,
-                pdfText
-              );
-              if (geminiVerify.result && geminiVerify.result.passengers.length > 0) {
-                finalPassengers = mergeVerifiedPassengers(
-                  finalPassengers,
-                  geminiVerify.result.passengers,
-                  pdfText
-                );
-                finalMethod = `${finalMethod}+gemini_verified`;
-                reverified = true;
-              }
-            }
-          }
-
-          return NextResponse.json({
-            ok: true,
-            passengers: finalPassengers,
-            extractedTrip: groqPdf.result.extractedTrip,
-            method: finalMethod,
-            reverified,
-          });
-        }
-      }
-    } else if (mimeType === 'text/plain' || mimeType === 'text/csv') {
-      const rawText = buffer.toString('utf8');
-      const groqTxt = await tryGroqTextExtraction(rawText);
+    } else if (extractedPdfOrRawText && extractedPdfOrRawText.trim().length >= 20) {
+      const groqTxt = await tryGroqTextExtraction(extractedPdfOrRawText);
       groqDiagnostic = groqTxt.diagnostic;
       if (groqTxt.result && groqTxt.result.passengers.length > 0) {
-        let finalPassengers = groqTxt.result.passengers;
-        let reverified = false;
-        if (finalPassengers.some((p) => needsReverification(p, rawText))) {
-          const detParsed = parsePassengersAndTripFromText(rawText);
-          if (detParsed.passengers.length > 0) {
-            finalPassengers = mergeVerifiedPassengers(
-              finalPassengers,
-              detParsed.passengers,
-              rawText
-            );
-            reverified = true;
-          }
-        }
         return NextResponse.json({
           ok: true,
-          passengers: finalPassengers,
+          passengers: groqTxt.result.passengers,
           extractedTrip: groqTxt.result.extractedTrip,
+          unverifiedCount: groqTxt.result.rejectedCount,
           method: `groq:${cachedWinningGroqTextModel ?? 'text'}`,
-          reverified,
         });
       }
-    }
-
-    // 2. Fallback: Gemini Vision / Multimodal PDF extraction if GEMINI_API_KEY is configured
-    const geminiAttempt = await tryGeminiExtraction(base64Data, mimeType);
-    if (geminiAttempt.result && geminiAttempt.result.passengers.length > 0) {
-      return NextResponse.json({
-        ok: true,
-        passengers: geminiAttempt.result.passengers,
-        extractedTrip: geminiAttempt.result.extractedTrip,
-        method: `gemini:${geminiAttempt.modelUsed ?? 'flash'}`,
-      });
-    }
-
-    // 3. Fallback: OpenAI Vision if configured (for images)
-    const openAiResult = await tryOpenAiExtraction(base64Data, mimeType);
-    if (openAiResult && openAiResult.passengers.length > 0) {
-      return NextResponse.json({
-        ok: true,
-        passengers: openAiResult.passengers,
-        extractedTrip: openAiResult.extractedTrip,
-        method: 'openai_vision',
-      });
     }
 
     const combinedDiagnostic =
+      geminiDiagnostic ??
       groqDiagnostic ??
-      geminiAttempt.diagnostic ??
-      (!hasGroqKey && !hasGeminiKey
-        ? 'Neither GROQ_API_KEY nor GEMINI_API_KEY is set on server.'
+      (!hasGeminiKey && !hasGroqKey
+        ? 'Neither GEMINI_API_KEY nor GROQ_API_KEY is configured.'
         : undefined);
 
-    // 3. Built-in deterministic fallback parser (PDF text / CSV / TXT / client OCR text)
-    let fallbackText = '';
-    let method = 'text_parser';
-
-    if (mimeType === 'application/pdf') {
-      fallbackText = extractTextFromPdfBuffer(buffer);
-      method = 'pdf_text_parser';
-    } else if (mimeType === 'text/plain' || mimeType === 'text/csv') {
-      fallbackText = buffer.toString('utf8');
-      method = 'text_parser';
-    } else if (typeof ocrText === 'string' && ocrText.trim().length > 0) {
-      fallbackText = ocrText;
-      method = 'ocr_text_parser';
-    } else {
-      return NextResponse.json({
-        ok: true,
-        passengers: [],
-        extractedTrip: {},
-        method: 'no_ai_key_for_image',
-        diagnostic:
-          combinedDiagnostic ?? 'No passengers extracted for this image.',
-        debug: {
-          method: 'no_ai_key_for_image',
-          hasGroqKey,
-          hasGeminiKey,
-          groqStatus: groqDiagnostic ?? 'none',
-          geminiStatus: geminiAttempt.diagnostic ?? 'empty_result',
-          ocrTextLength: 0,
-        },
-      });
-    }
-
-    const parsed = parsePassengersAndTripFromText(fallbackText);
-    if (mimeType === 'application/pdf' && parsed.passengers.length === 0) {
-      return NextResponse.json({
-        ok: true,
-        passengers: [],
-        extractedTrip: parsed.extractedTrip,
-        method: 'pdf_needs_ocr',
-        needsClientOcr: true,
-        diagnostic:
-          combinedDiagnostic ??
-          'Scanned PDF detected; running on-device OCR.',
-        debug: {
+    // 3. FALLBACK: Deterministic text parser (only verified rows with valid name + passport)
+    if (extractedPdfOrRawText !== undefined) {
+      const parsed = parsePassengersAndTripFromText(extractedPdfOrRawText);
+      const verifiedParsed = parsed.passengers.filter((p) =>
+        isVerifiedExtractedPassenger(p)
+      );
+      if (mimeType === 'application/pdf' && verifiedParsed.length === 0) {
+        return NextResponse.json({
+          ok: true,
+          passengers: [],
+          extractedTrip: {},
           method: 'pdf_needs_ocr',
-          hasGroqKey,
-          hasGeminiKey,
-          groqStatus: groqDiagnostic ?? 'none',
-          geminiStatus: geminiAttempt.diagnostic ?? 'empty_result',
-          ocrTextLength: fallbackText.length,
-        },
+          needsClientOcr: true,
+          diagnostic:
+            combinedDiagnostic ?? 'Scanned PDF detected; running on-device OCR.',
+        });
+      }
+      return NextResponse.json({
+        ok: true,
+        passengers: verifiedParsed,
+        extractedTrip: verifiedParsed.length > 0 ? parsed.extractedTrip : {},
+        unverifiedCount: parsed.passengers.length - verifiedParsed.length,
+        method: mimeType === 'application/pdf' ? 'pdf_text_parser' : 'text_parser',
+        diagnostic:
+          verifiedParsed.length === 0
+            ? 'Document text was unclear or missing valid passport numbers. Please re-scan or enter manually.'
+            : combinedDiagnostic,
       });
     }
 
     return NextResponse.json({
       ok: true,
-      passengers: parsed.passengers,
-      extractedTrip: parsed.extractedTrip,
-      method,
-      diagnostic: combinedDiagnostic,
-      debug: {
-        method,
-        hasGroqKey,
-        hasGeminiKey,
-        groqStatus: groqDiagnostic ?? 'ok',
-        geminiStatus: geminiAttempt.diagnostic ?? 'ok',
-        ocrTextLength: fallbackText.length,
-      },
+      passengers: [],
+      extractedTrip: {},
+      unverifiedCount: 1,
+      needsClientOcr: true,
+      method: 'unverified_image',
+      diagnostic:
+        combinedDiagnostic ??
+        'Image was unclear or missing a legible name & passport number.',
     });
   } catch (err: unknown) {
     if (err instanceof AuthError) {
@@ -879,10 +944,6 @@ export async function POST(request: Request) {
       method: 'server_error_fallback',
       needsClientOcr: true,
       diagnostic: `Server extraction fallback: ${errMsg}`,
-      debug: {
-        method: 'server_error_fallback',
-        error: errMsg,
-      },
     });
   }
 }

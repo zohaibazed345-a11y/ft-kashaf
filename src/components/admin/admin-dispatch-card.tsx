@@ -189,6 +189,7 @@ export function AdminDispatchCard({
     );
 
     try {
+      const prevLen = passengers.length;
       const res = await extractPassengersFromFiles(
         files,
         passengers,
@@ -199,13 +200,25 @@ export function AdminDispatchCard({
         setError(res.error);
       } else {
         setPassengers(res.passengers);
-        if (res.diagnostic) {
-          setExtractProgress(res.diagnostic);
+        const added = res.passengers.length - prevLen;
+        if (added === 0) {
+          setError(
+            isRtl
+              ? 'لم يتم إدخال أي بيانات تلقائياً لأن الملف غير واضح أو ينقصه رقم جواز مقروء. يرجى إعادة رفع صورة واضحة أو الإدخال يدوياً.'
+              : 'Scan was unclear or missing a legible passport/ID — nothing was auto-filled to prevent wrong data. Please re-upload a clear scan or add manually.'
+          );
+          setExtractProgress(null);
+        } else if ((res.unverifiedCount ?? 0) > 0) {
+          setExtractProgress(
+            isRtl
+              ? `تم استخراج ${added} راكب موثق (تم تجاهل ${res.unverifiedCount} ملف غير واضح لمنع البيانات الخاطئة).`
+              : `Extracted ${added} verified passenger(s) (${res.unverifiedCount} unclear scan(s) skipped to prevent wrong data).`
+          );
         } else {
           setExtractProgress(
             isRtl
-              ? `تم استخراج ${res.passengers.length} راكب بنجاح.`
-              : `Extracted ${res.passengers.length} passenger(s) successfully.`
+              ? `تم استخراج ${res.passengers.length} راكب موثق بنجاح.`
+              : `Extracted ${res.passengers.length} verified passenger(s) successfully.`
           );
         }
       }

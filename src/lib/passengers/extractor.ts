@@ -160,9 +160,16 @@ export function normalizeNationality(raw: string | null | undefined): string {
   return cleaned;
 }
 
+const FAKE_PASSPORT_RE =
+  /^(0{5,}|1{5,}|2{5,}|9{5,}|X{5,}|A{5,}|12345\d*|ABCDEF\d*|SAMPLE\d*|TEST\d*|UNKNOWN|UNREADABLE|ILLEGIBLE|NONE|NULL)$/i;
+
+const PLACEHOLDER_NAME_RE =
+  /^(passenger\s*\d*|unknown(\s+passenger)?|unreadable|illegible|not\s+clear|blurry|john\s+doe|jane\s+doe|sample(\s+name)?|test(\s+user|\s+passenger)?|example|null|undefined|none|n\/?a|img[\s_\-]?\d*|dsc[\s_\-]?\d*|pxl[\s_\-]?\d*|whatsapp\s+image.*|screenshot.*|scan[\s_\-]?\d*|document[\s_\-]?\d*)$/i;
+
 export function normalizePassportNo(raw: string | null | undefined): string {
   const cleaned = sanitizeCleanText(raw).toUpperCase().replace(/[\s\-<]+/g, '');
   if (!cleaned || cleaned === '-') return '-';
+  if (FAKE_PASSPORT_RE.test(cleaned)) return '-';
   if (cleaned.length >= 5 && cleaned.length <= 12 && /[0-9]/.test(cleaned) && /^[A-Z0-9]+$/.test(cleaned)) {
     return cleaned;
   }
@@ -207,12 +214,28 @@ export function isValidHumanName(val: string): boolean {
   const cleaned = sanitizeCleanText(val);
   if (cleaned.length < 3 || cleaned.length > 80) return false;
   if (cleaned.includes('<<<')) return false;
+  if (PLACEHOLDER_NAME_RE.test(cleaned)) return false;
   if (isLikelyGarbageText(cleaned)) return false;
   // Must contain at least 3 alphabetic characters and mostly letters/spaces
   const letters = cleaned.match(/[A-Za-z\u0600-\u06FF]/g)?.length ?? 0;
   if (letters < 3) return false;
   const digits = cleaned.match(/[0-9]/g)?.length ?? 0;
-  if (digits > 3) return false;
+  if (digits > 2) return false;
+  return true;
+}
+
+/**
+ * Strict programmatic anti-hallucination guard: a passenger record may ONLY
+ * auto-enter the driver form if it has both a real, non-placeholder human name
+ * AND a valid, legible passport/ID number (never '-' or fabricated).
+ */
+export function isVerifiedExtractedPassenger(p: ExtractedPassenger): boolean {
+  if (!p) return false;
+  if (!isValidHumanName(p.fullName)) return false;
+  if (!isValidPassportNo(p.passportNo)) return false;
+  if (p.nationality && p.nationality !== '-' && isLikelyGarbageText(p.nationality)) {
+    return false;
+  }
   return true;
 }
 

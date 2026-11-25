@@ -6,16 +6,44 @@ import type {
   ExtractedTripMetadata,
 } from '@/lib/passengers/extractor';
 
+const CLIENT_FAKE_PASSPORT_RE =
+  /^(0{5,}|1{5,}|2{5,}|9{5,}|X{5,}|A{5,}|12345\d*|ABCDEF\d*|SAMPLE\d*|TEST\d*|UNKNOWN|UNREADABLE|ILLEGIBLE|NONE|NULL)$/i;
+
+const CLIENT_PLACEHOLDER_NAME_RE =
+  /^(passenger\s*\d*|unknown(\s+passenger)?|unreadable|illegible|not\s+clear|blurry|john\s+doe|jane\s+doe|sample(\s+name)?|test(\s+user|\s+passenger)?|example|null|undefined|none|n\/?a|img[\s_\-]?\d*|dsc[\s_\-]?\d*|pxl[\s_\-]?\d*|whatsapp\s+image.*|screenshot.*|scan[\s_\-]?\d*|document[\s_\-]?\d*)$/i;
+
+/**
+ * Strict client-side anti-hallucination guard: rejects any passenger missing a
+ * real name or a valid 5–12 char alphanumeric passport/ID number.
+ */
+export function isClientVerifiedPassenger(p: ExtractedPassenger): boolean {
+  if (!p) return false;
+  const name = (p.fullName || '').trim();
+  if (name.length < 3 || name.length > 80) return false;
+  if (name.includes('<<<') || CLIENT_PLACEHOLDER_NAME_RE.test(name)) return false;
+  const letters = name.match(/[A-Za-z\u0600-\u06FF]/g)?.length ?? 0;
+  if (letters < 3) return false;
+
+  const passClean = (p.passportNo || '').replace(/[\s\-<]/g, '').toUpperCase();
+  if (
+    !passClean ||
+    passClean === '-' ||
+    passClean.length < 5 ||
+    passClean.length > 12 ||
+    !/\d/.test(passClean) ||
+    !/^[A-Z0-9]+$/.test(passClean) ||
+    CLIENT_FAKE_PASSPORT_RE.test(passClean)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function clientNeedsFieldOcr(p: ExtractedPassenger): boolean {
-  const nameWeak =
-    !p.fullName ||
-    p.fullName.trim().length < 3 ||
-    /^passenger\s*\d*$/i.test(p.fullName.trim());
-  const passClean = (p.passportNo || '').replace(/[\s\-<]/g, '');
-  const passInvalid = !passClean || passClean === '-' || passClean.length < 5 || !/\d/.test(passClean);
+  if (!isClientVerifiedPassenger(p)) return true;
   const natMissing = !p.nationality || p.nationality.trim() === '' || p.nationality === '-';
   const visaMissing = !p.visaType || p.visaType.trim() === '' || p.visaType === '-';
-  return nameWeak || passInvalid || natMissing || visaMissing;
+  return natMissing || visaMissing;
 }
 
 function mergeClientVerifiedPassengers(
@@ -37,6 +65,7 @@ function mergeClientVerifiedPassengers(
       }) ??
       (primary.length === 1 && verified.length === 1 ? verified[0] : undefined);
     if (!match) return p;
+
     const isPrimaryGenericVisa =
       !p.visaType || p.visaType === '-' || p.visaType.toUpperCase() === 'UMRAH';
     const isVerifiedSpecificVisa =
@@ -59,7 +88,7 @@ export interface ClientExtractResult {
   passengers: ExtractedPassenger[];
   extractedTrip: ExtractedTripMetadata;
   method: string;
-  transcript?: string;
+  unverifiedCount?: number;
   diagnostic?: string;
   error?: string;
 }
@@ -74,12 +103,13 @@ function getAuthHeaders(): HeadersInit {
 }
 
 /**
- * Downscales large camera photos on canvas (maxWidth px, JPEG quality) for fast upload & OCR.
+ * Downscales large camera photos on canvas (~1560px max dimension, 0.80 JPEG quality)
+ * keeping passport MRZ lines and digits crisp while minimizing upload payload.
  */
 async function compressImageFile(
   file: File,
-  maxWidth = 1600,
-  quality = 0.82
+  maxWidth = 1560,
+  quality = 0.80
 ): Promise<File> {
   if (!file.type.startsWith('image/') || typeof document === 'undefined') {
     return file;
@@ -137,16 +167,12 @@ async function getReusableTesseractWorker(): Promise<import('tesseract.js').Work
   return cachedTesseractWorker;
 }
 
-/**
- * Renders up to 2 pages of a scanned PDF to compressed JPEG File(s) (max 1280px, quality 0.75)
- * so they can be sent directly to fast Groq Vision instead of slow browser Tesseract OCR.
- */
 async function renderPdfPagesToJpegFiles(
   file: File,
   onProgress?: (status: string) => void
 ): Promise<File[]> {
   try {
-    onProgress?.('Preparing scanned PDF for Groq Vision...');
+    onProgress?.('Preparing scanned PDF...');
     const pdfjsLib = await import('pdfjs-dist');
     pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
@@ -157,13 +183,13 @@ async function renderPdfPagesToJpegFiles(
         setTimeout(() => reject(new Error('PDF render timeout')), 10000)
       ),
     ]);
-    const maxPages = Math.min(pdf.numPages, 2);
+    const maxPages = Math.min(pdf.numPages, 3);
     const jpegFiles: File[] = [];
 
     for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const baseViewport = page.getViewport({ scale: 1.0 });
-      const scale = Math.min(2.0, 1600 / Math.max(baseViewport.width, baseViewport.height));
+      const scale = Math.min(2.0, 1560 / Math.max(baseViewport.width, baseViewport.height));
       const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(viewport.width);
@@ -174,7 +200,7 @@ async function renderPdfPagesToJpegFiles(
       try {
         await page.render({ canvasContext: ctx, viewport, canvas }).promise;
         const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, 'image/jpeg', 0.82)
+          canvas.toBlob(resolve, 'image/jpeg', 0.80)
         );
         if (blob) {
           jpegFiles.push(
@@ -207,6 +233,8 @@ async function parseOcrTextViaApi(
   const data = (await res.json()) as {
     passengers?: ExtractedPassenger[];
     extractedTrip?: ExtractedTripMetadata;
+    unverifiedCount?: number;
+    diagnostic?: string;
     method?: string;
     error?: string;
   };
@@ -220,9 +248,12 @@ async function parseOcrTextViaApi(
     };
   }
 
+  const verified = (data.passengers ?? []).filter((p) => isClientVerifiedPassenger(p));
   return {
-    passengers: data.passengers ?? [],
-    extractedTrip: data.extractedTrip ?? {},
+    passengers: verified,
+    extractedTrip: verified.length > 0 ? data.extractedTrip ?? {} : {},
+    unverifiedCount: data.unverifiedCount ?? 0,
+    diagnostic: data.diagnostic,
     method: data.method ?? 'client_tesseract_ocr',
   };
 }
@@ -233,24 +264,52 @@ export async function extractPassengersFromText(
   return parseOcrTextViaApi(text);
 }
 
+async function runLocalTesseractOnImage(imageFile: File): Promise<ClientExtractResult> {
+  try {
+    const worker = await getReusableTesseractWorker();
+    const result = await worker.recognize(imageFile);
+    const ocrText = result.data.text ?? '';
+    if (ocrText.trim().length < 8) {
+      return {
+        passengers: [],
+        extractedTrip: {},
+        unverifiedCount: 1,
+        method: 'tesseract_empty',
+        diagnostic: 'Image text was too blurry or unclear to verify.',
+      };
+    }
+    return await parseOcrTextViaApi(ocrText);
+  } catch {
+    cachedTesseractWorker = null;
+    return {
+      passengers: [],
+      extractedTrip: {},
+      unverifiedCount: 1,
+      method: 'tesseract_failed',
+      diagnostic: 'On-device OCR could not read a clear passport/ID.',
+    };
+  }
+}
+
 /**
- * Extracts passengers and trip metadata from Images/Screenshots, PDFs, or CSV/TXT files.
+ * Extracts verified passengers from a single Image, PDF, or CSV/TXT file.
+ * Never returns guessed or unverified placeholder rows.
  */
 export async function extractPassengersFromFile(
   file: File,
   onProgress?: (status: string) => void
 ): Promise<ClientExtractResult> {
-  const isImage = file.type.startsWith('image/');
+  const isImage = file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
   try {
     let uploadFile = file;
     if (isImage) {
-      onProgress?.('Compressing & uploading...');
-      uploadFile = await compressImageFile(file, 2000, 0.88);
+      onProgress?.('Optimizing image for OCR...');
+      uploadFile = await compressImageFile(file, 1560, 0.80);
     }
 
-    onProgress?.('Extracting with Groq AI...');
+    onProgress?.('Extracting with Gemini AI...');
     const formData = new FormData();
     formData.append('file', uploadFile);
 
@@ -267,8 +326,8 @@ export async function extractPassengersFromFile(
     const data = (await res.json()) as {
       passengers?: ExtractedPassenger[];
       extractedTrip?: ExtractedTripMetadata;
+      unverifiedCount?: number;
       method?: string;
-      transcript?: string;
       needsClientOcr?: boolean;
       diagnostic?: string;
       error?: string;
@@ -278,12 +337,15 @@ export async function extractPassengersFromFile(
       return {
         passengers: [],
         extractedTrip: {},
+        unverifiedCount: 1,
         method: 'error',
         error: data.error ?? `HTTP ${res.status}`,
       };
     }
 
-    const serverPassengers = data.passengers ?? [];
+    const serverPassengers = (data.passengers ?? []).filter((p) =>
+      isClientVerifiedPassenger(p)
+    );
     const hasMissingFields =
       isImage &&
       serverPassengers.length > 0 &&
@@ -293,135 +355,71 @@ export async function extractPassengersFromFile(
       return {
         passengers: serverPassengers,
         extractedTrip: data.extractedTrip ?? {},
-        method: data.method ?? 'groq',
+        unverifiedCount: data.unverifiedCount ?? 0,
+        method: data.method ?? 'gemini:gemini-3.5-flash-lite',
         diagnostic: data.diagnostic,
       };
     }
 
-    // 2. Fallback / Enrichment: client-side Tesseract OCR reusing the already-compressed image
+    // Fallback / Enrichment: local Tesseract.js reusing the compressed image
     if (isImage) {
-      onProgress?.('Running on-device OCR...');
-      try {
-        const worker = await getReusableTesseractWorker();
-        const result = await worker.recognize(uploadFile);
-        const ocrText = result.data.text ?? '';
-        if (ocrText.trim().length > 0) {
-          onProgress?.('Parsing passenger list...');
-          const ocrRes = await parseOcrTextViaApi(ocrText);
-          if (serverPassengers.length > 0) {
-            const enriched = mergeClientVerifiedPassengers(serverPassengers, ocrRes.passengers);
-            return {
-              passengers: enriched,
-              extractedTrip: data.extractedTrip ?? ocrRes.extractedTrip ?? {},
-              method: `${data.method ?? 'groq'}+ocr_enrich`,
-            };
-          }
-          if (ocrRes.passengers.length > 0) return ocrRes;
-          return {
-            ...ocrRes,
-            diagnostic:
-              data.diagnostic ??
-              `OCR read ${ocrText.trim().length} chars but found 0 valid passenger rows.`,
-          };
-        }
-      } catch {
-        cachedTesseractWorker = null;
+      onProgress?.('Verifying with on-device OCR...');
+      const ocrRes = await runLocalTesseractOnImage(uploadFile);
+      if (serverPassengers.length > 0 && ocrRes.passengers.length > 0) {
+        const enriched = mergeClientVerifiedPassengers(
+          serverPassengers,
+          ocrRes.passengers
+        ).filter((p) => isClientVerifiedPassenger(p));
+        return {
+          passengers: enriched,
+          extractedTrip: data.extractedTrip ?? ocrRes.extractedTrip ?? {},
+          unverifiedCount: data.unverifiedCount ?? 0,
+          method: `${data.method ?? 'gemini'}+ocr_enrich`,
+        };
       }
+      if (ocrRes.passengers.length > 0) return ocrRes;
       if (serverPassengers.length > 0) {
         return {
           passengers: serverPassengers,
           extractedTrip: data.extractedTrip ?? {},
-          method: data.method ?? 'groq',
+          unverifiedCount: data.unverifiedCount ?? 0,
+          method: data.method ?? 'gemini',
         };
       }
+      return {
+        passengers: [],
+        extractedTrip: {},
+        unverifiedCount: Math.max(1, data.unverifiedCount ?? 1),
+        method: 'unverified_image',
+        diagnostic:
+          data.diagnostic ??
+          ocrRes.diagnostic ??
+          'Scan was unclear — no passenger data was auto-filled.',
+      };
     }
 
-    // 3. Scanned PDF: render pages to 1600px JPEG and extract with bounded concurrency (2 pages at a time)
-    if (isPdf && (data.needsClientOcr || (data.passengers ?? []).length === 0)) {
+    // Scanned PDF: render pages to 1560px JPEGs and batch them in one call!
+    if (isPdf && (data.needsClientOcr || serverPassengers.length === 0)) {
       const pageJpegs = await renderPdfPagesToJpegFiles(file, onProgress);
       if (pageJpegs.length > 0) {
-        onProgress?.('Extracting scanned PDF with Groq AI...');
-        const pageResults: Array<{
-          passengers?: ExtractedPassenger[];
-          extractedTrip?: ExtractedTripMetadata;
-        }> = new Array(pageJpegs.length);
-        let pageCursor = 0;
-        const PAGE_CONCURRENCY = Math.min(2, pageJpegs.length);
-        await Promise.all(
-          Array.from({ length: PAGE_CONCURRENCY }, async () => {
-            while (pageCursor < pageJpegs.length) {
-              const idx = pageCursor;
-              pageCursor += 1;
-              const img = pageJpegs[idx];
-              if (!img) continue;
-              const fd = new FormData();
-              fd.append('file', img);
-              pageResults[idx] = await fetch('/api/v1/passengers/extract', {
-                method: 'POST',
-                headers: getAuthHeaders(),
-                body: fd,
-                signal:
-                  typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-                    ? AbortSignal.timeout(22000)
-                    : undefined,
-              })
-                .then((r) => r.json())
-                .catch(() => ({ passengers: [] }));
-            }
-          })
-        );
-        const combinedPassengers: ExtractedPassenger[] = [];
-        const seenPdfPassports = new Set<string>();
-        const combinedTrip: ExtractedTripMetadata = {};
-        for (let pIdx = 0; pIdx < pageResults.length; pIdx++) {
-          const pr = pageResults[pIdx];
-          let pagePax = Array.isArray(pr?.passengers) ? pr.passengers : [];
-          if (
-            (pagePax.length === 0 || pagePax.some((p) => clientNeedsFieldOcr(p))) &&
-            pageJpegs[pIdx]
-          ) {
-            try {
-              const worker = await getReusableTesseractWorker();
-              const ocrResult = await worker.recognize(pageJpegs[pIdx]);
-              const ocrText = ocrResult.data.text ?? '';
-              if (ocrText.trim().length > 0) {
-                const ocrRes = await parseOcrTextViaApi(ocrText);
-                if (ocrRes.passengers.length > 0) {
-                  pagePax =
-                    pagePax.length > 0
-                      ? mergeClientVerifiedPassengers(pagePax, ocrRes.passengers)
-                      : ocrRes.passengers;
-                }
-              }
-            } catch {
-              cachedTesseractWorker = null;
-            }
-          }
-          for (const pax of pagePax) {
-            const key = (pax.passportNo || '').trim().toUpperCase();
-            if (key && key !== '-' && key.length >= 4) {
-              if (seenPdfPassports.has(key)) continue;
-              seenPdfPassports.add(key);
-            }
-            combinedPassengers.push(pax);
-          }
-          if (pr?.extractedTrip) {
-            Object.assign(combinedTrip, pr.extractedTrip);
-          }
-        }
-        if (combinedPassengers.length > 0) {
+        onProgress?.('Extracting scanned PDF pages...');
+        const batchRes = await extractImageBatch(pageJpegs);
+        if (batchRes.passengers.length > 0) {
           return {
-            passengers: combinedPassengers.slice(0, 45),
-            extractedTrip: combinedTrip,
-            method: 'groq:scanned_pdf_vision',
+            ...batchRes,
+            method: `${batchRes.method}:scanned_pdf`,
           };
         }
       }
     }
 
     return {
-      passengers: data.passengers ?? [],
-      extractedTrip: data.extractedTrip ?? {},
+      passengers: serverPassengers,
+      extractedTrip: serverPassengers.length > 0 ? data.extractedTrip ?? {} : {},
+      unverifiedCount:
+        serverPassengers.length === 0
+          ? Math.max(1, data.unverifiedCount ?? 1)
+          : data.unverifiedCount ?? 0,
       method: data.method ?? 'pdf_text_parser',
       diagnostic: data.diagnostic,
     };
@@ -429,38 +427,87 @@ export async function extractPassengersFromFile(
     return {
       passengers: [],
       extractedTrip: {},
+      unverifiedCount: 1,
       method: 'error',
       error: err instanceof Error ? err.message : 'Extraction failed',
     };
   }
 }
 
-function buildFallbackPassengerFromFile(file: File, index: number): ExtractedPassenger {
-  const rawBase = (file.name || '')
-    .replace(/\.[^.]+$/, '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const isGenericCameraName =
-    !rawBase ||
-    /^(img|dsc|pxl|vid|whatsapp|photo|image|screenshot|scan|doc|file|pdf|page)[\s0-9]*$/i.test(
-      rawBase
-    ) ||
-    /^[0-9\s]+$/.test(rawBase);
+async function extractImageBatch(compressedImages: File[]): Promise<ClientExtractResult> {
+  if (compressedImages.length === 1 && compressedImages[0]) {
+    return extractPassengersFromFile(compressedImages[0]);
+  }
+  try {
+    const fd = new FormData();
+    for (const img of compressedImages) {
+      fd.append('files', img);
+    }
+    const res = await fetch('/api/v1/passengers/extract', {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: fd,
+      signal:
+        typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
+          ? AbortSignal.timeout(26000)
+          : undefined,
+    });
+    const data = (await res.json()) as {
+      passengers?: ExtractedPassenger[];
+      extractedTrip?: ExtractedTripMetadata;
+      unverifiedCount?: number;
+      needsClientOcr?: boolean;
+      method?: string;
+      diagnostic?: string;
+      error?: string;
+    };
 
+    if (res.ok) {
+      const verified = (data.passengers ?? []).filter((p) =>
+        isClientVerifiedPassenger(p)
+      );
+      if (verified.length > 0 && !data.needsClientOcr) {
+        return {
+          passengers: verified,
+          extractedTrip: data.extractedTrip ?? {},
+          unverifiedCount:
+            data.unverifiedCount ??
+            Math.max(0, compressedImages.length - verified.length),
+          method: data.method ?? 'gemini:batch',
+          diagnostic: data.diagnostic,
+        };
+      }
+    }
+  } catch {
+    // Fall through to local Tesseract per image
+  }
+
+  // Fallback: local Tesseract per image if server batch returned 0 verified rows
+  const recovered: ExtractedPassenger[] = [];
+  let unverified = 0;
+  for (const img of compressedImages) {
+    const r = await runLocalTesseractOnImage(img);
+    if (r.passengers.length > 0) {
+      recovered.push(...r.passengers);
+    } else {
+      unverified += 1;
+    }
+  }
   return {
-    fullName: isGenericCameraName ? `Passenger ${index + 1}` : rawBase.slice(0, 60),
-    passportNo: '-',
-    nationality: '-',
-    visaType: '-',
+    passengers: recovered,
+    extractedTrip: {},
+    unverifiedCount: unverified,
+    method: recovered.length > 0 ? 'tesseract_batch' : 'unverified_batch',
+    diagnostic:
+      recovered.length === 0
+        ? 'Could not verify legible passenger details from uploaded scan(s).'
+        : undefined,
   };
 }
 
 /**
- * Processes multiple uploaded files using a bounded-concurrency worker pool (4 concurrent),
- * deduplicates ONLY exact real passport numbers (never dropping passengers with missing passportNo),
- * guarantees every uploaded document produces at least 1 passenger row (zero document rejection),
- * and streams progressive UI updates as each file finishes.
+ * Multi-file extraction with 5-image Gemini batching, 1560px/0.80 image compression,
+ * strict passport deduplication, and ZERO guessed/placeholder auto-insertion.
  */
 export async function extractPassengersFromFiles(
   files: File[],
@@ -472,115 +519,122 @@ export async function extractPassengersFromFiles(
   const seenPassports = new Set<string>(
     existingPassengers
       .map((p) => p.passportNo.trim().toUpperCase())
-      .filter((p) => p && p !== '-' && p.length >= 4)
+      .filter((p) => p && p !== '-' && p.length >= 5)
   );
   const mergedTrip: ExtractedTripMetadata = {};
   const methods: string[] = [];
   let lastDiagnostic: string | undefined;
-  let realExtractedCount = 0;
+  let totalUnverified = 0;
   let hitCap = false;
 
-  const CONCURRENCY = Math.min(4, Math.max(1, files.length));
-  let nextIndex = 0;
-  let completed = 0;
   const total = files.length;
+  let completed = 0;
+  onProgress?.(total > 1 ? `0 / ${total}` : 'Extracting...', 0, total);
 
-  onProgress?.(
-    total > 1 ? `0 / ${total}` : 'Extracting...',
-    0,
-    total
-  );
+  const imageFiles: File[] = [];
+  const otherFiles: File[] = [];
+  for (const f of files) {
+    if (f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name)) {
+      imageFiles.push(f);
+    } else {
+      otherFiles.push(f);
+    }
+  }
 
-  const worker = async () => {
-    while (nextIndex < total) {
+  const appendVerifiedResult = (res: ClientExtractResult) => {
+    if (res.method) methods.push(res.method);
+    if (res.unverifiedCount) totalUnverified += res.unverifiedCount;
+    const diag = res.diagnostic ?? res.error;
+    if (diag) lastDiagnostic = diag;
+
+    let addedAny = false;
+    for (const p of res.passengers) {
       if (merged.length >= 45) {
         hitCap = true;
         break;
       }
-      const idx = nextIndex;
-      nextIndex += 1;
-      const file = files[idx];
-      if (!file) continue;
+      if (!isClientVerifiedPassenger(p)) {
+        totalUnverified += 1;
+        continue;
+      }
+      const key = p.passportNo.trim().toUpperCase();
+      if (seenPassports.has(key)) continue;
+      seenPassports.add(key);
+      merged.push(p);
+      addedAny = true;
+    }
 
-      try {
-        const res = await extractPassengersFromFile(file);
-        if (res.method) methods.push(res.method);
-        const fileDiag = res.diagnostic ?? res.error;
-        if (fileDiag) {
-          lastDiagnostic = `${file.name}: ${fileDiag}`;
-          if (res.passengers.length === 0) {
-            console.warn(`[passenger-extract] ${file.name}:`, fileDiag);
-          }
-        }
+    if (res.passengers.length > 0) {
+      if (res.extractedTrip.customerName && !mergedTrip.customerName) {
+        mergedTrip.customerName = res.extractedTrip.customerName;
+      }
+      if (res.extractedTrip.originCity && !mergedTrip.originCity) {
+        mergedTrip.originCity = res.extractedTrip.originCity;
+      }
+      if (res.extractedTrip.destinationCity && !mergedTrip.destinationCity) {
+        mergedTrip.destinationCity = res.extractedTrip.destinationCity;
+      }
+      if (res.extractedTrip.tripDate && !mergedTrip.tripDate) {
+        mergedTrip.tripDate = res.extractedTrip.tripDate;
+      }
+      if (res.extractedTrip.tripTime && !mergedTrip.tripTime) {
+        mergedTrip.tripTime = res.extractedTrip.tripTime;
+      }
+    }
 
-        if (res.passengers.length > 0) {
-          realExtractedCount += res.passengers.length;
-        }
-        const filePassengers =
-          res.passengers.length > 0
-            ? res.passengers
-            : [buildFallbackPassengerFromFile(file, idx)];
+    if (addedAny && onIncrementalPassengers) {
+      onIncrementalPassengers([...merged.slice(0, 45)]);
+    }
+  };
 
-        let addedAny = false;
-        for (const p of filePassengers) {
+  // 1. Pre-compress & batch images (up to 5 images per Gemini 3.5 Flash-Lite call)
+  const IMAGE_BATCH_SIZE = 5;
+  for (let i = 0; i < imageFiles.length; i += IMAGE_BATCH_SIZE) {
+    if (merged.length >= 45) {
+      hitCap = true;
+      break;
+    }
+    const rawChunk = imageFiles.slice(i, i + IMAGE_BATCH_SIZE);
+    const compressedChunk = await Promise.all(
+      rawChunk.map((img) => compressImageFile(img, 1560, 0.80))
+    );
+    const batchRes = await extractImageBatch(compressedChunk);
+    appendVerifiedResult(batchRes);
+    completed += rawChunk.length;
+    onProgress?.(`${completed} / ${total}`, completed, total);
+  }
+
+  // 2. Process non-image files (PDFs, CSV, TXT) with bounded concurrency (2 workers)
+  let otherIdx = 0;
+  const OTHER_CONCURRENCY = Math.min(2, Math.max(1, otherFiles.length));
+  if (otherFiles.length > 0 && !hitCap) {
+    await Promise.all(
+      Array.from({ length: OTHER_CONCURRENCY }, async () => {
+        while (otherIdx < otherFiles.length) {
           if (merged.length >= 45) {
             hitCap = true;
             break;
           }
-          const key = p.passportNo.trim().toUpperCase();
-          if (key && key !== '-' && key.length >= 4) {
-            if (seenPassports.has(key)) continue;
-            seenPassports.add(key);
-          }
-          merged.push(p);
-          addedAny = true;
+          const f = otherFiles[otherIdx];
+          otherIdx += 1;
+          if (!f) continue;
+          const res = await extractPassengersFromFile(f);
+          appendVerifiedResult(res);
+          completed += 1;
+          onProgress?.(`${completed} / ${total}`, completed, total);
         }
-
-        if (res.extractedTrip.customerName && !mergedTrip.customerName) {
-          mergedTrip.customerName = res.extractedTrip.customerName;
-        }
-        if (res.extractedTrip.originCity && !mergedTrip.originCity) {
-          mergedTrip.originCity = res.extractedTrip.originCity;
-        }
-        if (res.extractedTrip.destinationCity && !mergedTrip.destinationCity) {
-          mergedTrip.destinationCity = res.extractedTrip.destinationCity;
-        }
-        if (res.extractedTrip.tripDate && !mergedTrip.tripDate) {
-          mergedTrip.tripDate = res.extractedTrip.tripDate;
-        }
-        if (res.extractedTrip.tripTime && !mergedTrip.tripTime) {
-          mergedTrip.tripTime = res.extractedTrip.tripTime;
-        }
-
-        if (addedAny && onIncrementalPassengers) {
-          onIncrementalPassengers([...merged.slice(0, 45)]);
-        }
-      } catch {
-        // Zero document rejection: still add a fallback row so the driver never loses an uploaded file
-        if (merged.length < 45) {
-          merged.push(buildFallbackPassengerFromFile(file, idx));
-          if (onIncrementalPassengers) {
-            onIncrementalPassengers([...merged.slice(0, 45)]);
-          }
-        } else {
-          hitCap = true;
-        }
-      } finally {
-        completed += 1;
-        onProgress?.(`${completed} / ${total}`, completed, total);
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+      })
+    );
+  }
 
   return {
     passengers: merged.slice(0, 45),
     extractedTrip: mergedTrip,
-    method: methods[0] ?? 'multi_file_pool',
+    unverifiedCount: totalUnverified,
+    method: methods[0] ?? 'gemini:batch',
     diagnostic: hitCap
       ? 'Max 45 passengers per manifest reached'
-      : realExtractedCount > 0
+      : merged.length > existingPassengers.length && totalUnverified === 0
         ? undefined
         : lastDiagnostic,
   };

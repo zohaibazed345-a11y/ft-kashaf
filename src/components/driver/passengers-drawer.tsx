@@ -60,6 +60,7 @@ export function PassengersDrawer({
   const [nationality, setNationality] = React.useState('');
   const [extracting, setExtracting] = React.useState(false);
   const [extractStatus, setExtractStatus] = React.useState<string | null>(null);
+  const [extractWarning, setExtractWarning] = React.useState<string | null>(null);
   const [batchProgress, setBatchProgress] = React.useState<{ done: number; total: number } | null>(null);
   const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
   const [editDraft, setEditDraft] = React.useState<PassengerDraftRow>({
@@ -189,15 +190,33 @@ export function PassengersDrawer({
     return () => window.removeEventListener('ftkashaf-share-intent', handler);
   }, [passengers, onChange, onTripMetadataDetected]);
 
+  const getUnverifiedScanWarning = (skippedCount: number, addedCount: number): string => {
+    if (addedCount === 0) {
+      return locale === 'ar-SA'
+        ? 'لم يتم إدخال أي بيانات تلقائياً لأن الصورة/الملف غير واضح أو ينقصه رقم جواز مقروء. يرجى إعادة التصوير بوضوح أو الإدخال يدوياً.'
+        : locale === 'ur-PK'
+          ? 'تصویر/فائل دھندلی ہونے یا پاسپورٹ نمبر واضح نہ ہونے کی وجہ سے غلط ڈیٹا خودکار درج نہیں کیا گیا۔ براہ کرم صاف تصویر اپ لوڈ کریں یا دستی طور پر درج کریں۔'
+          : 'Scan was blurry or missing a readable passport/ID — nothing was auto-filled to prevent wrong data. Please re-scan clearly or enter manually.';
+    }
+    return locale === 'ar-SA'
+      ? `تنبيه: تم تجاهل ${skippedCount} ملف(ات) غير واضحة لمنع إدخال بيانات خاطئة. يرجى التحقق وإعادة تصوير الملفات المفقودة.`
+      : locale === 'ur-PK'
+        ? `انتباہ: غلط ڈیٹا سے بچنے کے لیے ${skippedCount} غیر واضح فائل(ز) خودکار درج نہیں کی گئیں۔ براہ کرم چیک کریں یا دوبارہ صاف اسکین کریں۔`
+        : `Note: ${skippedCount} unclear scan(s) were skipped so wrong data is never auto-filled. Please re-scan clearly or add manually.`;
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     setExtracting(true);
+    setExtractWarning(null);
     setExtractStatus(
-      isRtl
-        ? `${files.length} فائل(ز) سے ڈیٹا نکالا جا رہا ہے...`
-        : `Extracting ${files.length} file(s)...`
+      locale === 'ar-SA'
+        ? `جاري فحص واستخراج ${files.length} ملف...`
+        : locale === 'ur-PK'
+          ? `${files.length} فائل(ز) سے ڈیٹا نکالا جا رہا ہے...`
+          : `Extracting ${files.length} file(s)...`
     );
     const prevCount = passengers.length;
     setBatchProgress({ done: 0, total: files.length });
@@ -225,28 +244,30 @@ export function PassengersDrawer({
     setBatchProgress(null);
     setExtracting(false);
     if (res.error) {
-      setExtractStatus(res.error);
+      setExtractStatus(null);
+      setExtractWarning(res.error);
+      e.target.value = '';
       return;
     }
     const addedCount = res.passengers.length - prevCount;
     if (addedCount > 0) {
       onChange(res.passengers);
       setExtractStatus(
-        isRtl
-          ? `${addedCount} مسافر کامیابی سے شامل کیے گئے (کل: ${res.passengers.length})`
-          : `Added ${addedCount} passenger(s) (Total: ${res.passengers.length})`
+        locale === 'ar-SA'
+          ? `تمت إضافة ${addedCount} راكب موثق (الإجمالي: ${res.passengers.length})`
+          : locale === 'ur-PK'
+            ? `${addedCount} تصدیق شدہ مسافر شامل کیے گئے (کل: ${res.passengers.length})`
+            : `Added ${addedCount} verified passenger(s) (Total: ${res.passengers.length})`
       );
+      if ((res.unverifiedCount ?? 0) > 0) {
+        setExtractWarning(getUnverifiedScanWarning(res.unverifiedCount ?? 1, addedCount));
+      }
+      if (onTripMetadataDetected && Object.keys(res.extractedTrip).length > 0) {
+        onTripMetadataDetected(res.extractedTrip);
+      }
     } else {
-      setExtractStatus(
-        res.diagnostic
-          ? res.diagnostic
-          : isRtl
-            ? 'کوئی نیا مسافر نہیں ملا — آپ دستی طور پر پیسٹ کر سکتے ہیں۔'
-            : 'No new passenger rows detected — you can paste manually.'
-      );
-    }
-    if (onTripMetadataDetected && Object.keys(res.extractedTrip).length > 0) {
-      onTripMetadataDetected(res.extractedTrip);
+      setExtractStatus(null);
+      setExtractWarning(getUnverifiedScanWarning(res.unverifiedCount ?? files.length, 0));
     }
     e.target.value = '';
   };
@@ -404,6 +425,14 @@ export function PassengersDrawer({
         <p className="mt-2.5 text-center text-xs font-extrabold text-[#162657]">
           {extractStatus}
         </p>
+      )}
+      {extractWarning && (
+        <div
+          role="alert"
+          className="mt-3 rounded-2xl border-2 border-amber-500 bg-amber-50 p-3 text-xs font-extrabold text-amber-950"
+        >
+          {extractWarning}
+        </div>
       )}
 
       {/* Always-visible WhatsApp Paste & Quick Single Add (zero accordions) */}
