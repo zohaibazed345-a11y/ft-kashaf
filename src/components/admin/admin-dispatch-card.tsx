@@ -201,18 +201,23 @@ export function AdminDispatchCard({
       } else {
         setPassengers(res.passengers);
         const added = res.passengers.length - prevLen;
+        const skippedList =
+          res.unreadableFiles && res.unreadableFiles.length > 0
+            ? ` (${res.unreadableFiles.slice(0, 4).join(', ')}${res.unreadableFiles.length > 4 ? '...' : ''})`
+            : '';
         if (added === 0) {
           setError(
             isRtl
-              ? 'لم يتم إدخال أي بيانات تلقائياً لأن الملف غير واضح أو ينقصه رقم جواز مقروء. يرجى إعادة رفع صورة واضحة أو الإدخال يدوياً.'
-              : 'Scan was unclear or missing a legible passport/ID — nothing was auto-filled to prevent wrong data. Please re-upload a clear scan or add manually.'
+              ? `لم يتم إدخال أي بيانات تلقائياً لأن الملف غير واضح أو ينقصه رقم جواز مقروء${skippedList}. يرجى إعادة رفع صورة واضحة أو الإدخال يدوياً.`
+              : `Scan was unclear or missing a legible passport/ID${skippedList} — nothing was auto-filled to prevent wrong data. Please re-upload a clear scan or add manually.`
           );
           setExtractProgress(null);
-        } else if ((res.unverifiedCount ?? 0) > 0) {
+        } else if ((res.unverifiedCount ?? 0) > 0 || (res.unreadableFiles?.length ?? 0) > 0) {
+          const skipCnt = res.unreadableFiles?.length || res.unverifiedCount || 1;
           setExtractProgress(
             isRtl
-              ? `تم استخراج ${added} راكب موثق (تم تجاهل ${res.unverifiedCount} ملف غير واضح لمنع البيانات الخاطئة).`
-              : `Extracted ${added} verified passenger(s) (${res.unverifiedCount} unclear scan(s) skipped to prevent wrong data).`
+              ? `تم استخراج ${added} راكب موثق (تم تجاهل ${skipCnt} ملف غير واضح${skippedList} لمنع البيانات الخاطئة).`
+              : `Extracted ${added} verified passenger(s) (${skipCnt} unclear scan(s)${skippedList} skipped to prevent wrong data).`
           );
         } else {
           setExtractProgress(
@@ -745,7 +750,7 @@ export function AdminDispatchCard({
                     <input
                       type="file"
                       multiple
-                      accept="image/*,application/pdf,.csv,.txt"
+                      accept="image/*,.heic,.heif,application/pdf,.csv,.txt"
                       onChange={(e) => void handleFileUpload(e)}
                       className="hidden"
                     />

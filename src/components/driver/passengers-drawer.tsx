@@ -190,19 +190,28 @@ export function PassengersDrawer({
     return () => window.removeEventListener('ftkashaf-share-intent', handler);
   }, [passengers, onChange, onTripMetadataDetected]);
 
-  const getUnverifiedScanWarning = (skippedCount: number, addedCount: number): string => {
+  const getUnverifiedScanWarning = (
+    skippedCount: number,
+    addedCount: number,
+    unreadableFiles?: string[]
+  ): string => {
+    const fileListText =
+      unreadableFiles && unreadableFiles.length > 0
+        ? ` (${unreadableFiles.slice(0, 4).join(', ')}${unreadableFiles.length > 4 ? '...' : ''})`
+        : '';
+
     if (addedCount === 0) {
       return locale === 'ar-SA'
-        ? 'لم يتم إدخال أي بيانات تلقائياً لأن الصورة/الملف غير واضح أو ينقصه رقم جواز مقروء. يرجى إعادة التصوير بوضوح أو الإدخال يدوياً.'
+        ? `لم يتم إدخال أي بيانات تلقائياً لأن الصورة/الملف غير واضح أو معتم أو ينقصه رقم جواز مقروء${fileListText}. يرجى إعادة التصوير بإضاءة وزاوية أوضح أو الإدخال يدوياً.`
         : locale === 'ur-PK'
-          ? 'تصویر/فائل دھندلی ہونے یا پاسپورٹ نمبر واضح نہ ہونے کی وجہ سے غلط ڈیٹا خودکار درج نہیں کیا گیا۔ براہ کرم صاف تصویر اپ لوڈ کریں یا دستی طور پر درج کریں۔'
-          : 'Scan was blurry or missing a readable passport/ID — nothing was auto-filled to prevent wrong data. Please re-scan clearly or enter manually.';
+          ? `تصویر دھندلی، اندھیری یا پاسپورٹ نمبر واضح نہ ہونے کی وجہ سے غلط ڈیٹا خودکار درج نہیں کیا گیا${fileListText}۔ براہ کرم بہتر روشنی میں دوبارہ تصویر لیں یا دستی طور پر درج کریں۔`
+          : `Scan was too blurry, dark, or missing a legible passport/ID${fileListText} — nothing was auto-filled to prevent wrong data. Please retake in clear light or enter manually.`;
     }
     return locale === 'ar-SA'
-      ? `تنبيه: تم تجاهل ${skippedCount} ملف(ات) غير واضحة لمنع إدخال بيانات خاطئة. يرجى التحقق وإعادة تصوير الملفات المفقودة.`
+      ? `تنبيه: تم تجاهل ${skippedCount} ملف(ات) غير واضحة${fileListText} لمنع إدخال بيانات خاطئة. يرجى إعادة تصوير هذه الملفات بوضوح أو إضافتها يدوياً.`
       : locale === 'ur-PK'
-        ? `انتباہ: غلط ڈیٹا سے بچنے کے لیے ${skippedCount} غیر واضح فائل(ز) خودکار درج نہیں کی گئیں۔ براہ کرم چیک کریں یا دوبارہ صاف اسکین کریں۔`
-        : `Note: ${skippedCount} unclear scan(s) were skipped so wrong data is never auto-filled. Please re-scan clearly or add manually.`;
+        ? `انتباہ: غلط ڈیٹا سے بچنے کے لیے ${skippedCount} غیر واضح تصویر/فائل${fileListText} چھوڑ دی گئی۔ براہ کرم صرف ان فائلوں کو دوبارہ صاف اسکین کریں یا دستی طور پر شامل کریں۔`
+        : `Note: ${skippedCount} unclear scan(s)${fileListText} were skipped to prevent wrong data. Please retake only those photo(s) clearly or add manually.`;
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -259,15 +268,27 @@ export function PassengersDrawer({
             ? `${addedCount} تصدیق شدہ مسافر شامل کیے گئے (کل: ${res.passengers.length})`
             : `Added ${addedCount} verified passenger(s) (Total: ${res.passengers.length})`
       );
-      if ((res.unverifiedCount ?? 0) > 0) {
-        setExtractWarning(getUnverifiedScanWarning(res.unverifiedCount ?? 1, addedCount));
+      if ((res.unverifiedCount ?? 0) > 0 || (res.unreadableFiles?.length ?? 0) > 0) {
+        setExtractWarning(
+          getUnverifiedScanWarning(
+            res.unreadableFiles?.length || res.unverifiedCount || 1,
+            addedCount,
+            res.unreadableFiles
+          )
+        );
       }
       if (onTripMetadataDetected && Object.keys(res.extractedTrip).length > 0) {
         onTripMetadataDetected(res.extractedTrip);
       }
     } else {
       setExtractStatus(null);
-      setExtractWarning(getUnverifiedScanWarning(res.unverifiedCount ?? files.length, 0));
+      setExtractWarning(
+        getUnverifiedScanWarning(
+          res.unreadableFiles?.length || res.unverifiedCount || files.length,
+          0,
+          res.unreadableFiles
+        )
+      );
     }
     e.target.value = '';
   };
@@ -402,7 +423,7 @@ export function PassengersDrawer({
         <input
           type="file"
           multiple
-          accept="image/*,application/pdf,.csv,.txt"
+          accept="image/*,.heic,.heif,application/pdf,.csv,.txt"
           disabled={extracting}
           onChange={(e) => void handleFileUpload(e)}
           className="hidden"

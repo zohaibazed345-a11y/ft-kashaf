@@ -22,6 +22,8 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/png',
   'image/webp',
+  'image/heic',
+  'image/heif',
   'application/pdf',
   'text/plain',
   'text/csv',
@@ -104,24 +106,28 @@ async function discoverAvailableGeminiFlashModels(
 }
 
 const AI_EXTRACTION_PROMPT = `Extract ALL clearly legible passenger records from the provided Passport, Visa, Iqama, or Travel Document(s) (up to 45; never pad).
+CAMERA ORIENTATION, LIGHTING & MRZ CROSS-VERIFICATION:
+- Driver photos may be ROTATED 90°, 180°, or 270° (sideways or upside-down), skewed at an angle, captured in dim vehicle lighting, or have flash/screen glare. Mentally rotate each document upright before reading.
+- Always cross-verify the 2-line Passport MRZ (Machine Readable Zone: P<XXXSURNAME<<GIVEN<<< and Line 2 passport number + 3-letter country code + check digits) against the Visual Inspection Zone (VIZ) for 100% exact spelling, passport number, and nationality.
+- Support multilingual text (English, Arabic العربية, Urdu, Russian/Cyrillic, Tajik, Uzbek, Turkish, Malay/Indonesian).
 STRICT ANTI-HALLUCINATION & ACCURACY RULES:
-1. Extract ONLY characters and fields clearly visible and legible in the document. NEVER invent, guess, extrapolate, or fabricate names, passport numbers, nationalities, dates, or visa types if blurry, cut off, or unreadable.
-2. If an image/document is blurry, cut off, or has no clearly readable passenger name + passport/ID number, omit it (return "passengers": [] if none are readable) and increment "unreadableCount".
+1. Extract ONLY characters and fields clearly visible and legible in the document. NEVER invent, guess, extrapolate, or fabricate names, passport numbers, nationalities, dates, or visa types if blurry, dark, cropped, or unreadable.
+2. If an image/document (or a specific numbered [Document #i] in a batch) is too blurry, dark, glared, or cropped to read both passenger name + passport/ID number with certainty, omit it, increment "unreadableCount", and include its 1-based index in "unreadableIndices".
 3. Extract the EXACT passport/ID number (5-12 alphanumeric chars from Passport No / Document No / رقم الجواز / MRZ line 2).
 4. Extract the passenger's OWN nationality ONLY from Nationality / Citizen / الجنسية / MRZ country code (expand TJK->Tajikistan, UZB->Uzbekistan, PAK->Pakistan, IND->India, IDN->Indonesia, EGY->Egypt, TUR->Turkey, GBR->United Kingdom, USA->United States). NEVER copy Saudi Arabia from the visa header, embassy, sponsor, hotel, or address.
 5. Set "documentType" to "VISA" for visa documents (keeping the EXACT printed visa type: UMRAH, TOURIST, TOURIST VISIT, VISIT, FAMILY VISIT, BUSINESS, HAJJ, TRANSIT, WORK, MEDICAL) or "PASSPORT" for standalone passports/Iqama ("RESIDENT" if Saudi Iqama, "TOURIST VISIT" if GCC/US/UK/EU resident or valid used US/UK/Schengen visa, otherwise "-").
-6. Set "confidence" to "HIGH" ONLY when both fullName and passportNo are 100% legible, otherwise "LOW".
+6. Set "confidence" to "HIGH" ONLY when both fullName and passportNo are clearly legible, otherwise "LOW". Include 1-based "sourceIndex" when documents are numbered [Document #1], [Document #2], etc.
 Return ONLY valid JSON:
-{"documentType":"VISA|PASSPORT","unreadableCount":0,"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT","confidence":"HIGH|LOW"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
+{"documentType":"VISA|PASSPORT","unreadableCount":0,"unreadableIndices":[],"passengers":[{"sourceIndex":1,"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT","confidence":"HIGH|LOW"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
-const REVERIFICATION_PROMPT = `Targeted Verification Pass: Re-read this passport/visa/Iqama document and verify EACH passenger's exact fields independently.
+const REVERIFICATION_PROMPT = `Targeted Verification Pass: Mentally orient this passport/visa/Iqama upright (handling 90°/180°/270° rotation, low light, or glare) and cross-verify the 2-line MRZ against printed labels for EACH passenger independently.
 STRICT RULES:
 1. NEVER guess or invent unreadable characters. Only return fields clearly visible in MRZ lines (P<XXX... and Line 2) or explicit labels (Passport No / رقم الجواز, Nationality / الجنسية, Visa Type / نوع التأشيرة).
 2. Never copy nationality or visaType from another passenger or from Saudi visa/embassy/hotel headers.
 3. Expand 3-letter ISO codes (TJK->Tajikistan, UZB->Uzbekistan, IDN->Indonesia, PAK->Pakistan, EGY->Egypt, IND->India, TUR->Turkey).
 4. Set "documentType" to "VISA" for visa documents (preserving printed visa type) or "PASSPORT" for standalone passports/Iqama ("RESIDENT" if Saudi Iqama, "TOURIST VISIT" if GCC/US/UK/EU resident or valid US/UK/Schengen visa).
 Return ONLY valid JSON:
-{"documentType":"VISA|PASSPORT","unreadableCount":0,"passengers":[{"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT","confidence":"HIGH|LOW"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
+{"documentType":"VISA|PASSPORT","unreadableCount":0,"unreadableIndices":[],"passengers":[{"sourceIndex":1,"fullName":"string","passportNo":"string","nationality":"string","visaType":"string","documentType":"VISA|PASSPORT","confidence":"HIGH|LOW"}],"extractedTrip":{"customerName":null,"originCity":null,"destinationCity":null,"tripDate":null,"tripTime":null}}`;
 
 function inferMimeType(file: File): string {
   const rawType = (file.type || '').trim().toLowerCase();
@@ -132,6 +138,8 @@ function inferMimeType(file: File): string {
   if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
   if (lowerName.endsWith('.png')) return 'image/png';
   if (lowerName.endsWith('.webp')) return 'image/webp';
+  if (lowerName.endsWith('.heic')) return 'image/heic';
+  if (lowerName.endsWith('.heif')) return 'image/heif';
   if (lowerName.endsWith('.pdf')) return 'application/pdf';
   if (lowerName.endsWith('.csv')) return 'text/csv';
   if (lowerName.endsWith('.txt')) return 'text/plain';
@@ -187,6 +195,8 @@ function sanitizeAiResult(
   passengers: ExtractedPassenger[];
   extractedTrip: ExtractedTripMetadata;
   rejectedCount: number;
+  verifiedSourceIndices: number[];
+  unreadableIndices: number[];
 } {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   let rawPassengers: unknown[] = [];
@@ -206,12 +216,23 @@ function sanitizeAiResult(
       ? Math.floor(obj.unreadableCount)
       : 0;
 
+  const unreadableIndexSet = new Set<number>();
+  if (Array.isArray(obj.unreadableIndices)) {
+    for (const idx of obj.unreadableIndices) {
+      const n = Number(idx);
+      if (Number.isInteger(n) && n >= 1) unreadableIndexSet.add(n);
+    }
+  }
+  const verifiedSourceIndexSet = new Set<number>();
+
   const passengers: ExtractedPassenger[] = [];
   for (const p of rawPassengers.slice(0, 45)) {
     const item = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
+    const srcIdx = Number(item.sourceIndex);
     const confidence = String(item.confidence ?? 'HIGH').trim().toUpperCase();
     if (confidence === 'LOW') {
       rejectedCount += 1;
+      if (Number.isInteger(srcIdx) && srcIdx >= 1) unreadableIndexSet.add(srcIdx);
       continue;
     }
 
@@ -270,9 +291,14 @@ function sanitizeAiResult(
 
     if (!isVerifiedExtractedPassenger(candidate)) {
       rejectedCount += 1;
+      if (Number.isInteger(srcIdx) && srcIdx >= 1) unreadableIndexSet.add(srcIdx);
       continue;
     }
 
+    if (Number.isInteger(srcIdx) && srcIdx >= 1) {
+      verifiedSourceIndexSet.add(srcIdx);
+      unreadableIndexSet.delete(srcIdx);
+    }
     passengers.push(candidate);
   }
 
@@ -296,12 +322,19 @@ function sanitizeAiResult(
     ...(tripTime ? { tripTime } : {}),
   };
 
-  return { passengers, extractedTrip, rejectedCount };
+  return {
+    passengers,
+    extractedTrip,
+    rejectedCount,
+    verifiedSourceIndices: Array.from(verifiedSourceIndexSet),
+    unreadableIndices: Array.from(unreadableIndexSet),
+  };
 }
 
 interface GeminiInlineMedia {
   mimeType: string;
   base64Data: string;
+  fileName?: string;
 }
 
 async function tryGeminiExtraction(
@@ -313,6 +346,8 @@ async function tryGeminiExtraction(
     passengers: ExtractedPassenger[];
     extractedTrip: ExtractedTripMetadata;
     rejectedCount: number;
+    verifiedSourceIndices: number[];
+    unreadableIndices: number[];
   } | null;
   modelUsed?: string;
   keySlot?: number;
@@ -338,13 +373,21 @@ async function tryGeminiExtraction(
       passengers: ExtractedPassenger[];
       extractedTrip: ExtractedTripMetadata;
       rejectedCount: number;
+      verifiedSourceIndices: number[];
+      unreadableIndices: number[];
     } | null;
   }> => {
     const parts: Array<Record<string, unknown>> = [{ text: promptText }];
-    for (const m of mediaParts) {
+    mediaParts.forEach((m, idx) => {
+      if (mediaParts.length > 1) {
+        parts.push({
+          text: `[Document #${idx + 1}: ${m.fileName || `file_${idx + 1}`}]`,
+        });
+      }
       parts.push({ inlineData: { mimeType: m.mimeType, data: m.base64Data } });
-    }
+    });
 
+    const timeoutMs = mediaParts.length > 1 ? 18000 : 11000;
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
@@ -361,7 +404,7 @@ async function tryGeminiExtraction(
         }),
         signal:
           typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-            ? AbortSignal.timeout(10000)
+            ? AbortSignal.timeout(timeoutMs)
             : undefined,
       }
     );
@@ -671,7 +714,7 @@ export async function POST(request: Request) {
     const singleFile = formData.get('file');
     const ocrText = formData.get('ocrText');
 
-    // A. Multi-Image Batch Upload (up to 6 images in a single Gemini 3.5 Flash-Lite call)
+    // A. Multi-Image Batch Upload (3–4 images per multimodal Gemini 3.5 Flash-Lite call)
     if (batchEntries.length > 0) {
       const slice = batchEntries.slice(0, MAX_BATCH_FILES);
       const mediaParts: GeminiInlineMedia[] = [];
@@ -680,7 +723,11 @@ export async function POST(request: Request) {
         const mt = inferMimeType(f);
         if (!mt.startsWith('image/')) continue;
         const buf = Buffer.from(await f.arrayBuffer());
-        mediaParts.push({ mimeType: mt, base64Data: buf.toString('base64') });
+        mediaParts.push({
+          mimeType: mt,
+          base64Data: buf.toString('base64'),
+          fileName: f.name || 'image.jpg',
+        });
       }
 
       if (mediaParts.length === 0) {
@@ -693,9 +740,25 @@ export async function POST(request: Request) {
       if (hasGeminiKey) {
         const geminiBatch = await tryGeminiExtraction(mediaParts, AI_EXTRACTION_PROMPT);
         if (geminiBatch.result && geminiBatch.result.passengers.length > 0) {
+          const verifiedIdxSet = new Set(geminiBatch.result.verifiedSourceIndices);
+          const explicitUnreadableSet = new Set(geminiBatch.result.unreadableIndices);
+          const unreadableFiles: string[] = [];
+
+          mediaParts.forEach((m, idx) => {
+            const docNum = idx + 1;
+            const name = m.fileName || `Photo ${docNum}`;
+            if (
+              explicitUnreadableSet.has(docNum) ||
+              (verifiedIdxSet.size > 0 && !verifiedIdxSet.has(docNum))
+            ) {
+              unreadableFiles.push(name);
+            }
+          });
+
           const unverifiedCount = Math.max(
+            unreadableFiles.length,
             geminiBatch.result.rejectedCount,
-            mediaParts.length > geminiBatch.result.passengers.length
+            mediaParts.length > geminiBatch.result.passengers.length && verifiedIdxSet.size === 0
               ? mediaParts.length - geminiBatch.result.passengers.length
               : 0
           );
@@ -704,6 +767,7 @@ export async function POST(request: Request) {
             passengers: geminiBatch.result.passengers,
             extractedTrip: geminiBatch.result.extractedTrip,
             unverifiedCount,
+            unreadableFiles,
             method: `gemini:${geminiBatch.modelUsed ?? 'gemini-3.5-flash-lite'}:batch`,
           });
         }
@@ -712,15 +776,16 @@ export async function POST(request: Request) {
       // Fallback per-image via Groq Vision if Gemini rate-limited or unavailable
       const fallbackPassengers: ExtractedPassenger[] = [];
       const fallbackTrip: ExtractedTripMetadata = {};
-      let unverifiedCount = 0;
-      for (const part of mediaParts) {
+      const unreadableFiles: string[] = [];
+      for (let i = 0; i < mediaParts.length; i++) {
+        const part = mediaParts[i];
+        if (!part) continue;
         const gv = await tryGroqVisionExtraction(part.base64Data, part.mimeType);
         if (gv.result && gv.result.passengers.length > 0) {
           fallbackPassengers.push(...gv.result.passengers);
           Object.assign(fallbackTrip, gv.result.extractedTrip);
-          unverifiedCount += gv.result.rejectedCount;
         } else {
-          unverifiedCount += 1;
+          unreadableFiles.push(part.fileName || `Photo ${i + 1}`);
         }
       }
 
@@ -728,7 +793,8 @@ export async function POST(request: Request) {
         ok: true,
         passengers: fallbackPassengers.slice(0, 45),
         extractedTrip: fallbackTrip,
-        unverifiedCount,
+        unverifiedCount: unreadableFiles.length,
+        unreadableFiles,
         needsClientOcr: fallbackPassengers.length === 0,
         method: fallbackPassengers.length > 0 ? 'groq:vision_batch' : 'batch_needs_ocr',
       });
@@ -934,6 +1000,7 @@ export async function POST(request: Request) {
       passengers: [],
       extractedTrip: {},
       unverifiedCount: 1,
+      unreadableFiles: [singleFile.name || 'image'],
       needsClientOcr: true,
       method: 'unverified_image',
       diagnostic:

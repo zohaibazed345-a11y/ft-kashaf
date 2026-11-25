@@ -89,6 +89,7 @@ export interface ClientExtractResult {
   extractedTrip: ExtractedTripMetadata;
   method: string;
   unverifiedCount?: number;
+  unreadableFiles?: string[];
   diagnostic?: string;
   error?: string;
 }
@@ -103,15 +104,99 @@ function getAuthHeaders(): HeadersInit {
 }
 
 /**
- * Downscales large camera photos on canvas (~1560px max dimension, 0.80 JPEG quality)
- * keeping passport MRZ lines and digits crisp while minimizing upload payload.
+ * Adaptive luminance/contrast normalization (auto-levels histogram stretch + mild S-curve contrast)
+ * for underexposed (dark cabin), shadowed, or flash-glare phone photos.
+ */
+function enhanceCanvasForOcr(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): void {
+  if (width <= 0 || height <= 0) return;
+  try {
+    const imgData = ctx.getImageData(0, 0, width, height);
+    const data = imgData.data;
+    const hist = new Uint32Array(256);
+    const step = 16; // Sample every 4th pixel (4 channels * 4) for sub-millisecond histogram
+    let samples = 0;
+    let lumSum = 0;
+
+    for (let i = 0; i < data.length; i += step) {
+      const lum = Math.round(
+        0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]
+      );
+      hist[lum] += 1;
+      lumSum += lum;
+      samples += 1;
+    }
+    if (samples < 64) return;
+
+    const meanLum = lumSum / samples;
+    const lowTarget = samples * 0.04;
+    const highTarget = samples * 0.96;
+    let acc = 0;
+    let pLow = 0;
+    let pHigh = 255;
+
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= lowTarget) {
+        pLow = v;
+        break;
+      }
+    }
+    acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= highTarget) {
+        pHigh = v;
+        break;
+      }
+    }
+
+    const dynamicRange = pHigh - pLow;
+    const needsBoost =
+      meanLum < 110 || meanLum > 205 || dynamicRange < 135;
+    if (!needsBoost || dynamicRange < 12) return;
+
+    // Build 256-entry lookup table: auto-levels stretch + gamma lift (for dark photos) + mild contrast S-curve
+    const gamma = meanLum < 95 ? 0.78 : meanLum > 210 ? 1.16 : 0.94;
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      let norm = (v - pLow) / dynamicRange;
+      if (norm < 0) norm = 0;
+      if (norm > 1) norm = 1;
+      norm = Math.pow(norm, gamma);
+      // Mild contrast S-curve (keeps dark MRZ ink crisp without clipping midtones)
+      const curved = norm < 0.5
+        ? 0.5 * Math.pow(2 * norm, 1.08)
+        : 1 - 0.5 * Math.pow(2 * (1 - norm), 1.08);
+      lut[v] = Math.max(0, Math.min(255, Math.round(curved * 255)));
+    }
+
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = lut[data[i]];
+      data[i + 1] = lut[data[i + 1]];
+      data[i + 2] = lut[data[i + 2]];
+    }
+    ctx.putImageData(imgData, 0, 0);
+  } catch {
+    // Ignore tainted canvas / memory edge cases and keep original drawImage
+  }
+}
+
+/**
+ * Resizes image to max 1600px (preserving aspect ratio), applies adaptive low-light/glare
+ * contrast enhancement, and encodes as crisp 0.85 JPEG while preserving original reference name.
  */
 async function compressImageFile(
   file: File,
-  maxWidth = 1560,
-  quality = 0.80
+  maxWidth = 1600,
+  quality = 0.85
 ): Promise<File> {
-  if (!file.type.startsWith('image/') || typeof document === 'undefined') {
+  const isImageLike =
+    file.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name);
+  if (!isImageLike || typeof document === 'undefined') {
     return file;
   }
   const imgUrl = URL.createObjectURL(file);
@@ -125,15 +210,16 @@ async function compressImageFile(
 
     const maxDim = Math.max(img.width, img.height);
     const scale = maxDim > maxWidth ? maxWidth / maxDim : 1;
-    const width = Math.round(img.width * scale);
-    const height = Math.round(img.height * scale);
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return file;
     ctx.drawImage(img, 0, 0, width, height);
+    enhanceCanvasForOcr(ctx, width, height);
 
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, 'image/jpeg', quality)
@@ -167,12 +253,16 @@ async function getReusableTesseractWorker(): Promise<import('tesseract.js').Work
   return cachedTesseractWorker;
 }
 
+/**
+ * Renders up to 10 pages of a scanned/multi-page PDF at high DPI (2.2x scale, capped at 1800px)
+ * with adaptive contrast normalization for sharp visual OCR.
+ */
 async function renderPdfPagesToJpegFiles(
   file: File,
   onProgress?: (status: string) => void
 ): Promise<File[]> {
   try {
-    onProgress?.('Preparing scanned PDF...');
+    onProgress?.('Rendering multi-page PDF at high DPI...');
     const pdfjsLib = await import('pdfjs-dist');
     pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
@@ -180,31 +270,33 @@ async function renderPdfPagesToJpegFiles(
     const pdf = await Promise.race([
       pdfjsLib.getDocument({ data: arrayBuffer }).promise,
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('PDF render timeout')), 10000)
+        setTimeout(() => reject(new Error('PDF render timeout')), 12000)
       ),
     ]);
-    const maxPages = Math.min(pdf.numPages, 3);
+    const maxPages = Math.min(pdf.numPages, 10);
     const jpegFiles: File[] = [];
 
     for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const baseViewport = page.getViewport({ scale: 1.0 });
-      const scale = Math.min(2.0, 1560 / Math.max(baseViewport.width, baseViewport.height));
+      const maxBaseDim = Math.max(baseViewport.width, baseViewport.height, 1);
+      const scale = Math.min(2.2, 1800 / maxBaseDim);
       const viewport = page.getViewport({ scale });
       const canvas = document.createElement('canvas');
-      canvas.width = Math.round(viewport.width);
-      canvas.height = Math.round(viewport.height);
-      const ctx = canvas.getContext('2d');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) continue;
 
       try {
         await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+        enhanceCanvasForOcr(ctx, canvas.width, canvas.height);
         const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, 'image/jpeg', 0.80)
+          canvas.toBlob(resolve, 'image/jpeg', 0.85)
         );
         if (blob) {
           jpegFiles.push(
-            new File([blob], `${file.name}-p${pageNum}.jpg`, { type: 'image/jpeg' })
+            new File([blob], `${file.name} (p.${pageNum})`, { type: 'image/jpeg' })
           );
         }
       } finally {
@@ -274,17 +366,27 @@ async function runLocalTesseractOnImage(imageFile: File): Promise<ClientExtractR
         passengers: [],
         extractedTrip: {},
         unverifiedCount: 1,
+        unreadableFiles: [imageFile.name],
         method: 'tesseract_empty',
         diagnostic: 'Image text was too blurry or unclear to verify.',
       };
     }
-    return await parseOcrTextViaApi(ocrText);
+    const parsed = await parseOcrTextViaApi(ocrText);
+    if (parsed.passengers.length === 0) {
+      return {
+        ...parsed,
+        unverifiedCount: 1,
+        unreadableFiles: [imageFile.name],
+      };
+    }
+    return parsed;
   } catch {
     cachedTesseractWorker = null;
     return {
       passengers: [],
       extractedTrip: {},
       unverifiedCount: 1,
+      unreadableFiles: [imageFile.name],
       method: 'tesseract_failed',
       diagnostic: 'On-device OCR could not read a clear passport/ID.',
     };
@@ -292,21 +394,24 @@ async function runLocalTesseractOnImage(imageFile: File): Promise<ClientExtractR
 }
 
 /**
- * Extracts verified passengers from a single Image, PDF, or CSV/TXT file.
- * Never returns guessed or unverified placeholder rows.
+ * Extracts verified passengers from a single Image, multi-page PDF, or CSV/TXT file.
+ * If `alreadyPreprocessed` is true, skips duplicate canvas compression.
  */
 export async function extractPassengersFromFile(
   file: File,
-  onProgress?: (status: string) => void
+  onProgress?: (status: string) => void,
+  alreadyPreprocessed = false
 ): Promise<ClientExtractResult> {
-  const isImage = file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
+  const isImage =
+    file.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name);
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  const displayName = file.name || 'document';
 
   try {
     let uploadFile = file;
-    if (isImage) {
-      onProgress?.('Optimizing image for OCR...');
-      uploadFile = await compressImageFile(file, 1560, 0.80);
+    if (isImage && !alreadyPreprocessed) {
+      onProgress?.('Enhancing & optimizing image...');
+      uploadFile = await compressImageFile(file, 1600, 0.85);
     }
 
     onProgress?.('Extracting with Gemini AI...');
@@ -319,7 +424,7 @@ export async function extractPassengersFromFile(
       body: formData,
       signal:
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(22000)
+          ? AbortSignal.timeout(25000)
           : undefined,
     });
 
@@ -327,6 +432,7 @@ export async function extractPassengersFromFile(
       passengers?: ExtractedPassenger[];
       extractedTrip?: ExtractedTripMetadata;
       unverifiedCount?: number;
+      unreadableFiles?: string[];
       method?: string;
       needsClientOcr?: boolean;
       diagnostic?: string;
@@ -338,6 +444,7 @@ export async function extractPassengersFromFile(
         passengers: [],
         extractedTrip: {},
         unverifiedCount: 1,
+        unreadableFiles: [displayName],
         method: 'error',
         error: data.error ?? `HTTP ${res.status}`,
       };
@@ -356,12 +463,13 @@ export async function extractPassengersFromFile(
         passengers: serverPassengers,
         extractedTrip: data.extractedTrip ?? {},
         unverifiedCount: data.unverifiedCount ?? 0,
+        unreadableFiles: data.unreadableFiles ?? [],
         method: data.method ?? 'gemini:gemini-3.5-flash-lite',
         diagnostic: data.diagnostic,
       };
     }
 
-    // Fallback / Enrichment: local Tesseract.js reusing the compressed image
+    // Fallback / Enrichment: local Tesseract.js reusing the preprocessed image
     if (isImage) {
       onProgress?.('Verifying with on-device OCR...');
       const ocrRes = await runLocalTesseractOnImage(uploadFile);
@@ -373,7 +481,8 @@ export async function extractPassengersFromFile(
         return {
           passengers: enriched,
           extractedTrip: data.extractedTrip ?? ocrRes.extractedTrip ?? {},
-          unverifiedCount: data.unverifiedCount ?? 0,
+          unverifiedCount: 0,
+          unreadableFiles: [],
           method: `${data.method ?? 'gemini'}+ocr_enrich`,
         };
       }
@@ -382,14 +491,16 @@ export async function extractPassengersFromFile(
         return {
           passengers: serverPassengers,
           extractedTrip: data.extractedTrip ?? {},
-          unverifiedCount: data.unverifiedCount ?? 0,
+          unverifiedCount: 0,
+          unreadableFiles: [],
           method: data.method ?? 'gemini',
         };
       }
       return {
         passengers: [],
         extractedTrip: {},
-        unverifiedCount: Math.max(1, data.unverifiedCount ?? 1),
+        unverifiedCount: 1,
+        unreadableFiles: [displayName],
         method: 'unverified_image',
         diagnostic:
           data.diagnostic ??
@@ -398,16 +509,32 @@ export async function extractPassengersFromFile(
       };
     }
 
-    // Scanned PDF: render pages to 1560px JPEGs and batch them in one call!
+    // Multi-page Scanned PDF (up to 10 pages at 2.2x high-DPI): process in 3-page chunks!
     if (isPdf && (data.needsClientOcr || serverPassengers.length === 0)) {
       const pageJpegs = await renderPdfPagesToJpegFiles(file, onProgress);
       if (pageJpegs.length > 0) {
-        onProgress?.('Extracting scanned PDF pages...');
-        const batchRes = await extractImageBatch(pageJpegs);
-        if (batchRes.passengers.length > 0) {
+        onProgress?.(`Extracting ${pageJpegs.length} PDF page(s)...`);
+        const pdfPassengers: ExtractedPassenger[] = [];
+        const pdfTrip: ExtractedTripMetadata = {};
+        const pdfUnreadable: string[] = [];
+
+        for (let p = 0; p < pageJpegs.length; p += 3) {
+          const chunk = pageJpegs.slice(p, p + 3);
+          const chunkRes = await extractPreprocessedImageChunk(chunk);
+          pdfPassengers.push(...chunkRes.passengers);
+          Object.assign(pdfTrip, chunkRes.extractedTrip);
+          if (chunkRes.unreadableFiles?.length) {
+            pdfUnreadable.push(...chunkRes.unreadableFiles);
+          }
+        }
+
+        if (pdfPassengers.length > 0) {
           return {
-            ...batchRes,
-            method: `${batchRes.method}:scanned_pdf`,
+            passengers: pdfPassengers.slice(0, 45),
+            extractedTrip: pdfTrip,
+            unverifiedCount: pdfUnreadable.length,
+            unreadableFiles: pdfUnreadable,
+            method: 'gemini:scanned_pdf_pages',
           };
         }
       }
@@ -416,10 +543,8 @@ export async function extractPassengersFromFile(
     return {
       passengers: serverPassengers,
       extractedTrip: serverPassengers.length > 0 ? data.extractedTrip ?? {} : {},
-      unverifiedCount:
-        serverPassengers.length === 0
-          ? Math.max(1, data.unverifiedCount ?? 1)
-          : data.unverifiedCount ?? 0,
+      unverifiedCount: serverPassengers.length === 0 ? 1 : 0,
+      unreadableFiles: serverPassengers.length === 0 ? [displayName] : [],
       method: data.method ?? 'pdf_text_parser',
       diagnostic: data.diagnostic,
     };
@@ -428,20 +553,47 @@ export async function extractPassengersFromFile(
       passengers: [],
       extractedTrip: {},
       unverifiedCount: 1,
+      unreadableFiles: [displayName],
       method: 'error',
       error: err instanceof Error ? err.message : 'Extraction failed',
     };
   }
 }
 
-async function extractImageBatch(compressedImages: File[]): Promise<ClientExtractResult> {
-  if (compressedImages.length === 1 && compressedImages[0]) {
-    return extractPassengersFromFile(compressedImages[0]);
+interface PreprocessedImageItem {
+  originalName: string;
+  compressedFile: File;
+}
+
+/**
+ * Sends a 3–4 image chunk in one multimodal request (30s timeout).
+ * - If the chunk fails, times out, or returns 0 verified passengers, retries EVERY image
+ *   individually via `extractPassengersFromFile` (Gemini single-image -> Tesseract fallback).
+ * - If specific filenames in the chunk were marked unreadable, retries ONLY those flagged
+ *   images individually once so one tricky sideways/dim photo gets full attention!
+ */
+async function extractPreprocessedImageChunk(
+  chunkFiles: File[],
+  originalNames?: string[]
+): Promise<ClientExtractResult> {
+  const items: PreprocessedImageItem[] = chunkFiles.map((f, i) => ({
+    originalName: originalNames?.[i] ?? f.name,
+    compressedFile: f,
+  }));
+
+  if (items.length === 1 && items[0]) {
+    const single = await extractPassengersFromFile(items[0].compressedFile, undefined, true);
+    return {
+      ...single,
+      unreadableFiles:
+        single.passengers.length === 0 ? [items[0].originalName] : [],
+    };
   }
+
   try {
     const fd = new FormData();
-    for (const img of compressedImages) {
-      fd.append('files', img);
+    for (const it of items) {
+      fd.append('files', it.compressedFile, it.originalName);
     }
     const res = await fetch('/api/v1/passengers/extract', {
       method: 'POST',
@@ -449,17 +601,17 @@ async function extractImageBatch(compressedImages: File[]): Promise<ClientExtrac
       body: fd,
       signal:
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(26000)
+          ? AbortSignal.timeout(30000)
           : undefined,
     });
     const data = (await res.json()) as {
       passengers?: ExtractedPassenger[];
       extractedTrip?: ExtractedTripMetadata;
       unverifiedCount?: number;
+      unreadableFiles?: string[];
       needsClientOcr?: boolean;
       method?: string;
       diagnostic?: string;
-      error?: string;
     };
 
     if (res.ok) {
@@ -467,37 +619,63 @@ async function extractImageBatch(compressedImages: File[]): Promise<ClientExtrac
         isClientVerifiedPassenger(p)
       );
       if (verified.length > 0 && !data.needsClientOcr) {
+        const flaggedNames = new Set(data.unreadableFiles ?? []);
+        const finalUnreadable: string[] = [];
+
+        // Targeted individual retry ONLY for flagged unreadable files in the chunk
+        if (flaggedNames.size > 0 && flaggedNames.size < items.length) {
+          for (const it of items) {
+            if (!flaggedNames.has(it.originalName)) continue;
+            const retrySingle = await extractPassengersFromFile(
+              it.compressedFile,
+              undefined,
+              true
+            );
+            if (retrySingle.passengers.length > 0) {
+              verified.push(...retrySingle.passengers);
+            } else {
+              finalUnreadable.push(it.originalName);
+            }
+          }
+        } else {
+          finalUnreadable.push(...Array.from(flaggedNames));
+        }
+
         return {
           passengers: verified,
           extractedTrip: data.extractedTrip ?? {},
-          unverifiedCount:
-            data.unverifiedCount ??
-            Math.max(0, compressedImages.length - verified.length),
+          unverifiedCount: finalUnreadable.length,
+          unreadableFiles: finalUnreadable,
           method: data.method ?? 'gemini:batch',
           diagnostic: data.diagnostic,
         };
       }
     }
   } catch {
-    // Fall through to local Tesseract per image
+    // Chunk timed out or failed -> fall through to per-image individual retry below
   }
 
-  // Fallback: local Tesseract per image if server batch returned 0 verified rows
+  // Automatic per-image individual retry (Gemini single-image -> local Tesseract fallback)
   const recovered: ExtractedPassenger[] = [];
-  let unverified = 0;
-  for (const img of compressedImages) {
-    const r = await runLocalTesseractOnImage(img);
-    if (r.passengers.length > 0) {
-      recovered.push(...r.passengers);
+  const recoveredTrip: ExtractedTripMetadata = {};
+  const unreadableFiles: string[] = [];
+
+  for (const it of items) {
+    const single = await extractPassengersFromFile(it.compressedFile, undefined, true);
+    if (single.passengers.length > 0) {
+      recovered.push(...single.passengers);
+      Object.assign(recoveredTrip, single.extractedTrip);
     } else {
-      unverified += 1;
+      unreadableFiles.push(it.originalName);
     }
   }
+
   return {
     passengers: recovered,
-    extractedTrip: {},
-    unverifiedCount: unverified,
-    method: recovered.length > 0 ? 'tesseract_batch' : 'unverified_batch',
+    extractedTrip: recoveredTrip,
+    unverifiedCount: unreadableFiles.length,
+    unreadableFiles,
+    method: recovered.length > 0 ? 'gemini:individual_retry' : 'unverified_chunk',
     diagnostic:
       recovered.length === 0
         ? 'Could not verify legible passenger details from uploaded scan(s).'
@@ -506,8 +684,11 @@ async function extractImageBatch(compressedImages: File[]): Promise<ClientExtrac
 }
 
 /**
- * Multi-file extraction with 5-image Gemini batching, 1560px/0.80 image compression,
- * strict passport deduplication, and ZERO guessed/placeholder auto-insertion.
+ * Multi-file extraction supporting 7–10+ mixed images & multi-page PDFs:
+ * - Adaptive 1600px/0.85 low-light & glare preprocessing
+ * - Smart 3-image multimodal chunks with concurrency = 2 (30s timeout per chunk)
+ * - Automatic individual per-image retry if any chunk fails or flags a tricky file
+ * - Strict zero-guess guard with exact `unreadableFiles` reporting
  */
 export async function extractPassengersFromFiles(
   files: File[],
@@ -523,6 +704,7 @@ export async function extractPassengersFromFiles(
   );
   const mergedTrip: ExtractedTripMetadata = {};
   const methods: string[] = [];
+  const allUnreadableFiles: string[] = [];
   let lastDiagnostic: string | undefined;
   let totalUnverified = 0;
   let hitCap = false;
@@ -534,7 +716,7 @@ export async function extractPassengersFromFiles(
   const imageFiles: File[] = [];
   const otherFiles: File[] = [];
   for (const f of files) {
-    if (f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name)) {
+    if (f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)) {
       imageFiles.push(f);
     } else {
       otherFiles.push(f);
@@ -543,7 +725,16 @@ export async function extractPassengersFromFiles(
 
   const appendVerifiedResult = (res: ClientExtractResult) => {
     if (res.method) methods.push(res.method);
-    if (res.unverifiedCount) totalUnverified += res.unverifiedCount;
+    if (res.unreadableFiles?.length) {
+      for (const name of res.unreadableFiles) {
+        if (!allUnreadableFiles.includes(name)) {
+          allUnreadableFiles.push(name);
+        }
+      }
+    }
+    if (res.unverifiedCount) {
+      totalUnverified += res.unverifiedCount;
+    }
     const diag = res.diagnostic ?? res.error;
     if (diag) lastDiagnostic = diag;
 
@@ -587,24 +778,45 @@ export async function extractPassengersFromFiles(
     }
   };
 
-  // 1. Pre-compress & batch images (up to 5 images per Gemini 3.5 Flash-Lite call)
-  const IMAGE_BATCH_SIZE = 5;
-  for (let i = 0; i < imageFiles.length; i += IMAGE_BATCH_SIZE) {
-    if (merged.length >= 45) {
-      hitCap = true;
-      break;
-    }
-    const rawChunk = imageFiles.slice(i, i + IMAGE_BATCH_SIZE);
-    const compressedChunk = await Promise.all(
-      rawChunk.map((img) => compressImageFile(img, 1560, 0.80))
-    );
-    const batchRes = await extractImageBatch(compressedChunk);
-    appendVerifiedResult(batchRes);
-    completed += rawChunk.length;
-    onProgress?.(`${completed} / ${total}`, completed, total);
+  // 1. Preprocess images & run smart 3-image chunks with controlled concurrency = 2
+  const IMAGE_CHUNK_SIZE = 3;
+  const rawChunks: File[][] = [];
+  for (let i = 0; i < imageFiles.length; i += IMAGE_CHUNK_SIZE) {
+    rawChunks.push(imageFiles.slice(i, i + IMAGE_CHUNK_SIZE));
   }
 
-  // 2. Process non-image files (PDFs, CSV, TXT) with bounded concurrency (2 workers)
+  let chunkCursor = 0;
+  const CHUNK_CONCURRENCY = Math.min(2, Math.max(1, rawChunks.length));
+  if (rawChunks.length > 0) {
+    await Promise.all(
+      Array.from({ length: CHUNK_CONCURRENCY }, async () => {
+        while (chunkCursor < rawChunks.length) {
+          if (merged.length >= 45) {
+            hitCap = true;
+            break;
+          }
+          const cIdx = chunkCursor;
+          chunkCursor += 1;
+          const rawChunk = rawChunks[cIdx];
+          if (!rawChunk || rawChunk.length === 0) continue;
+
+          const originalNames = rawChunk.map((f) => f.name);
+          const preprocessed = await Promise.all(
+            rawChunk.map((img) => compressImageFile(img, 1600, 0.85))
+          );
+          const chunkRes = await extractPreprocessedImageChunk(
+            preprocessed,
+            originalNames
+          );
+          appendVerifiedResult(chunkRes);
+          completed += rawChunk.length;
+          onProgress?.(`${completed} / ${total}`, completed, total);
+        }
+      })
+    );
+  }
+
+  // 2. Process multi-page PDFs / CSV / TXT with bounded concurrency = 2
   let otherIdx = 0;
   const OTHER_CONCURRENCY = Math.min(2, Math.max(1, otherFiles.length));
   if (otherFiles.length > 0 && !hitCap) {
@@ -627,14 +839,17 @@ export async function extractPassengersFromFiles(
     );
   }
 
+  const finalUnverified = Math.max(totalUnverified, allUnreadableFiles.length);
+
   return {
     passengers: merged.slice(0, 45),
     extractedTrip: mergedTrip,
-    unverifiedCount: totalUnverified,
+    unverifiedCount: finalUnverified,
+    unreadableFiles: allUnreadableFiles,
     method: methods[0] ?? 'gemini:batch',
     diagnostic: hitCap
       ? 'Max 45 passengers per manifest reached'
-      : merged.length > existingPassengers.length && totalUnverified === 0
+      : merged.length > existingPassengers.length && finalUnverified === 0
         ? undefined
         : lastDiagnostic,
   };
