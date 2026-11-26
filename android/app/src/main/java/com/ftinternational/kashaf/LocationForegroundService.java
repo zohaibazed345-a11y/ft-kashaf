@@ -31,6 +31,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
@@ -270,81 +271,85 @@ public class LocationForegroundService extends Service implements LocationListen
         String vehicleId = prefs.getString(KEY_VEHICLE_ID, null);
         String authToken = prefs.getString(KEY_AUTH_TOKEN, null);
 
-        if (sessionTerminated.get() || driverId == null || driverId.isEmpty()) return;
+        if (sessionTerminated.get() || networkExecutor.isShutdown() || driverId == null || driverId.isEmpty()) return;
 
-        networkExecutor.execute(() -> {
-            if (sessionTerminated.get() || !isTrackingActive(LocationForegroundService.this)) return;
-            HttpURLConnection conn = null;
-            PowerManager.WakeLock wakeLock = null;
-            try {
-                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-                if (pm != null) {
-                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FTKashaf::HeartbeatLock");
-                    wakeLock.setReferenceCounted(false);
-                    wakeLock.acquire(10000L);
-                }
-                scheduleWatchdog();
-                JSONObject body = new JSONObject();
-                body.put("driverId", driverId);
-                if (sessionId != null && !sessionId.isEmpty()) body.put("driverSessionId", sessionId);
-                if (deviceId != null && !deviceId.isEmpty()) body.put("deviceId", deviceId);
-                if (vehicleId != null && !vehicleId.isEmpty()) body.put("vehicleId", vehicleId);
-                body.put("gpsEnabled", gpsEnabled);
-                if (errorReason != null) body.put("gpsErrorReason", errorReason);
-                body.put("recordedAt", System.currentTimeMillis());
+        try {
+            networkExecutor.execute(() -> {
+                if (sessionTerminated.get() || !isTrackingActive(LocationForegroundService.this)) return;
+                HttpURLConnection conn = null;
+                PowerManager.WakeLock wakeLock = null;
+                try {
+                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                    if (pm != null) {
+                        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FTKashaf::HeartbeatLock");
+                        wakeLock.setReferenceCounted(false);
+                        wakeLock.acquire(10000L);
+                    }
+                    scheduleWatchdog();
+                    JSONObject body = new JSONObject();
+                    body.put("driverId", driverId);
+                    if (sessionId != null && !sessionId.isEmpty()) body.put("driverSessionId", sessionId);
+                    if (deviceId != null && !deviceId.isEmpty()) body.put("deviceId", deviceId);
+                    if (vehicleId != null && !vehicleId.isEmpty()) body.put("vehicleId", vehicleId);
+                    body.put("gpsEnabled", gpsEnabled);
+                    if (errorReason != null) body.put("gpsErrorReason", errorReason);
+                    body.put("recordedAt", System.currentTimeMillis());
 
-                if (gpsEnabled && loc != null) {
-                    body.put("latitude", loc.getLatitude());
-                    body.put("longitude", loc.getLongitude());
-                    if (loc.hasSpeed()) body.put("speedKmh", Math.max(0.0, loc.getSpeed() * 3.6));
-                    if (loc.hasBearing()) body.put("heading", loc.getBearing());
-                    if (loc.hasAccuracy()) body.put("accuracy", loc.getAccuracy());
-                }
+                    if (gpsEnabled && loc != null) {
+                        body.put("latitude", loc.getLatitude());
+                        body.put("longitude", loc.getLongitude());
+                        if (loc.hasSpeed()) body.put("speedKmh", Math.max(0.0, loc.getSpeed() * 3.6));
+                        if (loc.hasBearing()) body.put("heading", loc.getBearing());
+                        if (loc.hasAccuracy()) body.put("accuracy", loc.getAccuracy());
+                    }
 
-                URL url = new URL(apiBase + "/api/v1/telemetry/heartbeat");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json");
-                if (authToken != null && !authToken.isEmpty()) {
-                    conn.setRequestProperty("Authorization", "Bearer " + authToken);
-                }
+                    URL url = new URL(apiBase + "/api/v1/telemetry/heartbeat");
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    if (authToken != null && !authToken.isEmpty()) {
+                        conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                    }
 
-                byte[] payloadBytes = body.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(payloadBytes);
-                }
+                    byte[] payloadBytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(payloadBytes);
+                    }
 
-                int code = conn.getResponseCode();
-                if (code == 401 || code == 403) {
-                    terminateSessionGracefully();
-                    return;
-                }
-                if (code >= 200 && code < 300) {
-                    try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
-                        StringBuilder sb = new StringBuilder();
-                        String line;
-                        while ((line = br.readLine()) != null) sb.append(line);
-                        String resp = sb.toString();
-                        if (resp.contains("\"CLOSED\"") || resp.contains("\"REVOKED\"") || resp.contains("\"MEMBERSHIP_EXPIRED\"")) {
-                            terminateSessionGracefully();
+                    int code = conn.getResponseCode();
+                    if (code == 401 || code == 403) {
+                        terminateSessionGracefully();
+                        return;
+                    }
+                    if (code >= 200 && code < 300) {
+                        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
+                            StringBuilder sb = new StringBuilder();
+                            String line;
+                            while ((line = br.readLine()) != null) sb.append(line);
+                            String resp = sb.toString();
+                            if (resp.contains("\"CLOSED\"") || resp.contains("\"REVOKED\"") || resp.contains("\"MEMBERSHIP_EXPIRED\"")) {
+                                terminateSessionGracefully();
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Keep running when offline
+                } finally {
+                    if (conn != null) conn.disconnect();
+                    if (wakeLock != null && wakeLock.isHeld()) {
+                        try {
+                            wakeLock.release();
+                        } catch (Exception ignored) {
                         }
                     }
                 }
-            } catch (Exception ignored) {
-                // Keep running when offline
-            } finally {
-                if (conn != null) conn.disconnect();
-                if (wakeLock != null && wakeLock.isHeld()) {
-                    try {
-                        wakeLock.release();
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-        });
+            });
+        } catch (RejectedExecutionException ignored) {
+            // Service is shutting down
+        }
     }
 
     @Override
@@ -368,6 +373,10 @@ public class LocationForegroundService extends Service implements LocationListen
 
     @Override
     public void onDestroy() {
+        sessionTerminated.set(true);
+        if (!isTrackingActive(this)) {
+            cancelWatchdog();
+        }
         if (heartbeatHandler != null && heartbeatRunnable != null) {
             heartbeatHandler.removeCallbacks(heartbeatRunnable);
         }
