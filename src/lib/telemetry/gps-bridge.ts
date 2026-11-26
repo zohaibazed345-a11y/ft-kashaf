@@ -20,6 +20,8 @@ interface FtLocationNativePlugin {
     foregroundGranted: boolean;
     backgroundGranted: boolean;
   }>;
+  isBatteryOptimizationIgnored?: () => Promise<{ ignored: boolean }>;
+  requestIgnoreBatteryOptimizations?: () => Promise<void>;
   requestBackgroundPermissions?: () => Promise<void>;
   openLocationSettings?: (opts: { mode: 'gps' | 'app' }) => Promise<void>;
   startTracking?: (cfg: Record<string, string>) => Promise<void>;
@@ -33,8 +35,28 @@ function getFtNativeLocationPlugin(): FtLocationNativePlugin | null {
   return plugins?.FtLocationService ?? null;
 }
 
+export async function isNativeBatteryOptimizationIgnored(): Promise<boolean> {
+  const ftPlugin = getFtNativeLocationPlugin();
+  if (!ftPlugin?.isBatteryOptimizationIgnored) return true;
+  try {
+    const res = await ftPlugin.isBatteryOptimizationIgnored();
+    return Boolean(res?.ignored);
+  } catch {
+    return true;
+  }
+}
+
+export async function requestNativeUnrestrictedBattery(): Promise<void> {
+  const ftPlugin = getFtNativeLocationPlugin();
+  if (ftPlugin?.requestIgnoreBatteryOptimizations) {
+    await ftPlugin.requestIgnoreBatteryOptimizations();
+  }
+}
+
 /**
  * Evaluates exact GPS hardware + Foreground + Background ("Allow all the time") permission state.
+ * Uses cached recent fixes (30s) and balanced-accuracy fallback so a slow satellite fix timeout
+ * never falsely triggers GPS_DISABLED when permissions are already granted.
  */
 export async function checkDriverLocationGateState(): Promise<DriverLocationGateState> {
   if (Capacitor.isNativePlatform()) {
@@ -53,10 +75,19 @@ export async function checkDriverLocationGateState(): Promise<DriverLocationGate
       const fgGranted =
         perms.location === 'granted' || perms.coarseLocation === 'granted';
       if (!fgGranted) return 'DENIED';
-      await Geolocation.getCurrentPosition({
-        enableHighAccuracy: true,
-        timeout: 6000,
-      });
+      try {
+        await Geolocation.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 12000,
+          maximumAge: 30000,
+        });
+      } catch {
+        await Geolocation.getCurrentPosition({
+          enableHighAccuracy: false,
+          timeout: 10000,
+          maximumAge: 60000,
+        });
+      }
       // Native fallback cannot confirm ACCESS_BACKGROUND_LOCATION -> strictly require FOREGROUND_ONLY gate
       return 'FOREGROUND_ONLY';
     } catch {
@@ -68,28 +99,46 @@ export async function checkDriverLocationGateState(): Promise<DriverLocationGate
     return 'GPS_DISABLED';
   }
 
+  let webPermState: PermissionState | 'unknown' = 'unknown';
   if (navigator.permissions && typeof navigator.permissions.query === 'function') {
     try {
       const perm = await navigator.permissions.query({ name: 'geolocation' });
+      webPermState = perm.state;
       if (perm.state === 'denied') return 'DENIED';
     } catch {
       // Ignore Permissions API quirks on mobile WebViews/Safari
     }
   }
 
-  return new Promise<DriverLocationGateState>((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      () => resolve('GRANTED_ALWAYS'),
-      (err) => {
-        if (err.code === 1) {
-          resolve('DENIED');
-        } else {
-          resolve('GPS_DISABLED');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 7000, maximumAge: 10000 }
-    );
-  });
+  const probeWebPosition = (
+    enableHighAccuracy: boolean,
+    timeout: number,
+    maximumAge: number
+  ): Promise<{ ok: true } | { ok: false; code: number }> =>
+    new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        () => resolve({ ok: true }),
+        (err) => resolve({ ok: false, code: err.code }),
+        { enableHighAccuracy, timeout, maximumAge }
+      );
+    });
+
+  // 1st probe: high accuracy allowing 30s cached fix & 12s timeout
+  const highRes = await probeWebPosition(true, 12000, 30000);
+  if (highRes.ok) return 'GRANTED_ALWAYS';
+  if (highRes.code === 1) return 'DENIED';
+
+  // 2nd probe: balanced/network accuracy fallback before ever treating as GPS_DISABLED
+  const lowRes = await probeWebPosition(false, 10000, 60000);
+  if (lowRes.ok) return 'GRANTED_ALWAYS';
+  if (lowRes.code === 1) return 'DENIED';
+
+  // If browser permission is already explicitly granted and the failure was only a slow fix timeout (code 3), do NOT falsely block
+  if (webPermState === 'granted' && lowRes.code === 3) {
+    return 'GRANTED_ALWAYS';
+  }
+
+  return 'GPS_DISABLED';
 }
 
 /**
@@ -238,31 +287,53 @@ export async function requestGpsPermissions(): Promise<GpsPermissionStatus> {
 }
 
 export async function getCurrentGpsPosition(
-  timeoutMs: number = 10000
+  timeoutMs: number = 12000
 ): Promise<GpsPositionSample> {
   if (Capacitor.isNativePlatform()) {
-    const position = await Geolocation.getCurrentPosition({
-      enableHighAccuracy: true,
-      timeout: timeoutMs,
-    });
-    return normalizePosition(position);
+    try {
+      const position = await Geolocation.getCurrentPosition({
+        enableHighAccuracy: true,
+        timeout: timeoutMs,
+        maximumAge: 30000,
+      });
+      return normalizePosition(position);
+    } catch {
+      const fallbackPos = await Geolocation.getCurrentPosition({
+        enableHighAccuracy: false,
+        timeout: 10000,
+        maximumAge: 60000,
+      });
+      return normalizePosition(fallbackPos);
+    }
   }
 
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
     throw new Error('Geolocation hardware is not available in this runtime.');
   }
 
-  return new Promise<GpsPositionSample>((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve(normalizePosition(pos)),
-      (err) => reject(new Error(err.message || 'Failed to acquire GPS fix')),
-      {
-        enableHighAccuracy: true,
-        timeout: timeoutMs,
-        maximumAge: 0,
-      }
-    );
-  });
+  const readWeb = (enableHighAccuracy: boolean, timeout: number, maximumAge: number) =>
+    new Promise<GpsPositionSample>((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve(normalizePosition(pos)),
+        (err) => reject(err),
+        { enableHighAccuracy, timeout, maximumAge }
+      );
+    });
+
+  try {
+    return await readWeb(true, timeoutMs, 30000);
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'code' in err && (err as { code: number }).code === 1) {
+      throw new Error('Location permission denied');
+    }
+    try {
+      return await readWeb(false, 10000, 60000);
+    } catch (fallbackErr: unknown) {
+      throw new Error(
+        fallbackErr instanceof Error ? fallbackErr.message : 'Failed to acquire GPS fix'
+      );
+    }
+  }
 }
 
 export async function startGpsTrackingWatch(

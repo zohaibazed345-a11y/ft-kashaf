@@ -2,10 +2,12 @@
 
 import * as React from 'react';
 import { Capacitor } from '@capacitor/core';
-import { MapPinOff, RefreshCw, Settings, ShieldAlert } from 'lucide-react';
+import { BatteryCharging, MapPinOff, RefreshCw, Settings, ShieldAlert } from 'lucide-react';
 import {
   checkDriverLocationGateState,
+  isNativeBatteryOptimizationIgnored,
   openNativeLocationSettings,
+  requestNativeUnrestrictedBattery,
   triggerEnableBackgroundLocation,
   type DriverLocationGateState,
 } from '@/lib/telemetry/gps-bridge';
@@ -29,24 +31,42 @@ export function LocationRequiredGate({
   const [gateState, setGateState] = React.useState<DriverLocationGateState | 'CHECKING'>('CHECKING');
   const [initialVerified, setInitialVerified] = React.useState(false);
   const [checking, setChecking] = React.useState(false);
+  const [batteryRestricted, setBatteryRestricted] = React.useState(false);
+  const [batteryDismissed, setBatteryDismissed] = React.useState(false);
+  const unlockedOnceRef = React.useRef(false);
   const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
 
   const verifyLocation = React.useCallback(async () => {
     setChecking(true);
     try {
       const next = await checkDriverLocationGateState();
+      if (next === 'GRANTED_ALWAYS') {
+        unlockedOnceRef.current = true;
+        setGateState('GRANTED_ALWAYS');
+        setInitialVerified(true);
+        onUnlocked?.();
+        if (isNative) {
+          const ignored = await isNativeBatteryOptimizationIgnored();
+          setBatteryRestricted(!ignored);
+        }
+        return next;
+      }
+
+      // Once unlocked in this session on Web, ignore transient GPS_DISABLED (slow indoor fix);
+      // ONLY re-block on genuine permission revocation (DENIED), FOREGROUND_ONLY, or native hardware GPS off.
+      if (unlockedOnceRef.current && !isNative && next === 'GPS_DISABLED') {
+        setInitialVerified(true);
+        return 'GRANTED_ALWAYS' as DriverLocationGateState;
+      }
+
       setGateState(next);
       setInitialVerified(true);
-      if (next !== 'GRANTED_ALWAYS') {
-        void reportBlockedLocationHeartbeat(driverId, next, vehicleId);
-      } else {
-        onUnlocked?.();
-      }
+      void reportBlockedLocationHeartbeat(driverId, next, vehicleId);
       return next;
     } finally {
       setChecking(false);
     }
-  }, [driverId, vehicleId, onUnlocked]);
+  }, [driverId, vehicleId, onUnlocked, isNative]);
 
   React.useEffect(() => {
     if (externalBlocked && gateState === 'GRANTED_ALWAYS') {
@@ -57,23 +77,21 @@ export function LocationRequiredGate({
   React.useEffect(() => {
     void verifyLocation();
 
-    const intervalMs = gateState === 'GRANTED_ALWAYS' ? 15000 : 5000;
+    const intervalMs = gateState === 'GRANTED_ALWAYS' ? 30000 : 5000;
     const timer = window.setInterval(() => {
       void verifyLocation();
     }, intervalMs);
 
-    const onVisibilityOrFocus = () => {
+    const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void verifyLocation();
       }
     };
-    document.addEventListener('visibilitychange', onVisibilityOrFocus);
-    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
-      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [gateState, verifyLocation]);
 
@@ -105,7 +123,47 @@ export function LocationRequiredGate({
   const isBlocked = gateState !== 'GRANTED_ALWAYS' || externalBlocked;
 
   if (!isBlocked) {
-    return <>{children}</>;
+    return (
+      <>
+        {isNative && batteryRestricted && !batteryDismissed && (
+          <div className="mx-auto mt-3 max-w-2xl px-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400 bg-amber-50 px-3.5 py-2.5 text-xs font-extrabold text-amber-950">
+              <div className="flex min-w-0 items-center gap-2">
+                <BatteryCharging className="h-4 w-4 shrink-0 text-amber-700" />
+                <span className="truncate">
+                  Allow Unrestricted Battery for uninterrupted background GPS
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void requestNativeUnrestrictedBattery().then(() => {
+                      window.setTimeout(() => {
+                        void isNativeBatteryOptimizationIgnored().then((ok) =>
+                          setBatteryRestricted(!ok)
+                        );
+                      }, 1000);
+                    });
+                  }}
+                  className="rounded-lg bg-[#F47C20] px-2.5 py-1 text-[11px] font-black text-white"
+                >
+                  Optimize Battery
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBatteryDismissed(true)}
+                  className="rounded-lg px-2 py-1 text-[11px] font-bold text-amber-800"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {children}
+      </>
+    );
   }
 
   const effectiveState: DriverLocationGateState =

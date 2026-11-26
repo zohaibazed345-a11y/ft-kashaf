@@ -27,8 +27,12 @@ public class FtLocationServicePlugin extends Plugin {
         boolean gpsEnabled = false;
         if (lm != null) {
             try {
-                gpsEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
-                    || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    gpsEnabled = lm.isLocationEnabled();
+                } else {
+                    gpsEnabled = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                        || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+                }
             } catch (Exception ignored) {
             }
         }
@@ -70,6 +74,37 @@ public class FtLocationServicePlugin extends Plugin {
         ret.put("foregroundGranted", foregroundGranted);
         ret.put("backgroundGranted", backgroundGranted);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void isBatteryOptimizationIgnored(PluginCall call) {
+        boolean ignored = true;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    ignored = pm.isIgnoringBatteryOptimizations(getContext().getPackageName());
+                }
+            }
+        } catch (Exception ignoredEx) {
+        }
+        JSObject ret = new JSObject();
+        ret.put("ignored", ignored);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestIgnoreBatteryOptimizations(PluginCall call) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Intent batteryIntent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                batteryIntent.setData(Uri.parse("package:" + getContext().getPackageName()));
+                batteryIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(batteryIntent);
+            }
+        } catch (Exception ignored) {
+        }
+        call.resolve();
     }
 
     @PluginMethod

@@ -45,7 +45,7 @@ public class LocationForegroundService extends Service implements LocationListen
 
     private static final String CHANNEL_ID = "ft_kashaf_shift_silent_v2";
     private static final int NOTIFICATION_ID = 4201;
-    private static final long HEARTBEAT_MS = 12000L;
+    private static final long HEARTBEAT_MS = 9000L;
     private static final long MIN_POST_INTERVAL_MS = 5000L;
 
     private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
@@ -154,10 +154,10 @@ public class LocationForegroundService extends Service implements LocationListen
         try {
             locationManager.removeUpdates(this);
             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 10000L, 10f, this, Looper.getMainLooper());
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 8000L, 5f, this, Looper.getMainLooper());
             }
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 12000L, 10f, this, Looper.getMainLooper());
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 9000L, 10f, this, Looper.getMainLooper());
             }
         } catch (Exception ignored) {
         }

@@ -165,10 +165,20 @@ export default function DriverMinimalPage() {
     const pollOnce = async () => {
       try {
         if (Capacitor.isNativePlatform()) {
-          const pos = await Geolocation.getCurrentPosition({
-            enableHighAccuracy: true,
-            timeout: 8000,
-          });
+          let pos;
+          try {
+            pos = await Geolocation.getCurrentPosition({
+              enableHighAccuracy: true,
+              timeout: 12000,
+              maximumAge: 30000,
+            });
+          } catch {
+            pos = await Geolocation.getCurrentPosition({
+              enableHighAccuracy: false,
+              timeout: 10000,
+              maximumAge: 60000,
+            });
+          }
           handleCoords(
             pos.coords.latitude,
             pos.coords.longitude,
@@ -186,13 +196,32 @@ export default function DriverMinimalPage() {
                 pos.coords.heading,
                 pos.coords.accuracy
               ),
-            (err) =>
-              reportLocationOff(err.code === 1 ? 'PERMISSION_REVOKED' : 'LOCATION_OFF'),
-            { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
+            (err) => {
+              if (err.code === 1) {
+                reportLocationOff('PERMISSION_REVOKED');
+              } else {
+                // Balanced network-accuracy fallback before reporting GPS off; ignore slow satellite timeouts (code 3)
+                navigator.geolocation.getCurrentPosition(
+                  (fbPos) =>
+                    handleCoords(
+                      fbPos.coords.latitude,
+                      fbPos.coords.longitude,
+                      fbPos.coords.speed,
+                      fbPos.coords.heading,
+                      fbPos.coords.accuracy
+                    ),
+                  (fbErr) => {
+                    if (fbErr.code === 1) reportLocationOff('PERMISSION_REVOKED');
+                  },
+                  { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+                );
+              }
+            },
+            { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
           );
         }
       } catch {
-        reportLocationOff('LOCATION_OFF');
+        // Transient native GPS fix timeout — LocationRequiredGate handles genuine hardware GPS_DISABLED
       }
     };
 
@@ -223,13 +252,12 @@ export default function DriverMinimalPage() {
       }
     }
 
-    // Start live watch + 12-second periodic heartbeat fallback
+    // Start live watch + fast 8.5-second periodic heartbeat fallback
     if (Capacitor.isNativePlatform()) {
       void Geolocation.watchPosition(
-        { enableHighAccuracy: true, timeout: 10000 },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 },
         (pos, err) => {
           if (err || !pos) {
-            reportLocationOff('LOCATION_OFF');
             return;
           }
           handleCoords(
@@ -253,15 +281,16 @@ export default function DriverMinimalPage() {
             pos.coords.heading,
             pos.coords.accuracy
           ),
-        (err) =>
-          reportLocationOff(err.code === 1 ? 'PERMISSION_REVOKED' : 'LOCATION_OFF'),
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+        (err) => {
+          if (err.code === 1) reportLocationOff('PERMISSION_REVOKED');
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
       );
     }
 
     const heartbeatTimer = window.setInterval(() => {
       void pollOnce();
-    }, 12000);
+    }, 8500);
 
     const onResume = () => {
       if (document.visibilityState === 'visible') {
