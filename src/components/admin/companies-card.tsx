@@ -15,7 +15,15 @@ interface CompanyRow {
   officeAddress: string | null;
 }
 
-export function CompaniesCard() {
+export interface CompaniesCardProps {
+  onMutated?: () => void;
+  refreshTrigger?: number;
+}
+
+export function CompaniesCard({
+  onMutated,
+  refreshTrigger = 0,
+}: CompaniesCardProps) {
   const { isRtl } = useLanguage();
   const [list, setList] = React.useState<CompanyRow[]>([]);
   const [showForm, setShowForm] = React.useState(false);
@@ -40,7 +48,10 @@ export function CompaniesCard() {
   }, []);
 
   const fetchCompanies = React.useCallback(async () => {
-    const res = await fetch('/api/v1/admin/companies', { headers: authHeaders() });
+    const res = await fetch('/api/v1/admin/companies', {
+      headers: authHeaders(),
+      cache: 'no-store',
+    });
     if (res.ok) {
       const json = (await res.json()) as { companies?: CompanyRow[] };
       setList(json.companies ?? []);
@@ -49,7 +60,7 @@ export function CompaniesCard() {
 
   React.useEffect(() => {
     void fetchCompanies();
-  }, [fetchCompanies]);
+  }, [fetchCompanies, refreshTrigger]);
 
   const handleLogoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -124,6 +135,7 @@ export function CompaniesCard() {
       } else {
         resetForm();
         await fetchCompanies();
+        onMutated?.();
       }
     } finally {
       setSaving(false);
@@ -210,17 +222,17 @@ export function CompaniesCard() {
 
       <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
         {list.map((c) => (
-          <div key={c.id} className="flex items-center justify-between gap-3 rounded-xl border-2 border-slate-200 bg-[#F8FAFC] p-3">
-            <div className="flex items-center gap-3">
+          <div key={c.id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border-2 border-slate-200 bg-[#F8FAFC] p-3">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={c.logoUrl || '/icons/icon-192.png'}
                 alt={c.nameEn}
-                className="h-10 w-10 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
+                className="h-10 w-10 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-0.5"
               />
-              <div>
-                <p className="text-sm font-extrabold text-[#162657]">{c.nameEn}</p>
-                <p className="text-xs font-semibold text-slate-600">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-extrabold text-[#162657]">{c.nameEn}</p>
+                <p className="truncate text-xs font-semibold text-slate-600">
                   CR: {c.crNumber} • TGA: {c.tgaLicenseNumber}
                 </p>
               </div>
@@ -228,7 +240,7 @@ export function CompaniesCard() {
             <button
               type="button"
               onClick={() => startEdit(c)}
-              className="rounded-lg border border-[#162657] bg-white px-3 py-1.5 text-xs font-extrabold text-[#162657] hover:bg-[#162657] hover:text-white"
+              className="shrink-0 rounded-lg border border-[#162657] bg-white px-3 py-1.5 text-xs font-extrabold text-[#162657] hover:bg-[#162657] hover:text-white"
             >
               {isRtl ? 'ترمیم' : 'Edit'}
             </button>

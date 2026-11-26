@@ -41,6 +41,7 @@ export default function AdminFleetPage() {
     try {
       const res = await fetch('/api/v1/admin/vehicles', {
         headers: getAuthHeaders(),
+        cache: 'no-store',
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -113,7 +114,7 @@ export default function AdminFleetPage() {
   });
 
   return (
-    <div dir={dir} className="min-h-screen bg-surface-pure text-slate-deep">
+    <div dir={dir} className="min-h-screen overflow-x-hidden bg-surface-pure text-slate-deep">
       <AppHeader portalMode="ADMIN" />
 
       <RoleGate allowedRoles={['ADMIN']}>
@@ -222,8 +223,8 @@ export default function AdminFleetPage() {
                   className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-5"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span className="text-lg font-extrabold text-slate-deep" dir="ltr">
                           {v.plateNumberEn}
                         </span>
@@ -231,12 +232,12 @@ export default function AdminFleetPage() {
                           {v.plateNumberAr}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs font-bold text-slate-500">
+                      <p className="mt-1 truncate text-xs font-bold text-slate-500">
                         {v.plateType}
                       </p>
                     </div>
                     <span
-                      className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+                      className={`shrink-0 rounded-full px-3 py-1 text-xs font-extrabold ${
                         v.status === 'ACTIVE'
                           ? 'bg-saudi-green-light text-saudi-green-dark'
                           : v.status === 'MAINTENANCE'

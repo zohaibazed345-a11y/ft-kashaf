@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { db, driverLocations, drivers, manifests, vehicles } from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole } from '@/lib/auth/rbac';
@@ -10,7 +10,7 @@ export interface LiveFleetUnit {
   fullNameEn: string;
   mobileNumber: string;
   trackingStatus: 'MOVING' | 'IDLE' | 'OFFLINE';
-  telemetryStatus: 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF';
+  telemetryStatus: 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF' | 'OFFLINE';
   locationState: 'ON' | 'OFF';
   gpsState: 'ON' | 'OFF' | 'PERMISSION_DENIED' | 'UNAVAILABLE';
   lastLat: number | null;
@@ -39,7 +39,10 @@ export interface LiveFleetUnit {
   }>;
 }
 
-const SIGNAL_DELAYED_THRESHOLD_MS = 30 * 1000;
+const SIGNAL_DELAYED_THRESHOLD_MS = 25 * 1000;
+const STALE_MOVING_THRESHOLD_MS = 45 * 1000;
+const STALE_OFFLINE_THRESHOLD_MS = 2 * 60 * 1000;
+const TRAIL_POINTS_PER_DRIVER = 10;
 
 export async function GET(request: Request) {
   try {
@@ -51,15 +54,18 @@ export async function GET(request: Request) {
       .where(eq(drivers.companyId, session.companyId));
 
     if (driverRows.length === 0) {
-      return NextResponse.json({
-        fleet: [] as LiveFleetUnit[],
-        serverTime: new Date().toISOString(),
-      });
+      return NextResponse.json(
+        {
+          fleet: [] as LiveFleetUnit[],
+          serverTime: new Date().toISOString(),
+        },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     const driverIds = driverRows.map((d) => d.id);
 
-    const [manifestRows, vehicleRows, locationRows] = await Promise.all([
+    const [manifestRows, vehicleRows, perDriverLocationRows] = await Promise.all([
       db
         .select()
         .from(manifests)
@@ -69,12 +75,23 @@ export async function GET(request: Request) {
         .select()
         .from(vehicles)
         .where(eq(vehicles.companyId, session.companyId)),
-      db
-        .select()
-        .from(driverLocations)
-        .where(inArray(driverLocations.driverId, driverIds))
-        .orderBy(desc(driverLocations.recordedAt))
-        .limit(driverIds.length * 10),
+      // Fetch up to 10 latest breadcrumb points per driver independently so one active
+      // driver can never starve other drivers' trails.
+      Promise.all(
+        driverIds.map((driverId) =>
+          db
+            .select({
+              driverId: driverLocations.driverId,
+              latitude: driverLocations.latitude,
+              longitude: driverLocations.longitude,
+              recordedAt: driverLocations.recordedAt,
+            })
+            .from(driverLocations)
+            .where(eq(driverLocations.driverId, driverId))
+            .orderBy(desc(driverLocations.recordedAt))
+            .limit(TRAIL_POINTS_PER_DRIVER)
+        )
+      ),
     ]);
 
     const vehicleById = new Map(vehicleRows.map((v) => [v.id, v]));
@@ -91,16 +108,21 @@ export async function GET(request: Request) {
       Array<{ latitude: number; longitude: number; recordedAt: string }>
     >();
 
-    for (const loc of locationRows) {
-      const list = trailByDriver.get(loc.driverId) ?? [];
-      if (list.length < 10) {
-        list.push({
-          latitude: Number(loc.latitude),
-          longitude: Number(loc.longitude),
-          recordedAt: loc.recordedAt.toISOString(),
-        });
-        trailByDriver.set(loc.driverId, list);
-      }
+    for (const rows of perDriverLocationRows) {
+      if (rows.length === 0) continue;
+      const dId = rows[0].driverId;
+      trailByDriver.set(
+        dId,
+        rows
+          .map((loc) => ({
+            latitude: Number(loc.latitude),
+            longitude: Number(loc.longitude),
+            recordedAt: loc.recordedAt.toISOString(),
+          }))
+          .filter(
+            (pt) => Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude)
+          )
+      );
     }
 
     const serverNowMs = Date.now();
@@ -111,10 +133,6 @@ export async function GET(request: Request) {
         : d.assignedVehicleId
           ? vehicleById.get(d.assignedVehicleId) ?? null
           : null;
-      const status =
-        d.trackingStatus === 'MOVING' || d.trackingStatus === 'IDLE'
-          ? d.trackingStatus
-          : 'OFFLINE';
 
       const rawGpsState = d.gpsState;
       const gpsState: 'ON' | 'OFF' | 'PERMISSION_DENIED' | 'UNAVAILABLE' =
@@ -127,6 +145,25 @@ export async function GET(request: Request) {
             : 'ON';
 
       const isExplicitlyOffline = d.trackingStatus === 'OFFLINE';
+      const ageMs =
+        d.lastSeenAt !== null ? Math.max(0, serverNowMs - d.lastSeenAt.getTime()) : null;
+      const isStaleOffline =
+        isExplicitlyOffline || ageMs === null || ageMs > STALE_OFFLINE_THRESHOLD_MS;
+      const isStaleMoving = ageMs === null || ageMs > STALE_MOVING_THRESHOLD_MS;
+
+      // Never show stale MOVING when lastSeenAt > 45s or gpsState !== 'ON'.
+      const status: 'MOVING' | 'IDLE' | 'OFFLINE' = isStaleOffline
+        ? 'OFFLINE'
+        : gpsState !== 'ON'
+          ? 'IDLE'
+          : d.trackingStatus === 'MOVING'
+            ? isStaleMoving
+              ? 'IDLE'
+              : 'MOVING'
+            : d.trackingStatus === 'IDLE'
+              ? 'IDLE'
+              : 'OFFLINE';
+
       const locationState: 'ON' | 'OFF' =
         !isExplicitlyOffline && gpsState !== 'ON' ? 'OFF' : 'ON';
       const lastSeenIso = d.lastSeenAt ? d.lastSeenAt.toISOString() : null;
@@ -137,16 +174,22 @@ export async function GET(request: Request) {
           : null;
 
       const isSignalDelayed =
-        d.lastSeenAt !== null &&
-        serverNowMs - d.lastSeenAt.getTime() > SIGNAL_DELAYED_THRESHOLD_MS;
+        !isExplicitlyOffline &&
+        ageMs !== null &&
+        ageMs > SIGNAL_DELAYED_THRESHOLD_MS;
       const signalDelayedSinceIso = isSignalDelayed ? lastSeenIso : null;
 
-      const telemetryStatus: 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF' =
+      const telemetryStatus: 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF' | 'OFFLINE' =
         !isExplicitlyOffline && locationState === 'OFF'
           ? 'LOCATION_OFF'
-          : isSignalDelayed || d.lastSeenAt === null
-            ? 'SIGNAL_DELAYED'
-            : 'ONLINE';
+          : isStaleOffline
+            ? 'OFFLINE'
+            : isSignalDelayed
+              ? 'SIGNAL_DELAYED'
+              : 'ONLINE';
+
+      const parsedLat = d.lastLat !== null ? Number(d.lastLat) : null;
+      const parsedLng = d.lastLng !== null ? Number(d.lastLng) : null;
 
       return {
         driverId: d.id,
@@ -157,8 +200,8 @@ export async function GET(request: Request) {
         telemetryStatus,
         locationState,
         gpsState,
-        lastLat: d.lastLat !== null ? Number(d.lastLat) : null,
-        lastLng: d.lastLng !== null ? Number(d.lastLng) : null,
+        lastLat: parsedLat !== null && Number.isFinite(parsedLat) ? parsedLat : null,
+        lastLng: parsedLng !== null && Number.isFinite(parsedLng) ? parsedLng : null,
         lastSpeedKmh: d.lastSpeedKmh !== null ? Number(d.lastSpeedKmh) : null,
         lastSeenAt: lastSeenIso,
         lastLocationAt: lastLocationIso,
@@ -184,10 +227,13 @@ export async function GET(request: Request) {
       };
     });
 
-    return NextResponse.json({
-      fleet,
-      serverTime: new Date(serverNowMs).toISOString(),
-    });
+    return NextResponse.json(
+      {
+        fleet,
+        serverTime: new Date(serverNowMs).toISOString(),
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err: unknown) {
     if (err instanceof AuthError) {
       return NextResponse.json(

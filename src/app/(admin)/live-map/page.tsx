@@ -30,6 +30,10 @@ function formatLiveDuration(sinceIso: string | null, serverNowMs: number): strin
   return `${secs}s`;
 }
 
+const SIGNAL_DELAYED_THRESHOLD_MS = 25_000;
+const STALE_OFFLINE_THRESHOLD_MS = 120_000;
+const LIVE_MAP_POLL_INTERVAL_MS = 10_000;
+
 export default function AdminLiveMapPage() {
   const { dir, isRtl, t } = useLanguage();
   const [fleet, setFleet] = React.useState<LiveFleetUnit[]>([]);
@@ -49,7 +53,10 @@ export default function AdminLiveMapPage() {
       if (session?.accessToken) {
         headers.Authorization = `Bearer ${session.accessToken}`;
       }
-      const res = await fetch('/api/v1/admin/live-fleet', { headers });
+      const res = await fetch('/api/v1/admin/live-fleet', {
+        headers,
+        cache: 'no-store',
+      });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? `HTTP ${res.status}`);
@@ -86,7 +93,7 @@ export default function AdminLiveMapPage() {
     if (!polling) return;
     const timer = setInterval(() => {
       void fetchFleet();
-    }, 12000);
+    }, LIVE_MAP_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [polling, fetchFleet]);
 
@@ -95,12 +102,24 @@ export default function AdminLiveMapPage() {
   const getLiveStatus = (u: LiveFleetUnit) => {
     const isLocOff = u.locationState === 'OFF' || Boolean(u.locationOffSince);
     const lastSeenMs = u.lastSeenAt ? Date.parse(u.lastSeenAt) : NaN;
+    const ageMs = Number.isNaN(lastSeenMs)
+      ? null
+      : Math.max(0, serverNowMs - lastSeenMs);
+    const isOffline =
+      !isLocOff &&
+      (u.telemetryStatus === 'OFFLINE' ||
+        ageMs === null ||
+        ageMs > STALE_OFFLINE_THRESHOLD_MS);
     const isDelayed =
-      !Number.isNaN(lastSeenMs) && serverNowMs - lastSeenMs > 30_000;
+      !isLocOff &&
+      !isOffline &&
+      ageMs !== null &&
+      ageMs > SIGNAL_DELAYED_THRESHOLD_MS;
     return {
       isLocOff,
+      isOffline,
       isDelayed,
-      isOnline: !isLocOff && !isDelayed && Boolean(u.lastSeenAt),
+      isOnline: !isLocOff && !isOffline && !isDelayed && ageMs !== null,
     };
   };
 
@@ -108,13 +127,15 @@ export default function AdminLiveMapPage() {
     let online = 0;
     let delayed = 0;
     let locOff = 0;
+    let offline = 0;
     for (const u of fleet) {
       const s = getLiveStatus(u);
       if (s.isLocOff) locOff += 1;
-      else if (s.isDelayed || !u.lastSeenAt) delayed += 1;
+      else if (s.isOffline) offline += 1;
+      else if (s.isDelayed) delayed += 1;
       else online += 1;
     }
-    return { online, delayed, locOff };
+    return { online, delayed, locOff, offline };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fleet, serverNowMs]);
 
@@ -124,21 +145,31 @@ export default function AdminLiveMapPage() {
       : filter === 'ONLINE'
         ? fleet.filter((u) => getLiveStatus(u).isOnline)
         : filter === 'SIGNAL_DELAYED'
-          ? fleet.filter((u) => !getLiveStatus(u).isLocOff && (getLiveStatus(u).isDelayed || !u.lastSeenAt))
+          ? fleet.filter((u) => getLiveStatus(u).isDelayed)
           : filter === 'LOCATION_OFF'
             ? fleet.filter((u) => getLiveStatus(u).isLocOff)
-            : fleet.filter((unit) => unit.trackingStatus === filter);
+            : filter === 'OFFLINE'
+              ? fleet.filter((u) => getLiveStatus(u).isOffline)
+              : fleet.filter((unit) => unit.trackingStatus === filter);
 
-  const filters: StatusFilter[] = ['ALL', 'ONLINE', 'SIGNAL_DELAYED', 'LOCATION_OFF', 'MOVING', 'IDLE'];
+  const filters: StatusFilter[] = [
+    'ALL',
+    'ONLINE',
+    'SIGNAL_DELAYED',
+    'LOCATION_OFF',
+    'OFFLINE',
+    'MOVING',
+    'IDLE',
+  ];
 
   return (
-    <div dir={dir} className="min-h-screen bg-surface-pure text-slate-deep">
+    <div dir={dir} className="min-h-screen overflow-x-hidden bg-surface-pure text-slate-deep">
       <AppHeader portalMode="ADMIN" />
 
       <RoleGate allowedRoles={['ADMIN']}>
         <main className="mx-auto max-w-6xl space-y-5 px-5 py-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
+            <div className="min-w-0">
               <h1 className="text-2xl font-extrabold text-slate-deep">
                 {isRtl
                   ? 'خريطة تتبع الأسطول الحية (OpenStreetMap)'
@@ -146,8 +177,8 @@ export default function AdminLiveMapPage() {
               </h1>
               <p className="mt-1 text-sm font-semibold text-slate-600">
                 {isRtl
-                  ? 'تحديث تلقائي كل ١٢ ثانية بدون أي واجهات خرائط مدفوعة'
-                  : 'Auto-polling every 12 seconds — 100% free OpenStreetMap tiles'}
+                  ? 'تحديث تلقائي كل ١٠ ثوانٍ بدون أي واجهات خرائط مدفوعة'
+                  : 'Auto-polling every 10 seconds — 100% free OpenStreetMap tiles'}
               </p>
             </div>
 
@@ -200,7 +231,9 @@ export default function AdminLiveMapPage() {
                       ? `${isRtl ? 'تأخر الإشارة' : 'Signal Delayed'} (${counts.delayed})`
                       : f === 'LOCATION_OFF'
                         ? `${isRtl ? 'الموقع مغلق' : 'Location Off'} (${counts.locOff})`
-                        : t(`gps.${f}`);
+                        : f === 'OFFLINE'
+                          ? `${isRtl ? 'غير متصل' : 'Offline'} (${counts.offline})`
+                          : t(`gps.${f}`);
               return (
                 <button
                   key={f}
@@ -244,16 +277,16 @@ export default function AdminLiveMapPage() {
                     className="flex flex-col justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-sm font-extrabold text-slate-deep">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-extrabold text-slate-deep">
                           {isRtl ? u.fullNameAr : u.fullNameEn}
                         </p>
-                        <p className="text-xs font-semibold text-slate-500">
+                        <p className="truncate text-xs font-semibold text-slate-500">
                           {u.vehicle ? u.vehicle.plateNumberEn : '—'} • {u.mobileNumber}
                         </p>
                       </div>
                       {s.isOnline && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
                           <span className="h-2 w-2 rounded-full bg-emerald-500" />
                           {isRtl ? 'مباشر' : 'Online'}
                         </span>
@@ -271,9 +304,13 @@ export default function AdminLiveMapPage() {
                           {isRtl ? 'تأخر الإشارة' : 'Signal Delayed'} • {delayedDuration}
                         </span>
                       )}
-                      {!s.isLocOff && !s.isDelayed && !u.lastSeenAt && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
-                          {isRtl ? 'لا توجد إشارة بعد' : 'No Signal Yet'}
+                      {s.isOffline && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-700">
+                          {u.lastSeenAt
+                            ? `${isRtl ? 'غير متصل' : 'Offline'} • ${formatLiveDuration(u.lastSeenAt, serverNowMs)}`
+                            : isRtl
+                              ? 'غير متصل • لا توجد إشارة'
+                              : 'Offline • No Signal Yet'}
                         </span>
                       )}
                     </div>

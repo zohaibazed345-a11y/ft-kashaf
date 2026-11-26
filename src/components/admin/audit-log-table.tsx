@@ -36,20 +36,20 @@ export function AuditLogTable({ logs }: AuditLogTableProps) {
             : 'No audit log entries recorded yet. Live manifest and sync actions will appear here.'}
         </p>
       ) : (
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[600px] border-collapse text-start text-sm">
+        <div className="mt-4 w-full max-w-full overflow-x-auto">
+          <table className="w-full min-w-[560px] border-collapse text-start text-sm">
             <thead>
               <tr className="border-b-2 border-slate-200 text-xs font-extrabold uppercase text-slate-500">
-                <th className="py-2.5 pe-4 text-start">
+                <th className="whitespace-nowrap py-2.5 pe-4 text-start">
                   {isRtl ? 'الإجراء' : 'Action'}
                 </th>
-                <th className="py-2.5 pe-4 text-start">
+                <th className="whitespace-nowrap py-2.5 pe-4 text-start">
                   {isRtl ? 'رقم الكشف' : 'Manifest'}
                 </th>
-                <th className="py-2.5 pe-4 text-start">
+                <th className="whitespace-nowrap py-2.5 pe-4 text-start">
                   {isRtl ? 'الموقع / IP' : 'GPS / IP'}
                 </th>
-                <th className="py-2.5 text-start">
+                <th className="whitespace-nowrap py-2.5 text-start">
                   {isRtl ? 'التاريخ والوقت' : 'Timestamp'}
                 </th>
               </tr>
@@ -57,18 +57,18 @@ export function AuditLogTable({ logs }: AuditLogTableProps) {
             <tbody className="divide-y divide-slate-200">
               {logs.map((row) => (
                 <tr key={row.id} className="hover:bg-surface-muted">
-                  <td className="py-3 pe-4">
-                    <span className="rounded-md bg-saudi-green-light px-2.5 py-1 text-xs font-extrabold text-saudi-green-dark">
+                  <td className="whitespace-nowrap py-3 pe-4">
+                    <span className="inline-block rounded-md bg-saudi-green-light px-2.5 py-1 text-xs font-extrabold text-saudi-green-dark">
                       {row.action}
                     </span>
                   </td>
-                  <td className="py-3 pe-4 font-bold text-slate-deep" dir="ltr">
+                  <td className="whitespace-nowrap py-3 pe-4 font-bold text-slate-deep" dir="ltr">
                     {row.manifestNumber}
                   </td>
-                  <td className="py-3 pe-4 text-xs font-semibold text-slate-600" dir="ltr">
+                  <td className="max-w-[200px] truncate py-3 pe-4 text-xs font-semibold text-slate-600" dir="ltr" title={row.geoLocation ?? row.ipAddress ?? '-'}>
                     {row.geoLocation ?? row.ipAddress ?? '-'}
                   </td>
-                  <td className="py-3 text-xs font-semibold text-slate-600">
+                  <td className="whitespace-nowrap py-3 text-xs font-semibold text-slate-600">
                     {formatKashafDateTime(row.timestamp, locale)}
                   </td>
                 </tr>

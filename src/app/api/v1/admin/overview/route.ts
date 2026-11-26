@@ -13,6 +13,48 @@ function isWithinDays(dateStr: string | null | undefined, days: number): boolean
   return targetMs <= thresholdMs;
 }
 
+const STALE_MOVING_THRESHOLD_MS = 45 * 1000;
+const STALE_OFFLINE_THRESHOLD_MS = 2 * 60 * 1000;
+
+function resolveEffectiveTrackingStatus(
+  driver: {
+    trackingStatus: string | null;
+    gpsState: string | null;
+    lastSeenAt: Date | null;
+  },
+  serverNowMs: number
+): 'MOVING' | 'IDLE' | 'OFFLINE' {
+  const isExplicitlyOffline = driver.trackingStatus === 'OFFLINE';
+  const ageMs =
+    driver.lastSeenAt !== null
+      ? Math.max(0, serverNowMs - driver.lastSeenAt.getTime())
+      : null;
+
+  if (isExplicitlyOffline || ageMs === null || ageMs > STALE_OFFLINE_THRESHOLD_MS) {
+    return 'OFFLINE';
+  }
+
+  const gpsOff =
+    driver.gpsState === 'OFF' ||
+    driver.gpsState === 'PERMISSION_DENIED' ||
+    driver.gpsState === 'UNAVAILABLE' ||
+    driver.trackingStatus === 'LOCATION_OFF';
+
+  if (gpsOff) {
+    return 'IDLE';
+  }
+
+  if (driver.trackingStatus === 'MOVING') {
+    return ageMs > STALE_MOVING_THRESHOLD_MS ? 'IDLE' : 'MOVING';
+  }
+
+  if (driver.trackingStatus === 'IDLE') {
+    return 'IDLE';
+  }
+
+  return 'OFFLINE';
+}
+
 export async function GET(request: Request) {
   try {
     const session = assertRole(getSessionFromRequest(request), ['ADMIN']);
@@ -26,6 +68,8 @@ export async function GET(request: Request) {
         .select({
           id: drivers.id,
           trackingStatus: drivers.trackingStatus,
+          gpsState: drivers.gpsState,
+          lastSeenAt: drivers.lastSeenAt,
           licenseExpiryDate: drivers.licenseExpiryDate,
           iqamaExpiryDate: drivers.iqamaExpiryDate,
         })
@@ -61,10 +105,15 @@ export async function GET(request: Request) {
         isWithinDays(d.iqamaExpiryDate, 30)
     ).length;
 
+    const serverNowMs = Date.now();
+    const effectiveStatuses = driverRows.map((d) =>
+      resolveEffectiveTrackingStatus(d, serverNowMs)
+    );
+
     const telemetry = {
-      moving: driverRows.filter((d) => d.trackingStatus === 'MOVING').length,
-      idle: driverRows.filter((d) => d.trackingStatus === 'IDLE').length,
-      offline: driverRows.filter((d) => d.trackingStatus === 'OFFLINE').length,
+      moving: effectiveStatuses.filter((s) => s === 'MOVING').length,
+      idle: effectiveStatuses.filter((s) => s === 'IDLE').length,
+      offline: effectiveStatuses.filter((s) => s === 'OFFLINE').length,
     };
 
     const manifestSummary = {
@@ -74,19 +123,22 @@ export async function GET(request: Request) {
       draft: manifestRows.filter((m) => m.status === 'DRAFT').length,
     };
 
-    return NextResponse.json({
-      ok: true,
-      generatedAt: new Date().toISOString(),
-      counts: {
-        activeVehicles: activeVehiclesCount,
-        totalVehicles: vehicleRows.length,
-        totalDrivers: driverRows.length,
-        expiringSoon: expiringSoonCount,
+    return NextResponse.json(
+      {
+        ok: true,
+        generatedAt: new Date(serverNowMs).toISOString(),
+        counts: {
+          activeVehicles: activeVehiclesCount,
+          totalVehicles: vehicleRows.length,
+          totalDrivers: driverRows.length,
+          expiringSoon: expiringSoonCount,
+        },
+        manifests: manifestSummary,
+        telemetry,
+        recentAuditLogs: auditRows,
       },
-      manifests: manifestSummary,
-      telemetry,
-      recentAuditLogs: auditRows,
-    });
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err: unknown) {
     if (err instanceof AuthError) {
       return NextResponse.json(

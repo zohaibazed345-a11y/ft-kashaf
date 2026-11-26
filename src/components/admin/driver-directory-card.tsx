@@ -33,7 +33,15 @@ interface SimpleVehicle {
   vehicleModel: string | null;
 }
 
-export function DriverDirectoryCard() {
+export interface DriverDirectoryCardProps {
+  onMutated?: () => void;
+  refreshTrigger?: number;
+}
+
+export function DriverDirectoryCard({
+  onMutated,
+  refreshTrigger = 0,
+}: DriverDirectoryCardProps) {
   const { locale } = useLanguage();
   const tr = (ur: string, en: string, ar: string) =>
     locale === 'ar-SA' ? ar : locale === 'ur-PK' ? ur : en;
@@ -57,6 +65,7 @@ export function DriverDirectoryCard() {
   const loadDirectory = React.useCallback(async () => {
     const res = await fetch('/api/v1/admin/driver-memberships', {
       headers: authHeaders(),
+      cache: 'no-store',
     });
     if (res.ok) {
       const json = (await res.json()) as {
@@ -74,7 +83,7 @@ export function DriverDirectoryCard() {
 
   React.useEffect(() => {
     void loadDirectory();
-  }, [loadDirectory]);
+  }, [loadDirectory, refreshTrigger]);
 
   const runAction = async (payload: Record<string, unknown>, id: string) => {
     setBusyId(id);
@@ -91,6 +100,7 @@ export function DriverDirectoryCard() {
         return;
       }
       await loadDirectory();
+      onMutated?.();
     } catch {
       setActionError('Network error while updating driver');
     } finally {
@@ -117,17 +127,17 @@ export function DriverDirectoryCard() {
               : 'border-slate-200 bg-[#F8FAFC]'
         }`}
       >
-        <div className="space-y-1">
+        <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-extrabold text-[#162657]">
+            <p className="break-words text-sm font-extrabold text-[#162657]">
               {d.fullNameEn} ({d.identityNumber})
             </p>
-            <span className="rounded-md bg-[#162657] px-2 py-0.5 text-[11px] font-bold text-white">
+            <span className="max-w-full truncate rounded-md bg-[#162657] px-2 py-0.5 text-[11px] font-bold text-white">
               {d.companyNameEn}
             </span>
             {isOther && (
               <span
-                className={`rounded-md px-2 py-0.5 text-[11px] font-black text-white ${
+                className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-black text-white ${
                   isExpired
                     ? 'bg-red-600'
                     : isExpiringSoon
@@ -160,7 +170,7 @@ export function DriverDirectoryCard() {
                   d.id
                 )
               }
-              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-[#162657]"
+              className="min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-[#162657]"
             >
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -182,7 +192,7 @@ export function DriverDirectoryCard() {
                   d.id
                 )
               }
-              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-[#162657]"
+              className="min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-[#162657]"
             >
               <option value="">{tr('کوئی گاڑی نہیں', 'No Vehicle', 'بدون مركبة')}</option>
               {vehicles
@@ -197,7 +207,7 @@ export function DriverDirectoryCard() {
         </div>
 
         {isOther && (
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={busyId === d.id}

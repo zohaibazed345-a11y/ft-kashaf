@@ -53,6 +53,7 @@ export default function AdminDriversPage() {
     try {
       const res = await fetch('/api/v1/admin/drivers', {
         headers: getAuthHeaders(),
+        cache: 'no-store',
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -133,7 +134,7 @@ export default function AdminDriversPage() {
   });
 
   return (
-    <div dir={dir} className="min-h-screen bg-surface-pure text-slate-deep">
+    <div dir={dir} className="min-h-screen overflow-x-hidden bg-surface-pure text-slate-deep">
       <AppHeader portalMode="ADMIN" />
 
       <RoleGate allowedRoles={['ADMIN']}>
@@ -263,11 +264,11 @@ export default function AdminDriversPage() {
                   className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-5"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-extrabold text-slate-deep">
+                    <div className="min-w-0 flex-1">
+                      <h2 className="break-words text-base font-extrabold text-slate-deep">
                         {getLocalizedLabel(d.fullNameAr, d.fullNameEn, locale)}
                       </h2>
-                      <p className="mt-0.5 text-xs font-bold text-slate-500">
+                      <p className="mt-0.5 break-words text-xs font-bold text-slate-500">
                         {d.identityType} • {d.identityNumber} • {d.nationality}
                       </p>
                     </div>

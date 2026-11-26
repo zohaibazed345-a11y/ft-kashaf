@@ -24,7 +24,15 @@ interface DriverSessionItem {
   vehicleModel: string | null;
 }
 
-export function DriverSessionsCard() {
+export interface DriverSessionsCardProps {
+  onMutated?: () => void;
+  refreshTrigger?: number;
+}
+
+export function DriverSessionsCard({
+  onMutated,
+  refreshTrigger = 0,
+}: DriverSessionsCardProps) {
   const { isRtl } = useLanguage();
   const [pending, setPending] = React.useState<DriverSessionItem[]>([]);
   const [active, setActive] = React.useState<DriverSessionItem[]>([]);
@@ -46,6 +54,7 @@ export function DriverSessionsCard() {
     try {
       const res = await fetch('/api/v1/admin/driver-sessions', {
         headers: authHeaders(),
+        cache: 'no-store',
       });
       if (res.ok) {
         const json = (await res.json()) as {
@@ -62,6 +71,9 @@ export function DriverSessionsCard() {
 
   React.useEffect(() => {
     void fetchSessions();
+  }, [fetchSessions, refreshTrigger]);
+
+  React.useEffect(() => {
     const timer = window.setInterval(() => {
       void fetchSessions();
     }, 8000);
@@ -74,12 +86,15 @@ export function DriverSessionsCard() {
   ) => {
     setBusyId(sessionId ?? 'ALL');
     try {
-      await fetch('/api/v1/admin/driver-sessions', {
+      const res = await fetch('/api/v1/admin/driver-sessions', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify(sessionId ? { action, sessionId } : { action }),
       });
       await fetchSessions();
+      if (res.ok) {
+        onMutated?.();
+      }
     } finally {
       setBusyId(null);
     }
@@ -149,15 +164,15 @@ export function DriverSessionsCard() {
                 key={item.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-[#F47C20] bg-[#FFF3E8] px-4 py-3"
               >
-                <div>
-                  <p className="text-sm font-extrabold text-[#162657]">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-extrabold text-[#162657]">
                     {item.driverNameEn} ({item.iqamaNumber})
                   </p>
-                  <p className="text-xs font-semibold text-slate-600">
+                  <p className="break-words text-xs font-semibold text-slate-600">
                     {item.plateNumberEn || 'No Vehicle'} • {item.mobileNumber}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={busyId === item.id}
@@ -208,7 +223,7 @@ export function DriverSessionsCard() {
                 ? null
                 : Math.max(0, Math.floor((Date.now() - lastSeenMs) / 1000));
               const isLocationOff = item.trackingStatus === 'LOCATION_OFF';
-              const isDelayed = !isLocationOff && (ageSec === null || ageSec > 45);
+              const isDelayed = !isLocationOff && (ageSec === null || ageSec > 25);
               const coordsLabel =
                 item.lastLat && item.lastLng
                   ? `${Number(item.lastLat).toFixed(5)}, ${Number(item.lastLng).toFixed(5)}`
@@ -225,28 +240,28 @@ export function DriverSessionsCard() {
                         : 'border-[#162657]/25 bg-[#EEF2FF]'
                   }`}
                 >
-                  <div className="space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-extrabold text-[#162657]">
+                      <p className="break-words text-sm font-extrabold text-[#162657]">
                         {item.driverNameEn} ({item.iqamaNumber})
                       </p>
                       {isLocationOff ? (
-                        <span className="rounded-md bg-red-600 px-2 py-0.5 text-[11px] font-black text-white">
+                        <span className="shrink-0 rounded-md bg-red-600 px-2 py-0.5 text-[11px] font-black text-white">
                           {isRtl ? 'موبائل لوکیشن بند ہے' : 'Location Off'}
                         </span>
                       ) : isDelayed ? (
-                        <span className="rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-black text-white">
+                        <span className="shrink-0 rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-black text-white">
                           {isRtl ? 'سگنل تاخیر' : 'Signal Delayed'}
                         </span>
                       ) : (
-                        <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-black text-white">
+                        <span className="shrink-0 rounded-md bg-emerald-600 px-2 py-0.5 text-[11px] font-black text-white">
                           {isRtl
                             ? `لائیو • ${ageSec}s پہلے`
                             : `LIVE • ${ageSec}s ago`}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs font-semibold text-slate-600">
+                    <p className="break-words text-xs font-semibold text-slate-600">
                       {item.plateNumberEn || 'No Vehicle'} • {item.vehicleModel || 'Umrah Fleet'}
                       {coordsLabel ? ` • GPS: ${coordsLabel}` : ''}
                     </p>
@@ -255,7 +270,7 @@ export function DriverSessionsCard() {
                     type="button"
                     disabled={busyId === item.id}
                     onClick={() => void handleAction('CLOSE', item.id)}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#162657] px-4 text-xs font-black text-white hover:bg-red-600 hover:text-white disabled:opacity-60"
+                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[#162657] px-4 text-xs font-black text-white hover:bg-red-600 hover:text-white disabled:opacity-60"
                   >
                     <PowerOff className="h-4 w-4" />
                     <span>{isRtl ? 'سیشن بند کریں' : 'Close Session'}</span>

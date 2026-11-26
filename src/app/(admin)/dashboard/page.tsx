@@ -49,44 +49,70 @@ interface AdminOverviewResponse {
   recentAuditLogs: AuditLogRow[];
 }
 
+const DASHBOARD_REFRESH_INTERVAL_MS = 15_000;
+
 export default function AdminDashboardPage() {
   const { dir, isRtl, t } = useLanguage();
   const [data, setData] = React.useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [refreshTrigger, setRefreshTrigger] = React.useState(0);
 
-  const fetchOverview = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const session = loadOfflineAuthSession();
-      const headers: Record<string, string> = {};
-      if (session?.accessToken) {
-        headers.Authorization = `Bearer ${session.accessToken}`;
+  const fetchOverview = React.useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? false;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
       }
+      try {
+        const session = loadOfflineAuthSession();
+        const headers: Record<string, string> = {};
+        if (session?.accessToken) {
+          headers.Authorization = `Bearer ${session.accessToken}`;
+        }
 
-      const res = await fetch('/api/v1/admin/overview', { headers });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `HTTP ${res.status}`);
+        const res = await fetch('/api/v1/admin/overview', {
+          headers,
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error ?? `HTTP ${res.status}`);
+        }
+        const json = (await res.json()) as AdminOverviewResponse;
+        setData(json);
+        if (!silent) setError(null);
+      } catch (err: unknown) {
+        if (!silent) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : isRtl
+                ? 'تعذر تحميل بيانات لوحة التحكم'
+                : 'Unable to load dashboard metrics'
+          );
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
       }
-      const json = (await res.json()) as AdminOverviewResponse;
-      setData(json);
-    } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : isRtl
-            ? 'تعذر تحميل بيانات لوحة التحكم'
-            : 'Unable to load dashboard metrics'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [isRtl]);
+    },
+    [isRtl]
+  );
 
   React.useEffect(() => {
     void fetchOverview();
+    const timer = window.setInterval(() => {
+      void fetchOverview({ silent: true });
+    }, DASHBOARD_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [fetchOverview]);
+
+  const handleCardMutated = React.useCallback(() => {
+    setRefreshTrigger((prev) => prev + 1);
+    void fetchOverview({ silent: true });
   }, [fetchOverview]);
 
   const quickLinks = [
@@ -97,13 +123,13 @@ export default function AdminDashboardPage() {
   ];
 
   return (
-    <div dir={dir} className="min-h-screen bg-surface-pure text-slate-deep">
+    <div dir={dir} className="min-h-screen overflow-x-hidden bg-surface-pure text-slate-deep">
       <AppHeader portalMode="ADMIN" />
 
       <RoleGate allowedRoles={['ADMIN']}>
-        <main className="mx-auto max-w-6xl space-y-6 px-5 py-8">
+        <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-5 sm:py-8">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
+            <div className="min-w-0">
               <h1 className="text-2xl font-extrabold text-slate-deep">
                 {t('admin.dashboard')}
               </h1>
@@ -116,16 +142,28 @@ export default function AdminDashboardPage() {
               type="button"
               variant="outline"
               disabled={loading}
-              onClick={() => void fetchOverview()}
+              onClick={() => {
+                setRefreshTrigger((prev) => prev + 1);
+                void fetchOverview();
+              }}
             >
               <RefreshCw className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
               <span>{isRtl ? 'ڈیٹا تازہ کریں' : 'Refresh Metrics'}</span>
             </Button>
           </div>
 
-          <DriverSessionsCard />
-          <DriverDirectoryCard />
-          <CompaniesCard />
+          <DriverSessionsCard
+            onMutated={handleCardMutated}
+            refreshTrigger={refreshTrigger}
+          />
+          <DriverDirectoryCard
+            onMutated={handleCardMutated}
+            refreshTrigger={refreshTrigger}
+          />
+          <CompaniesCard
+            onMutated={handleCardMutated}
+            refreshTrigger={refreshTrigger}
+          />
 
           {error && (
             <div

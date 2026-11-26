@@ -128,9 +128,9 @@ export function AdminDispatchCard({
     if (!open) return;
     const headers = getAuthHeaders();
     void Promise.all([
-      fetch('/api/v1/admin/drivers', { headers }).then((r) => r.json()),
-      fetch('/api/v1/admin/vehicles', { headers }).then((r) => r.json()),
-      fetch('/api/v1/admin/company', { headers }).then((r) => r.json()).catch(() => ({})),
+      fetch('/api/v1/admin/drivers', { headers, cache: 'no-store' }).then((r) => r.json()),
+      fetch('/api/v1/admin/vehicles', { headers, cache: 'no-store' }).then((r) => r.json()),
+      fetch('/api/v1/admin/company', { headers, cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
     ])
       .then(([dRes, vRes, cRes]) => {
         const loadedDrivers: DriverOption[] = Array.isArray(dRes.drivers) ? dRes.drivers : [];
@@ -428,7 +428,7 @@ export function AdminDispatchCard({
   return (
     <section className="rounded-2xl border-2 border-saudi-green bg-surface-pure p-5 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <h2 className="text-lg font-extrabold text-slate-deep">
             {isRtl ? 'إنشاء كشف رحلة (معالج الكشف)' : 'Create Kashaf Manifest Wizard'}
           </h2>
@@ -441,7 +441,7 @@ export function AdminDispatchCard({
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="min-h-[44px] rounded-xl bg-saudi-green px-4 text-sm font-extrabold text-white"
+          className="min-h-[44px] shrink-0 rounded-xl bg-saudi-green px-4 text-sm font-extrabold text-white"
         >
           {open
             ? isRtl
@@ -502,24 +502,24 @@ export function AdminDispatchCard({
                 </div>
 
                 <div className="grid gap-3 md:grid-cols-2">
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-xs font-bold text-slate-700">
                       {isRtl ? 'اختر السائق (بحث بالاسم أو الإقامة)' : 'Select Driver (Name / Iqama)'}
                     </label>
                     <div className="relative mt-1">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                       <input
                         type="search"
                         value={driverSearch}
                         onChange={(e) => setDriverSearch(e.target.value)}
                         placeholder={isRtl ? 'ابحث بالاسم أو رقم الإقامة...' : 'Search by name or Iqama...'}
-                        className="mb-1.5 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs font-semibold"
+                        className="mb-1.5 min-h-[38px] w-full rounded-lg border border-slate-300 bg-white pe-3 ps-9 text-xs font-semibold"
                       />
                     </div>
                     <select
                       value={driverId}
                       onChange={(e) => handleDriverChange(e.target.value)}
-                      className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                      className="min-h-[48px] w-full min-w-0 rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
                     >
                       <option value="">{isRtl ? '-- اختر السائق --' : '-- Select Driver --'}</option>
                       {filteredDrivers.map((d) => (
@@ -530,14 +530,14 @@ export function AdminDispatchCard({
                     </select>
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-xs font-bold text-slate-700">
                       {isRtl ? 'المركبة المعينة (يمكن التبديل)' : 'Assigned Vehicle (Switchable)'}
                     </label>
                     <select
                       value={vehicleId}
                       onChange={(e) => setVehicleId(e.target.value)}
-                      className="mt-1 min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
+                      className="mt-1 min-h-[48px] w-full min-w-0 rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
                     >
                       <option value="">{isRtl ? '-- اختر المركبة --' : '-- Select Vehicle --'}</option>
                       {vehicles.map((v) => (
@@ -850,31 +850,31 @@ export function AdminDispatchCard({
           {step === 3 && (
             <div className="space-y-4">
               <div className="grid gap-3 rounded-2xl border border-slate-200 bg-surface-muted/50 p-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
-                <div>
+                <div className="min-w-0">
                   <p className="font-bold text-slate-500">{isRtl ? 'السائق' : 'Driver'}</p>
-                  <p className="mt-0.5 font-extrabold text-slate-deep">
+                  <p className="mt-0.5 break-words font-extrabold text-slate-deep">
                     {selectedDriver?.fullNameEn ?? (isRtl ? 'غير محدد' : 'Not selected')}
                   </p>
-                  <p className="text-slate-600">
+                  <p className="break-words text-slate-600">
                     Iqama: {selectedDriver?.identityNumber ?? '-'} • {selectedDriver?.mobileNumber ?? '-'}
                   </p>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <p className="font-bold text-slate-500">{isRtl ? 'المركبة' : 'Vehicle'}</p>
-                  <p className="mt-0.5 font-extrabold text-slate-deep">
+                  <p className="mt-0.5 break-words font-extrabold text-slate-deep">
                     {selectedVehicle?.plateNumberEn ?? (isRtl ? 'غير محددة' : 'Not selected')}
                   </p>
-                  <p className="text-slate-600">
+                  <p className="break-words text-slate-600">
                     {selectedVehicle?.vehicleModel ?? 'Hyundai Staria'} • Op Card:{' '}
                     {selectedVehicle?.operatingCardNumber ?? '-'}
                   </p>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <p className="font-bold text-slate-500">{isRtl ? 'المسار والركاب' : 'Route & Passengers'}</p>
-                  <p className="mt-0.5 font-extrabold text-slate-deep">
+                  <p className="mt-0.5 break-words font-extrabold text-slate-deep">
                     {originCity} → {destinationCity}
                   </p>
-                  <p className="text-slate-600">
+                  <p className="break-words text-slate-600">
                     {tripDate} {tripTime} • {effectiveCustomerName} • {passengers.length} pax
                   </p>
                 </div>
