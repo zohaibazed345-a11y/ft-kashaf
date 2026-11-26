@@ -23,19 +23,22 @@ export interface StartDriverGpsTrackerParams extends DriverGpsContext {
 /**
  * Streams a live GPS fix straight to `/api/v1/tracking/ping` so the Admin live map
  * updates within seconds instead of waiting for background batch sync.
+ * Returns `true` when the server acknowledged the ping (`res.ok`), `false` otherwise.
  */
 export async function streamLiveGpsSample(
   context: DriverGpsContext,
   sample: GpsPositionSample
-): Promise<void> {
+): Promise<boolean> {
   const session = loadOfflineAuthSession();
-  if (!session?.accessToken) return;
+  if (!session?.accessToken && !session?.driverSessionId) return false;
   try {
-    await fetch('/api/v1/tracking/ping', {
+    const res = await fetch('/api/v1/tracking/ping', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.accessToken}`,
+        ...(session.accessToken
+          ? { Authorization: `Bearer ${session.accessToken}` }
+          : {}),
       },
       body: JSON.stringify({
         driverId: context.driverId,
@@ -53,8 +56,9 @@ export async function streamLiveGpsSample(
         sourceMode: 'REALTIME',
       }),
     });
+    return res.ok;
   } catch {
-    // Offline breadcrumb backup already handles retry when connectivity returns
+    return false;
   }
 }
 
@@ -62,48 +66,71 @@ export async function startDriverGpsTracker(
   params: StartDriverGpsTrackerParams
 ): Promise<GpsWatchHandle> {
   const intervalMs = params.intervalMs ?? 8000;
+  let stopped = false;
+  let lastPersistedAt = 0;
 
-  const persistAndStream = (sample: GpsPositionSample) => {
-    if (params.isOnline) {
-      void streamLiveGpsSample(params, sample);
+  const persistAndStream = async (sample: GpsPositionSample) => {
+    if (stopped) return;
+    const now = Date.now();
+    // Prevent back-to-back duplicate emissions (e.g. initial fix + immediate watch callback)
+    if (lastPersistedAt > 0 && now - lastPersistedAt < 1500) {
+      return;
     }
-    void recordOfflineGpsBreadcrumb({
-      driverId: params.driverId,
-      vehicleId: params.vehicleId,
-      manifestId: params.manifestId,
-      latitude: sample.latitude,
-      longitude: sample.longitude,
-      speedKmh: sample.speedKmh,
-      heading: sample.heading,
-      recordedAt: sample.recordedAt,
-    })
-      .then(() => {
+    lastPersistedAt = now;
+
+    if (params.isOnline) {
+      const streamed = await streamLiveGpsSample(params, sample);
+      if (streamed) {
         params.onSampleRecorded?.(sample);
-      })
-      .catch((err: unknown) => {
-        params.onError?.(
-          err instanceof Error
-            ? err
-            : new Error('Failed to record GPS breadcrumb')
-        );
+        return;
+      }
+    }
+
+    try {
+      await recordOfflineGpsBreadcrumb({
+        driverId: params.driverId,
+        vehicleId: params.vehicleId,
+        manifestId: params.manifestId,
+        latitude: sample.latitude,
+        longitude: sample.longitude,
+        speedKmh: sample.speedKmh,
+        heading: sample.heading,
+        recordedAt: sample.recordedAt,
       });
+      params.onSampleRecorded?.(sample);
+    } catch (err: unknown) {
+      params.onError?.(
+        err instanceof Error
+          ? err
+          : new Error('Failed to record GPS breadcrumb')
+      );
+    }
   };
 
-  // Immediate initial GPS fix on start (zero 20s startup delay)
+  // Immediate initial GPS fix on start (zero startup delay)
   void getCurrentGpsPosition(12000)
     .then((initialSample) => persistAndStream(initialSample))
     .catch(() => {
       // Non-fatal: watchPosition below will deliver subsequent samples
     });
 
-  return startGpsTrackingWatch(
+  const handle = await startGpsTrackingWatch(
     {
       minIntervalMs: intervalMs,
       enableHighAccuracy: true,
     },
-    persistAndStream,
+    (sample) => {
+      void persistAndStream(sample);
+    },
     params.onError
   );
+
+  return {
+    stop: async () => {
+      stopped = true;
+      await handle.stop();
+    },
+  };
 }
 
 /**
@@ -113,21 +140,24 @@ export async function captureSingleManifestPoint(
   context: DriverGpsContext
 ): Promise<GpsPositionSample> {
   const sample = await getCurrentGpsPosition();
-  void streamLiveGpsSample(context, sample);
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+  const streamed = isOnline ? await streamLiveGpsSample(context, sample) : false;
 
-  try {
-    await recordOfflineGpsBreadcrumb({
-      driverId: context.driverId,
-      vehicleId: context.vehicleId,
-      manifestId: context.manifestId,
-      latitude: sample.latitude,
-      longitude: sample.longitude,
-      speedKmh: sample.speedKmh,
-      heading: sample.heading,
-      recordedAt: sample.recordedAt,
-    });
-  } catch {
-    // Non-blocking: return captured GPS sample even if IndexedDB write fails
+  if (!streamed) {
+    try {
+      await recordOfflineGpsBreadcrumb({
+        driverId: context.driverId,
+        vehicleId: context.vehicleId,
+        manifestId: context.manifestId,
+        latitude: sample.latitude,
+        longitude: sample.longitude,
+        speedKmh: sample.speedKmh,
+        heading: sample.heading,
+        recordedAt: sample.recordedAt,
+      });
+    } catch {
+      // Non-blocking: return captured GPS sample even if IndexedDB write fails
+    }
   }
 
   return sample;

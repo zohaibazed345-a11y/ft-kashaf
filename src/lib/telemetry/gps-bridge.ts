@@ -341,7 +341,7 @@ export async function startGpsTrackingWatch(
   onSample: (sample: GpsPositionSample) => void,
   onError?: (error: Error) => void
 ): Promise<GpsWatchHandle> {
-  const minIntervalMs = options.minIntervalMs ?? 15000;
+  const minIntervalMs = options.minIntervalMs ?? 8000;
   const enableHighAccuracy = options.enableHighAccuracy ?? true;
   const timeoutMs = options.timeoutMs ?? 15000;
   let lastEmittedAt = 0;
@@ -362,7 +362,9 @@ export async function startGpsTrackingWatch(
       },
       (position, err) => {
         if (err) {
-          onError?.(new Error(err.message || 'Native GPS watch error'));
+          const msg = err.message || 'Native GPS watch error';
+          if (msg.toLowerCase().includes('timeout')) return;
+          onError?.(new Error(msg));
           return;
         }
         if (position) {
@@ -384,7 +386,11 @@ export async function startGpsTrackingWatch(
 
   const webWatchId = navigator.geolocation.watchPosition(
     (pos) => emitIfDue(normalizePosition(pos)),
-    (err) => onError?.(new Error(err.message || 'Browser GPS watch error')),
+    (err) => {
+      // Ignore slow satellite fix timeouts (err.code === 3) so live tracking keeps running cleanly
+      if (err.code === 3) return;
+      onError?.(new Error(err.message || 'Browser GPS watch error'));
+    },
     {
       enableHighAccuracy,
       timeout: timeoutMs,

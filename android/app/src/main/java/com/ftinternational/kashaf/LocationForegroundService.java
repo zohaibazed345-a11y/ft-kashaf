@@ -31,6 +31,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public class LocationForegroundService extends Service implements LocationListener {
@@ -49,6 +50,7 @@ public class LocationForegroundService extends Service implements LocationListen
     private static final long MIN_POST_INTERVAL_MS = 5000L;
 
     private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean sessionTerminated = new AtomicBoolean(false);
     private LocationManager locationManager;
     private Handler heartbeatHandler;
     private Runnable heartbeatRunnable;
@@ -112,11 +114,42 @@ public class LocationForegroundService extends Service implements LocationListen
             stopSelf();
             return START_NOT_STICKY;
         }
+        sessionTerminated.set(false);
         startLocationUpdates();
         scheduleWatchdog();
         heartbeatHandler.removeCallbacks(heartbeatRunnable);
         heartbeatHandler.post(heartbeatRunnable);
         return START_STICKY;
+    }
+
+    private void cancelWatchdog() {
+        try {
+            Intent restartIntent = new Intent(this, LocationBootReceiver.class);
+            restartIntent.setAction("com.ftinternational.kashaf.RESTART_LOCATION_SERVICE");
+            PendingIntent pi = PendingIntent.getBroadcast(
+                this,
+                1002,
+                restartIntent,
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+            );
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null && pi != null) {
+                am.cancel(pi);
+                pi.cancel();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void terminateSessionGracefully() {
+        if (sessionTerminated.compareAndSet(false, true)) {
+            clearConfig(LocationForegroundService.this);
+            cancelWatchdog();
+            if (heartbeatHandler != null && heartbeatRunnable != null) {
+                heartbeatHandler.removeCallbacks(heartbeatRunnable);
+            }
+            stopSelf();
+        }
     }
 
     private void scheduleWatchdog() {
@@ -173,8 +206,12 @@ public class LocationForegroundService extends Service implements LocationListen
         }
         boolean gpsOn = false;
         try {
-            gpsOn = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
-                || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                gpsOn = locationManager.isLocationEnabled();
+            } else {
+                gpsOn = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+            }
         } catch (Exception ignored) {
         }
         if (!gpsOn) {
@@ -233,9 +270,10 @@ public class LocationForegroundService extends Service implements LocationListen
         String vehicleId = prefs.getString(KEY_VEHICLE_ID, null);
         String authToken = prefs.getString(KEY_AUTH_TOKEN, null);
 
-        if (driverId == null || driverId.isEmpty()) return;
+        if (sessionTerminated.get() || driverId == null || driverId.isEmpty()) return;
 
         networkExecutor.execute(() -> {
+            if (sessionTerminated.get() || !isTrackingActive(LocationForegroundService.this)) return;
             HttpURLConnection conn = null;
             PowerManager.WakeLock wakeLock = null;
             try {
@@ -281,8 +319,7 @@ public class LocationForegroundService extends Service implements LocationListen
 
                 int code = conn.getResponseCode();
                 if (code == 401 || code == 403) {
-                    clearConfig(LocationForegroundService.this);
-                    stopSelf();
+                    terminateSessionGracefully();
                     return;
                 }
                 if (code >= 200 && code < 300) {
@@ -292,8 +329,7 @@ public class LocationForegroundService extends Service implements LocationListen
                         while ((line = br.readLine()) != null) sb.append(line);
                         String resp = sb.toString();
                         if (resp.contains("\"CLOSED\"") || resp.contains("\"REVOKED\"") || resp.contains("\"MEMBERSHIP_EXPIRED\"")) {
-                            clearConfig(LocationForegroundService.this);
-                            stopSelf();
+                            terminateSessionGracefully();
                         }
                     }
                 }
@@ -341,6 +377,7 @@ public class LocationForegroundService extends Service implements LocationListen
             } catch (Exception ignored) {
             }
         }
+        networkExecutor.shutdownNow();
         super.onDestroy();
     }
 

@@ -78,12 +78,17 @@ export function useDriverGps(): UseDriverGpsReturn {
   const [error, setError] = React.useState<string | null>(null);
 
   const watchRef = React.useRef<GpsWatchHandle | null>(null);
+  const startSeqRef = React.useRef(0);
+  const unlockedOnceRef = React.useRef(false);
 
   const recheckGateState = React.useCallback(
     async (driverId?: string, vehicleId?: string | null) => {
       setIsCheckingGate(true);
       try {
         const next = await checkDriverLocationGateState();
+        if (next === 'GRANTED_ALWAYS') {
+          unlockedOnceRef.current = true;
+        }
         setGateState(next);
         if (next !== 'GRANTED_ALWAYS' && driverId) {
           void reportBlockedLocationHeartbeat(driverId, next, vehicleId);
@@ -101,18 +106,23 @@ export function useDriverGps(): UseDriverGpsReturn {
   }, [recheckGateState]);
 
   const stopTracking = React.useCallback(async () => {
+    startSeqRef.current += 1;
     if (watchRef.current) {
+      const active = watchRef.current;
+      watchRef.current = null;
       try {
-        await watchRef.current.stop();
+        await active.stop();
       } finally {
-        watchRef.current = null;
         setIsTracking(false);
       }
+    } else {
+      setIsTracking(false);
     }
   }, []);
 
   React.useEffect(() => {
     return () => {
+      startSeqRef.current += 1;
       if (watchRef.current) {
         void watchRef.current.stop();
         watchRef.current = null;
@@ -152,8 +162,10 @@ export function useDriverGps(): UseDriverGpsReturn {
     ) => {
       setError(null);
       await stopTracking();
+      const seq = ++startSeqRef.current;
 
       const perm = await requestGpsPermissions();
+      if (seq !== startSeqRef.current) return;
       setPermissionStatus(perm);
       if (perm === 'denied' || perm === 'unsupported') {
         setError('GPS permission denied or unsupported on this device.');
@@ -162,6 +174,7 @@ export function useDriverGps(): UseDriverGpsReturn {
 
       try {
         const handle = await startDriverGpsTracker({
+          intervalMs: 8000,
           ...params,
           onSampleRecorded: (sample) => {
             setLastPosition(sample);
@@ -170,9 +183,14 @@ export function useDriverGps(): UseDriverGpsReturn {
             setError(err.message);
           },
         });
+        if (seq !== startSeqRef.current) {
+          await handle.stop();
+          return;
+        }
         watchRef.current = handle;
         setIsTracking(true);
       } catch (err: unknown) {
+        if (seq !== startSeqRef.current) return;
         setError(
           err instanceof Error ? err.message : 'Failed to start GPS tracking'
         );

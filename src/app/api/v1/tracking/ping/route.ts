@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { db, drivers, driverLocations } from '@/db';
+import { db, drivers, driverLocations, driverSessions } from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole, canAccessDriverResource } from '@/lib/auth/rbac';
 
@@ -24,11 +24,6 @@ const trackingPingSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const session = assertRole(getSessionFromRequest(request), [
-      'ADMIN',
-      'DRIVER',
-    ]);
-
     let rawBody: unknown;
     try {
       rawBody = await request.json();
@@ -45,11 +40,47 @@ export async function POST(request: Request) {
     }
 
     const ping = parsed.data;
-    if (!canAccessDriverResource(session, ping.driverId)) {
+    const rawJwtSession = getSessionFromRequest(request);
+
+    // Authenticate via JWT session OR active Admin-approved driverSessionId (for long multi-hour trips)
+    if (rawJwtSession) {
+      const session = assertRole(rawJwtSession, ['ADMIN', 'DRIVER']);
+      if (!canAccessDriverResource(session, ping.driverId)) {
+        return NextResponse.json(
+          { error: 'Forbidden: cannot submit telemetry for another driver' },
+          { status: 403 }
+        );
+      }
+    } else if (!ping.driverSessionId) {
       return NextResponse.json(
-        { error: 'Forbidden: cannot submit telemetry for another driver' },
-        { status: 403 }
+        { error: 'Authentication required for tracking ping' },
+        { status: 401 }
       );
+    }
+
+    // Verify active Admin-approved driver session and enforce single-device lock
+    if (ping.driverSessionId) {
+      const [sess] = await db
+        .select()
+        .from(driverSessions)
+        .where(
+          and(
+            eq(driverSessions.id, ping.driverSessionId),
+            eq(driverSessions.driverId, ping.driverId)
+          )
+        )
+        .limit(1);
+
+      if (
+        !sess ||
+        sess.status !== 'APPROVED' ||
+        (sess.deviceId && ping.deviceId && sess.deviceId !== ping.deviceId)
+      ) {
+        return NextResponse.json(
+          { ok: false, sessionStatus: 'CLOSED' },
+          { status: 401 }
+        );
+      }
     }
 
     const recordedDate =
@@ -78,6 +109,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         ok: true,
+        sessionStatus: 'ACTIVE',
         driverId: ping.driverId,
         trackingStatus: 'LOCATION_OFF',
         gpsState,
@@ -126,6 +158,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
+      sessionStatus: 'ACTIVE',
       driverId: ping.driverId,
       trackingStatus,
       recordedAt: recordedDate.toISOString(),
