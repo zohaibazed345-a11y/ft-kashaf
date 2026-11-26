@@ -110,6 +110,22 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     mobileNumber: '0537617561',
     email: 'driver6@ftinternational.sa',
   },
+  {
+    pin: '99',
+    fullNameEn: 'Bilal Ahmed Tariq',
+    fullNameAr: 'بلال أحمد طارق',
+    plateEn: '9901-SXA',
+    plateAr: '٩٩٠١ أ ص س',
+    seatCapacity: 9,
+    chassisNumber: 'KMHSTARIA00009901',
+    sequenceNumber: '1000990199',
+    identityNumber: '2699001122',
+    driverCardNumber: '2699001122',
+    operatingCardNumber: '990824130',
+    licenseNumber: 'DL-FT-9901',
+    mobileNumber: '0509901122',
+    email: 'demo.driver@ftinternational.sa',
+  },
 ];
 
 /**
