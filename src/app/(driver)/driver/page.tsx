@@ -35,8 +35,12 @@ import { runTwoWaySync } from '@/lib/offline/sync-engine';
 import { captureSingleManifestPoint } from '@/lib/telemetry/gps-tracker';
 import type { KashafPdfInput } from '@/lib/pdf/kashaf-pdf';
 import {
+  KSA_CHECKPOINTS,
+  KSA_CITIES,
   UMRAH_STANDARD_CORRIDORS,
   generateKashafManifestNumber,
+  resolveCheckpointsForLegs,
+  resolveCheckpointsForRoute,
 } from '@/lib/compliance/ksa-corridors';
 import {
   createEmptyWizardDraft,
@@ -895,6 +899,22 @@ export default function DriverMinimalPage() {
               })}
             </div>
 
+            {/* Datalists for all KSA cities/hubs and authentic Saudi checkpoints */}
+            <datalist id="driver-ksa-hubs">
+              {KSA_CITIES.map((city) => (
+                <option key={city.code} value={city.nameEn}>
+                  {city.nameAr}
+                </option>
+              ))}
+            </datalist>
+            <datalist id="driver-ksa-checkpoints">
+              {KSA_CHECKPOINTS.map((cp) => (
+                <option key={cp.code} value={cp.nameEn}>
+                  {cp.nameAr}
+                </option>
+              ))}
+            </datalist>
+
             {/* Stacked Pick-up & Drop-off with Non-Overlapping Swap Pill */}
             <div className="space-y-3">
               <div>
@@ -907,14 +927,27 @@ export default function DriverMinimalPage() {
                 </label>
                 <input
                   type="text"
+                  list="driver-ksa-hubs"
                   value={draft.originCity}
-                  onChange={(e) => updateDraft({ originCity: e.target.value })}
+                  onChange={(e) => {
+                    const nextOrigin = e.target.value;
+                    const resolved = resolveCheckpointsForLegs([
+                      { origin: nextOrigin, destination: draft.destinationCity },
+                      ...(draft.extraRoutes ?? []),
+                    ]);
+                    const primaryCp = resolved[0]?.nameEn ?? '';
+                    updateDraft({
+                      originCity: nextOrigin,
+                      checkpointName: primaryCp,
+                      borderCrossing: primaryCp,
+                    });
+                  }}
                   placeholder={
                     locale === 'ar-SA'
-                      ? 'مطار جدة'
+                      ? 'مطار جدة / أي مدينة سعودية'
                       : locale === 'ur-PK'
                         ? 'روانگی کا مقام درج کریں'
-                        : 'Jeddah Airport (KAIA)'
+                        : 'Jeddah Airport (KAIA) or any KSA city'
                   }
                   className="min-h-[54px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
                 />
@@ -939,13 +972,16 @@ export default function DriverMinimalPage() {
                           c.originCity.toLowerCase() === nextOrigin.toLowerCase() &&
                           c.destinationCity.toLowerCase() === nextDest.toLowerCase()
                       );
+                      const resolved = resolveCheckpointsForRoute(nextOrigin, nextDest);
+                      const primaryCp =
+                        reverseMatch?.borderCrossing ?? resolved[0]?.nameEn ?? '';
                       updateDraft({
                         originCity: nextOrigin,
                         destinationCity: nextDest,
+                        checkpointName: primaryCp,
+                        borderCrossing: primaryCp,
                         ...(reverseMatch
                           ? {
-                              checkpointName: reverseMatch.borderCrossing ?? '',
-                              borderCrossing: reverseMatch.borderCrossing ?? '',
                               tripType:
                                 (reverseMatch.tripType as KashafWizardDraft['tripType']) ??
                                 draft.tripType,
@@ -971,18 +1007,110 @@ export default function DriverMinimalPage() {
                 </div>
                 <input
                   type="text"
+                  list="driver-ksa-hubs"
                   value={draft.destinationCity}
-                  onChange={(e) => updateDraft({ destinationCity: e.target.value })}
+                  onChange={(e) => {
+                    const nextDest = e.target.value;
+                    const resolved = resolveCheckpointsForLegs([
+                      { origin: draft.originCity, destination: nextDest },
+                      ...(draft.extraRoutes ?? []),
+                    ]);
+                    const primaryCp = resolved[0]?.nameEn ?? '';
+                    updateDraft({
+                      destinationCity: nextDest,
+                      checkpointName: primaryCp,
+                      borderCrossing: primaryCp,
+                    });
+                  }}
                   placeholder={
                     locale === 'ar-SA'
-                      ? 'فنادق مكة'
+                      ? 'فنادق مكة / أي مدينة سعودية'
                       : locale === 'ur-PK'
                         ? 'منزل درج کریں'
-                        : 'Makkah Hotels'
+                        : 'Makkah Hotels or any KSA city'
                   }
                   className="min-h-[54px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
                 />
               </div>
+
+              {/* Auto-Detected Saudi Checkpoints & Editable Override */}
+              {(() => {
+                const routeCheckpoints = resolveCheckpointsForLegs([
+                  { origin: draft.originCity, destination: draft.destinationCity },
+                  ...(draft.extraRoutes ?? []),
+                ]);
+                const activeCheckpoint = draft.checkpointName || draft.borderCrossing || '';
+                return (
+                  <div className="rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-xs font-extrabold text-[#162657]">
+                        {locale === 'ar-SA'
+                          ? 'نقطة التفتيش / الميقات (تلقائي)'
+                          : locale === 'ur-PK'
+                            ? 'چیک پوائنٹ / میقات (خودکار)'
+                            : 'Saudi Checkpoint / Miqat (Auto)'}
+                      </label>
+                      {routeCheckpoints.length > 0 && (
+                        <span className="rounded-full bg-[#E6F4EC] px-2 py-0.5 text-[10px] font-extrabold text-[#006C35]">
+                          {routeCheckpoints.length}{' '}
+                          {locale === 'ar-SA'
+                            ? 'نقطة'
+                            : locale === 'ur-PK'
+                              ? 'چیک پوائنٹس'
+                              : 'detected'}
+                        </span>
+                      )}
+                    </div>
+
+                    {routeCheckpoints.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {routeCheckpoints.map((cp) => {
+                          const isSelected = activeCheckpoint === cp.nameEn;
+                          return (
+                            <button
+                              key={cp.code}
+                              type="button"
+                              onClick={() =>
+                                updateDraft({
+                                  checkpointName: cp.nameEn,
+                                  borderCrossing: cp.nameEn,
+                                })
+                              }
+                              className={`min-h-[32px] rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                                isSelected
+                                  ? 'border-[#006C35] bg-[#006C35] text-white'
+                                  : 'border-slate-200 bg-white text-[#162657] hover:border-[#006C35]'
+                              }`}
+                            >
+                              {locale === 'ar-SA' ? cp.nameAr : cp.nameEn}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <input
+                      type="text"
+                      list="driver-ksa-checkpoints"
+                      value={activeCheckpoint}
+                      onChange={(e) =>
+                        updateDraft({
+                          checkpointName: e.target.value,
+                          borderCrossing: e.target.value,
+                        })
+                      }
+                      placeholder={
+                        locale === 'ar-SA'
+                          ? 'اختر أو اكتب نقطة التفتيش (اختياري)'
+                          : locale === 'ur-PK'
+                            ? 'چیک پوائنٹ منتخب کریں یا لکھیں (اختیاری)'
+                            : 'Auto-filled checkpoint (or type custom)'
+                      }
+                      className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:outline-none"
+                    />
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Bottom Two-Column Row: Journey Date + Journey Time & Now Badge */}
@@ -1046,11 +1174,23 @@ export default function DriverMinimalPage() {
                   >
                     <input
                       type="text"
+                      list="driver-ksa-hubs"
                       value={leg.origin}
                       onChange={(e) => {
                         const next = [...(draft.extraRoutes ?? [])];
                         next[idx] = { ...leg, origin: e.target.value };
-                        updateDraft({ extraRoutes: next });
+                        const resolved = resolveCheckpointsForLegs([
+                          { origin: draft.originCity, destination: draft.destinationCity },
+                          ...next,
+                        ]);
+                        const primaryCp =
+                          draft.checkpointName || resolved[0]?.nameEn || '';
+                        updateDraft({
+                          extraRoutes: next,
+                          ...(primaryCp
+                            ? { checkpointName: primaryCp, borderCrossing: primaryCp }
+                            : {}),
+                        });
                       }}
                       placeholder={
                         locale === 'ar-SA'
@@ -1075,11 +1215,23 @@ export default function DriverMinimalPage() {
                     </button>
                     <input
                       type="text"
+                      list="driver-ksa-hubs"
                       value={leg.destination}
                       onChange={(e) => {
                         const next = [...(draft.extraRoutes ?? [])];
                         next[idx] = { ...leg, destination: e.target.value };
-                        updateDraft({ extraRoutes: next });
+                        const resolved = resolveCheckpointsForLegs([
+                          { origin: draft.originCity, destination: draft.destinationCity },
+                          ...next,
+                        ]);
+                        const primaryCp =
+                          draft.checkpointName || resolved[0]?.nameEn || '';
+                        updateDraft({
+                          extraRoutes: next,
+                          ...(primaryCp
+                            ? { checkpointName: primaryCp, borderCrossing: primaryCp }
+                            : {}),
+                        });
                       }}
                       placeholder={
                         locale === 'ar-SA'

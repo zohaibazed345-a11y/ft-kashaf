@@ -17,7 +17,12 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { loadOfflineAuthSession } from '@/lib/offline/auth-session';
-import { UMRAH_STANDARD_CORRIDORS } from '@/lib/compliance/ksa-corridors';
+import {
+  KSA_CHECKPOINTS,
+  KSA_CITIES,
+  UMRAH_STANDARD_CORRIDORS,
+  resolveCheckpointsForRoute,
+} from '@/lib/compliance/ksa-corridors';
 import { extractPassengersFromFiles } from '@/lib/passengers/client-ocr';
 import type { ExtractedPassenger } from '@/lib/passengers/extractor';
 import { generateKashafPdfBlob } from '@/lib/pdf/kashaf-pdf';
@@ -104,6 +109,9 @@ export function AdminDispatchCard({
   const [selectedCorridorId, setSelectedCorridorId] = React.useState('UMR-KAIA-MKH');
   const [originCity, setOriginCity] = React.useState('Jeddah Airport (KAIA)');
   const [destinationCity, setDestinationCity] = React.useState('Makkah Hotels');
+  const [checkpointName, setCheckpointName] = React.useState(
+    'Al-Shumaysi Checkpoint (Makkah Entry)'
+  );
   const [tripDate, setTripDate] = React.useState(() => new Date().toISOString().slice(0, 10));
   const [tripTime, setTripTime] = React.useState(() => new Date().toTimeString().slice(0, 5));
   const [customerName, setCustomerName] = React.useState('');
@@ -303,7 +311,12 @@ export function AdminDispatchCard({
         (c.originCity.toLowerCase() === originCity.trim().toLowerCase() &&
           c.destinationCity.toLowerCase() === destinationCity.trim().toLowerCase())
     );
-    const resolvedBorderCrossing = activeCorridor?.borderCrossing ?? null;
+    const autoCheckpoints = resolveCheckpointsForRoute(originCity.trim(), destinationCity.trim());
+    const resolvedBorderCrossing =
+      checkpointName.trim() ||
+      activeCorridor?.borderCrossing ||
+      autoCheckpoints[0]?.nameEn ||
+      null;
 
     setSubmitting(true);
     try {
@@ -602,6 +615,21 @@ export function AdminDispatchCard({
                   </div>
                 </div>
 
+                <datalist id="admin-ksa-hubs">
+                  {KSA_CITIES.map((city) => (
+                    <option key={city.code} value={city.nameEn}>
+                      {city.nameAr} ({city.region})
+                    </option>
+                  ))}
+                </datalist>
+                <datalist id="admin-ksa-checkpoints">
+                  {KSA_CHECKPOINTS.map((cp) => (
+                    <option key={cp.code} value={cp.nameEn}>
+                      {cp.nameAr}
+                    </option>
+                  ))}
+                </datalist>
+
                 {routeMode === 'PRESET' ? (
                   <select
                     value={selectedCorridorId}
@@ -617,6 +645,13 @@ export function AdminDispatchCard({
                       if (c) {
                         setOriginCity(c.originCity);
                         setDestinationCity(c.destinationCity);
+                        const resolved = resolveCheckpointsForRoute(
+                          c.originCity,
+                          c.destinationCity
+                        );
+                        setCheckpointName(
+                          c.borderCrossing ?? resolved[0]?.nameEn ?? ''
+                        );
                       }
                     }}
                     className="min-h-[48px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
@@ -638,15 +673,33 @@ export function AdminDispatchCard({
                     <div className="grid gap-3 md:grid-cols-2">
                       <input
                         type="text"
+                        list="admin-ksa-hubs"
                         value={originCity}
-                        onChange={(e) => setOriginCity(e.target.value)}
+                        onChange={(e) => {
+                          const nextOrigin = e.target.value;
+                          setOriginCity(nextOrigin);
+                          const resolved = resolveCheckpointsForRoute(
+                            nextOrigin,
+                            destinationCity
+                          );
+                          setCheckpointName(resolved[0]?.nameEn ?? '');
+                        }}
                         placeholder={isRtl ? 'نقطة الانطلاق (من)' : 'Origin City / Pickup Point'}
                         className="min-h-[46px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
                       />
                       <input
                         type="text"
+                        list="admin-ksa-hubs"
                         value={destinationCity}
-                        onChange={(e) => setDestinationCity(e.target.value)}
+                        onChange={(e) => {
+                          const nextDest = e.target.value;
+                          setDestinationCity(nextDest);
+                          const resolved = resolveCheckpointsForRoute(
+                            originCity,
+                            nextDest
+                          );
+                          setCheckpointName(resolved[0]?.nameEn ?? '');
+                        }}
                         placeholder={isRtl ? 'نقطة الوصول (إلى)' : 'Destination City / Dropoff Point'}
                         className="min-h-[46px] w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold"
                       />
@@ -662,8 +715,14 @@ export function AdminDispatchCard({
                           onClick={() => {
                             if (!originCity.trim() || originCity === destinationCity) {
                               setOriginCity(hub);
+                              setCheckpointName(
+                                resolveCheckpointsForRoute(hub, destinationCity)[0]?.nameEn ?? ''
+                              );
                             } else {
                               setDestinationCity(hub);
+                              setCheckpointName(
+                                resolveCheckpointsForRoute(originCity, hub)[0]?.nameEn ?? ''
+                              );
                             }
                           }}
                           className="rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-700 hover:border-saudi-green hover:text-saudi-green"
@@ -674,6 +733,64 @@ export function AdminDispatchCard({
                     </div>
                   </div>
                 )}
+
+                {/* Auto-Detected Saudi Checkpoints & Manual Override */}
+                {(() => {
+                  const routeCheckpoints = resolveCheckpointsForRoute(
+                    originCity,
+                    destinationCity
+                  );
+                  return (
+                    <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-700">
+                          {isRtl
+                            ? 'نقطة التفتيش / الميقات (تلقائي)'
+                            : 'Saudi Checkpoint / Miqat (Auto-Resolved)'}
+                        </span>
+                        {routeCheckpoints.length > 0 && (
+                          <span className="rounded-full bg-saudi-green-light px-2 py-0.5 text-[10px] font-extrabold text-saudi-green-dark">
+                            {routeCheckpoints.length}{' '}
+                            {isRtl ? 'نقطة على المسار' : 'along route'}
+                          </span>
+                        )}
+                      </div>
+                      {routeCheckpoints.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {routeCheckpoints.map((cp) => {
+                            const active = checkpointName === cp.nameEn;
+                            return (
+                              <button
+                                key={cp.code}
+                                type="button"
+                                onClick={() => setCheckpointName(cp.nameEn)}
+                                className={`rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                                  active
+                                    ? 'border-saudi-green bg-saudi-green text-white'
+                                    : 'border-slate-300 bg-surface-muted text-slate-700 hover:border-saudi-green'
+                                }`}
+                              >
+                                {isRtl ? cp.nameAr : cp.nameEn}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <input
+                        type="text"
+                        list="admin-ksa-checkpoints"
+                        value={checkpointName}
+                        onChange={(e) => setCheckpointName(e.target.value)}
+                        placeholder={
+                          isRtl
+                            ? 'نقطة تفتيش أو منفذ حدودي (اختياري)'
+                            : 'Checkpoint / Miqat / Border (optional override)'
+                        }
+                        className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-surface-pure px-3 text-xs font-bold text-slate-deep"
+                      />
+                    </div>
+                  );
+                })()}
 
                 <div className="grid gap-3 md:grid-cols-4">
                   <input
