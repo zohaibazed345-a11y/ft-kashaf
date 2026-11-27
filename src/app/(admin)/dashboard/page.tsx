@@ -22,9 +22,16 @@ import {
   AuditLogTable,
   type AuditLogRow,
 } from '@/components/admin/audit-log-table';
+import {
+  KashafManifestCard,
+  type AdminKashafItem,
+} from '@/components/admin/kashaf-detail-panel';
 import { Button } from '@/components/ui/button';
 import { useLanguage } from '@/components/providers/language-provider';
+import { useAuth } from '@/components/providers/auth-provider';
 import { loadOfflineAuthSession } from '@/lib/offline/auth-session';
+import { generateKashafPdfBlob } from '@/lib/pdf/kashaf-pdf';
+import { saveKashafPdfLocally } from '@/lib/native/file-share-bridge';
 
 interface AdminOverviewResponse {
   ok: boolean;
@@ -46,13 +53,17 @@ interface AdminOverviewResponse {
     idle: number;
     offline: number;
   };
+  recentManifests?: AdminKashafItem[];
   recentAuditLogs: AuditLogRow[];
 }
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 15_000;
 
 export default function AdminDashboardPage() {
-  const { dir, isRtl, t } = useLanguage();
+  const { dir, isRtl, locale, t } = useLanguage();
+  const { user } = useAuth();
+  const tr = (ur: string, en: string, ar: string) =>
+    locale === 'ar-SA' ? ar : locale === 'ur-PK' ? ur : en;
   const [data, setData] = React.useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -114,6 +125,67 @@ export default function AdminDashboardPage() {
     setRefreshTrigger((prev) => prev + 1);
     void fetchOverview({ silent: true });
   }, [fetchOverview]);
+
+  const handleDownloadRecentPdf = React.useCallback(
+    async (mf: AdminKashafItem) => {
+      const storedPdf = mf.pdfBlobUrl || mf.manifestUrl;
+      if (storedPdf) {
+        window.open(storedPdf, '_blank', 'noopener,noreferrer');
+        return;
+      }
+
+      const generated = await generateKashafPdfBlob({
+        manifestNumber: mf.manifestNumber,
+        status: mf.status,
+        issuedAt: mf.createdAt,
+        company: {
+          id: user?.companyId ?? 'company',
+          nameAr: t('brand.company'),
+          nameEn: 'FT International Services',
+          crNumber: '7054629014',
+          tgaLicenseNumber: '-',
+        },
+        driver: {
+          ...mf.driver,
+          mobileNumber: mf.driver.mobileNumber ?? '-',
+          driverCardNumber:
+            mf.driverCardNumber ?? mf.driver.driverCardNumber ?? mf.driver.identityNumber,
+        },
+        vehicle: {
+          ...mf.vehicle,
+          vehicleModel: mf.vehicle.vehicleModel ?? 'Hyundai Staria',
+          operatingCardNumber:
+            mf.operatingCardNumber ?? mf.vehicle.operatingCardNumber ?? '-',
+        },
+        route: {
+          originCity: mf.originCity,
+          destinationCity: mf.destinationCity,
+          borderCrossing: mf.checkpointName ?? mf.borderCrossing,
+        },
+        cargo: {
+          descriptionAr: mf.cargoDescriptionAr,
+          descriptionEn: mf.cargoDescriptionEn,
+          totalWeightKg: mf.totalWeightKg,
+          sealNumber: mf.sealNumber,
+        },
+        trip: {
+          tripDate: mf.tripDate,
+          tripTime: mf.tripTime,
+          customerName:
+            mf.customerName ?? mf.umrahGroupName ?? mf.cargoDescriptionEn ?? mf.cargoDescriptionAr,
+          notes: mf.notes,
+        },
+        passengers: mf.passengers ?? [],
+        inspectionChecklist: mf.inspectionChecklist ?? null,
+      });
+
+      await saveKashafPdfLocally({
+        fileName: mf.manifestNumber,
+        pdfBytes: generated.pdfBytes,
+      });
+    },
+    [t, user?.companyId]
+  );
 
   const quickLinks = [
     { href: '/fleet', label: t('admin.fleet'), icon: Truck },
@@ -250,6 +322,48 @@ export default function AdminDashboardPage() {
                 </Link>
               );
             })}
+          </section>
+
+          {/* Recent Kashaf Manifests Feed */}
+          <section className="space-y-3 rounded-2xl border-2 border-slate-200 bg-surface-pure p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2.5">
+                <FileText className="h-5 w-5 text-saudi-green" />
+                <h2 className="text-lg font-extrabold text-slate-deep">
+                  {tr(
+                    'حالیہ کشف مینی فیسٹس',
+                    'Recent Kashaf Manifests',
+                    'أحدث كشوف النقل'
+                  )}
+                </h2>
+              </div>
+              <Link
+                href="/manifests"
+                className="inline-flex min-h-[38px] items-center rounded-xl border-2 border-saudi-green bg-saudi-green-light px-3 text-xs font-extrabold text-saudi-green-dark hover:bg-saudi-green hover:text-white"
+              >
+                {tr('تمام کشف دیکھیں', 'View All Manifests', 'عرض جميع الكشوف')}
+              </Link>
+            </div>
+
+            {(data?.recentManifests?.length ?? 0) === 0 ? (
+              <p className="py-6 text-center text-sm font-semibold text-slate-500">
+                {tr(
+                  'ابھی تک کوئی کشف مینی فیسٹ ریکارڈ نہیں ہوا۔',
+                  'No Kashaf manifests recorded yet.',
+                  'لا توجد كشوف نقل مسجلة بعد.'
+                )}
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {(data?.recentManifests ?? []).map((mf) => (
+                  <KashafManifestCard
+                    key={mf.id}
+                    manifest={mf}
+                    onDownloadPdf={handleDownloadRecentPdf}
+                  />
+                ))}
+              </div>
+            )}
           </section>
 
           {/* Audit Logs Feed */}

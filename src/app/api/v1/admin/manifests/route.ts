@@ -101,14 +101,18 @@ export async function GET(request: Request) {
           identityType: drivers.identityType,
           identityNumber: drivers.identityNumber,
           nationality: drivers.nationality,
+          mobileNumber: drivers.mobileNumber,
           licenseNumber: drivers.licenseNumber,
           licenseExpiryDate: drivers.licenseExpiryDate,
+          driverCardNumber: drivers.driverCardNumber,
         },
         vehicle: {
           id: vehicles.id,
           plateNumberAr: vehicles.plateNumberAr,
           plateNumberEn: vehicles.plateNumberEn,
           plateType: vehicles.plateType,
+          vehicleModel: vehicles.vehicleModel,
+          operatingCardNumber: vehicles.operatingCardNumber,
           chassisNumber: vehicles.chassisNumber,
           sequenceNumber: vehicles.sequenceNumber,
         },
@@ -118,6 +122,23 @@ export async function GET(request: Request) {
       .innerJoin(vehicles, eq(manifests.vehicleId, vehicles.id))
       .where(eq(manifests.companyId, session.companyId))
       .orderBy(desc(manifests.createdAt));
+
+    const allManifestIds = rows.map((m) => m.id);
+    const passengerRows =
+      allManifestIds.length > 0
+        ? await db
+            .select()
+            .from(manifestPassengers)
+            .where(inArray(manifestPassengers.manifestId, allManifestIds))
+            .orderBy(asc(manifestPassengers.sortOrder))
+        : [];
+
+    const passengersByManifest = new Map<string, typeof passengerRows>();
+    for (const p of passengerRows) {
+      const list = passengersByManifest.get(p.manifestId) ?? [];
+      list.push(p);
+      passengersByManifest.set(p.manifestId, list);
+    }
 
     const filtered = rows.filter((row) => {
       if (statusFilter && statusFilter !== 'ALL' && row.status !== statusFilter) {
@@ -131,15 +152,26 @@ export async function GET(request: Request) {
         return false;
       }
       if (search) {
+        const paxList = passengersByManifest.get(row.id) ?? [];
+        const passengerHaystack = paxList
+          .map((p) => `${p.fullName} ${p.passportNo} ${p.nationality}`)
+          .join(' ');
         const haystack = [
           row.manifestNumber,
+          row.customerName ?? '',
+          row.umrahGroupName ?? '',
           row.originCity,
           row.destinationCity,
           row.borderCrossing ?? '',
+          row.checkpointName ?? '',
           row.driver.fullNameEn,
           row.driver.fullNameAr,
+          row.driver.identityNumber,
+          row.driver.mobileNumber,
           row.vehicle.plateNumberEn,
           row.vehicle.plateNumberAr,
+          row.vehicle.vehicleModel ?? '',
+          passengerHaystack,
         ]
           .join(' ')
           .toLowerCase();
@@ -153,7 +185,7 @@ export async function GET(request: Request) {
         'Manifest Number',
         'Status',
         'Trip Type',
-        'Umrah Group',
+        'Customer / Umrah Group',
         'Mutamer Count',
         'Nationality',
         'Hotel',
@@ -164,7 +196,9 @@ export async function GET(request: Request) {
         'Checkpoint / Miqat',
         'Driver (EN)',
         'Driver ID',
+        'Driver Mobile',
         'Plate (EN)',
+        'Operating Card',
         'SHA-256 Hash',
         'Created At',
       ];
@@ -176,8 +210,8 @@ export async function GET(request: Request) {
             r.manifestNumber,
             r.status,
             r.tripType,
-            r.umrahGroupName ?? r.cargoDescriptionAr ?? '',
-            r.mutamerCount,
+            r.customerName ?? r.umrahGroupName ?? r.cargoDescriptionAr ?? '',
+            r.mutamerCount || (passengersByManifest.get(r.id)?.length ?? 0),
             r.groupNationality ?? '',
             r.hotelName ?? '',
             r.flightNumber ?? '',
@@ -187,7 +221,9 @@ export async function GET(request: Request) {
             r.checkpointName ?? r.borderCrossing ?? '',
             r.driver.fullNameEn,
             r.driver.identityNumber,
+            r.driver.mobileNumber,
             r.vehicle.plateNumberEn,
+            r.operatingCardNumber ?? r.vehicle.operatingCardNumber ?? '',
             r.sha256Hash ?? '',
             r.createdAt.toISOString(),
           ]
@@ -201,33 +237,27 @@ export async function GET(request: Request) {
         headers: {
           'Content-Type': 'text/csv; charset=utf-8',
           'Content-Disposition': 'attachment; filename="ft-kashaf-umrah-manifests.csv"',
+          'Cache-Control': 'no-store',
         },
       });
     }
 
-    const manifestIds = filtered.map((m) => m.id);
-    const passengerRows =
-      manifestIds.length > 0
-        ? await db
-            .select()
-            .from(manifestPassengers)
-            .where(inArray(manifestPassengers.manifestId, manifestIds))
-            .orderBy(asc(manifestPassengers.sortOrder))
-        : [];
-
-    const passengersByManifest = new Map<string, typeof passengerRows>();
-    for (const p of passengerRows) {
-      const list = passengersByManifest.get(p.manifestId) ?? [];
-      list.push(p);
-      passengersByManifest.set(p.manifestId, list);
-    }
-
     const enriched = filtered.map((row) => ({
       ...row,
+      operatingCardNumber:
+        row.operatingCardNumber ?? row.vehicle.operatingCardNumber ?? null,
+      driverCardNumber:
+        row.driverCardNumber ??
+        row.driver.driverCardNumber ??
+        row.driver.identityNumber ??
+        null,
       passengers: passengersByManifest.get(row.id) ?? [],
     }));
 
-    return NextResponse.json({ manifests: enriched });
+    return NextResponse.json(
+      { manifests: enriched },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err: unknown) {
     if (err instanceof AuthError) {
       return NextResponse.json(

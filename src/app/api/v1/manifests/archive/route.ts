@@ -70,9 +70,11 @@ export async function POST(request: Request) {
       .update(manifests)
       .set({
         pdfBlobUrl,
+        manifestUrl: pdfBlobUrl,
         signatureBlobUrl,
         sha256Hash: body.sha256Hash.toLowerCase(),
         status: 'ISSUED',
+        manifestStatus: 'ISSUED',
         updatedAt: now,
       })
       .where(eq(manifests.id, body.manifestId));

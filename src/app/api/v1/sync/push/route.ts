@@ -277,6 +277,19 @@ export async function POST(request: Request) {
             .onConflictDoUpdate({
               target: manifests.id,
               set: {
+                originCity: mf.originCity,
+                destinationCity: mf.destinationCity,
+                borderCrossing: mf.borderCrossing ?? mf.checkpointName ?? null,
+                tripType: mf.tripType,
+                umrahGroupName: mf.umrahGroupName ?? mf.customerName ?? null,
+                mutamerCount:
+                  mf.mutamerCount || (mf.passengers ? mf.passengers.length : 0),
+                groupNationality: mf.groupNationality ?? null,
+                hotelName: mf.hotelName ?? null,
+                flightNumber: mf.flightNumber ?? null,
+                nusukPermitNumber: mf.nusukPermitNumber ?? mf.sealNumber ?? null,
+                luggageCount: mf.luggageCount,
+                checkpointName: mf.checkpointName ?? mf.borderCrossing ?? null,
                 status: mf.status,
                 tripDate: mf.tripDate ?? null,
                 tripTime: mf.tripTime ?? null,
@@ -288,6 +301,17 @@ export async function POST(request: Request) {
                 manifestStatus: mf.manifestStatus ?? mf.status,
                 manifestUrl: mf.manifestUrl ?? mf.pdfBlobUrl ?? null,
                 inspectionChecklist: checklist,
+                cargoDescriptionAr:
+                  mf.cargoDescriptionAr ||
+                  mf.umrahGroupName ||
+                  mf.customerName ||
+                  'Umrah Group',
+                cargoDescriptionEn:
+                  mf.cargoDescriptionEn ??
+                  mf.umrahGroupName ??
+                  mf.customerName ??
+                  null,
+                sealNumber: mf.sealNumber ?? mf.nusukPermitNumber ?? null,
                 sha256Hash: mf.sha256Hash ?? null,
                 pdfBlobUrl: mf.pdfBlobUrl ?? null,
                 signatureBlobUrl: mf.signatureBlobUrl ?? null,

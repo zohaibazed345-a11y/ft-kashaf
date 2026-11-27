@@ -2,13 +2,9 @@
 
 import * as React from 'react';
 import {
-  CheckCircle2,
-  Download,
   FileSpreadsheet,
   FileText,
   Search,
-  ShieldAlert,
-  ShieldCheck,
 } from 'lucide-react';
 import { AppHeader } from '@/components/layout/app-header';
 import { RoleGate } from '@/components/auth/role-gate';
@@ -17,60 +13,14 @@ import { useLanguage } from '@/components/providers/language-provider';
 import { useAuth } from '@/components/providers/auth-provider';
 import { loadOfflineAuthSession } from '@/lib/offline/auth-session';
 import { KSA_BORDER_CROSSINGS } from '@/lib/compliance/ksa-corridors';
-import {
-  formatKashafDateTime,
-  formatWeightKg,
-  getLocalizedLabel,
-} from '@/lib/i18n/formatters';
+import { getLocalizedLabel } from '@/lib/i18n/formatters';
 import { generateKashafPdfBlob } from '@/lib/pdf/kashaf-pdf';
 import { saveKashafPdfLocally } from '@/lib/native/file-share-bridge';
 import { AdminDispatchCard } from '@/components/admin/admin-dispatch-card';
-import type { InspectionChecklist } from '@/db/schema';
-
-interface AdminManifestItem {
-  id: string;
-  manifestNumber: string;
-  status: string;
-  originCity: string;
-  destinationCity: string;
-  borderCrossing: string | null;
-  cargoDescriptionAr: string;
-  cargoDescriptionEn: string | null;
-  totalWeightKg: string;
-  sealNumber: string | null;
-  sha256Hash: string | null;
-  pdfBlobUrl: string | null;
-  createdAt: string;
-  customerName?: string | null;
-  tripDate?: string | null;
-  tripTime?: string | null;
-  notes?: string | null;
-  inspectionChecklist?: InspectionChecklist | null;
-  passengers?: Array<{
-    fullName: string;
-    passportNo: string;
-    nationality: string;
-    visaType: string;
-  }>;
-  driver: {
-    id: string;
-    fullNameAr: string;
-    fullNameEn: string;
-    identityType: string;
-    identityNumber: string;
-    nationality: string;
-    licenseNumber: string;
-    licenseExpiryDate: string;
-  };
-  vehicle: {
-    id: string;
-    plateNumberAr: string;
-    plateNumberEn: string;
-    plateType: string;
-    chassisNumber: string;
-    sequenceNumber: string;
-  };
-}
+import {
+  KashafManifestCard,
+  type AdminKashafItem,
+} from '@/components/admin/kashaf-detail-panel';
 
 const STATUS_OPTIONS = [
   'ALL',
@@ -94,7 +44,7 @@ function getAuthHeaders(): Record<string, string> {
 export default function AdminManifestsPage() {
   const { dir, locale, isRtl, t } = useLanguage();
   const { user } = useAuth();
-  const [items, setItems] = React.useState<AdminManifestItem[]>([]);
+  const [items, setItems] = React.useState<AdminKashafItem[]>([]);
   const [search, setSearch] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<string>('ALL');
   const [borderFilter, setBorderFilter] = React.useState<string>('ALL');
@@ -132,7 +82,7 @@ export default function AdminManifestsPage() {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      const data = (await res.json()) as { manifests: AdminManifestItem[] };
+      const data = (await res.json()) as { manifests: AdminKashafItem[] };
       setItems(data.manifests ?? []);
     } catch (err: unknown) {
       setError(
@@ -166,9 +116,10 @@ export default function AdminManifestsPage() {
     }
   };
 
-  const handleDownloadPdf = async (mf: AdminManifestItem) => {
-    if (mf.pdfBlobUrl) {
-      window.open(mf.pdfBlobUrl, '_blank', 'noopener,noreferrer');
+  const handleDownloadPdf = async (mf: AdminKashafItem) => {
+    const storedPdf = mf.pdfBlobUrl || mf.manifestUrl;
+    if (storedPdf) {
+      window.open(storedPdf, '_blank', 'noopener,noreferrer');
       return;
     }
 
@@ -180,15 +131,25 @@ export default function AdminManifestsPage() {
         id: user?.companyId ?? 'company',
         nameAr: t('brand.company'),
         nameEn: 'FT International Services',
-        crNumber: '-',
+        crNumber: '7054629014',
         tgaLicenseNumber: '-',
       },
-      driver: mf.driver,
-      vehicle: mf.vehicle,
+      driver: {
+        ...mf.driver,
+        mobileNumber: mf.driver.mobileNumber ?? '-',
+        driverCardNumber:
+          mf.driverCardNumber ?? mf.driver.driverCardNumber ?? mf.driver.identityNumber,
+      },
+      vehicle: {
+        ...mf.vehicle,
+        vehicleModel: mf.vehicle.vehicleModel ?? 'Hyundai Staria',
+        operatingCardNumber:
+          mf.operatingCardNumber ?? mf.vehicle.operatingCardNumber ?? '-',
+      },
       route: {
         originCity: mf.originCity,
         destinationCity: mf.destinationCity,
-        borderCrossing: mf.borderCrossing,
+        borderCrossing: mf.checkpointName ?? mf.borderCrossing,
       },
       cargo: {
         descriptionAr: mf.cargoDescriptionAr,
@@ -199,7 +160,8 @@ export default function AdminManifestsPage() {
       trip: {
         tripDate: mf.tripDate,
         tripTime: mf.tripTime,
-        customerName: mf.customerName ?? mf.cargoDescriptionEn ?? mf.cargoDescriptionAr,
+        customerName:
+          mf.customerName ?? mf.umrahGroupName ?? mf.cargoDescriptionEn ?? mf.cargoDescriptionAr,
         notes: mf.notes,
       },
       passengers: mf.passengers ?? [],
@@ -212,7 +174,7 @@ export default function AdminManifestsPage() {
     });
   };
 
-  const handleVerifyHash = async (mf: AdminManifestItem) => {
+  const handleVerifyHash = async (mf: AdminKashafItem) => {
     if (!mf.sha256Hash) {
       setVerifyState((prev) => ({ ...prev, [mf.id]: 'UNVERIFIED' }));
       return;
@@ -284,8 +246,8 @@ export default function AdminManifestsPage() {
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={
                   isRtl
-                    ? 'بحث برقم الكشف أو السائق أو اللوحة...'
-                    : 'Search manifest serial, driver, or plate...'
+                    ? 'بحث برقم الكشف، السائق، العميل، اللوحة، أو اسم/جواز الراكب...'
+                    : 'Search manifest #, driver, customer, plate, or passenger/passport...'
                 }
                 className="min-h-[52px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure ps-12 pe-4 text-sm font-semibold text-slate-deep focus:border-saudi-green focus:outline-none"
               />
@@ -330,80 +292,15 @@ export default function AdminManifestsPage() {
             </section>
           ) : (
             <section className="space-y-4">
-              {items.map((mf) => {
-                const vStatus = verifyState[mf.id];
-                return (
-                  <article
-                    key={mf.id}
-                    className="rounded-2xl border-2 border-slate-200 bg-surface-pure p-5"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className="break-words text-lg font-extrabold text-saudi-green-dark"
-                          dir="ltr"
-                        >
-                          {mf.manifestNumber}
-                        </p>
-                        <p className="mt-0.5 break-words text-sm font-bold text-slate-deep">
-                          {mf.originCity} → {mf.destinationCity}
-                          {mf.borderCrossing ? ` (${mf.borderCrossing})` : ''}
-                        </p>
-                        <p className="mt-1 break-words text-xs font-semibold text-slate-600">
-                          {getLocalizedLabel(
-                            mf.driver.fullNameAr,
-                            mf.driver.fullNameEn,
-                            locale
-                          )}{' '}
-                          • {mf.vehicle.plateNumberEn} •{' '}
-                          {formatWeightKg(mf.totalWeightKg, locale)} •{' '}
-                          {formatKashafDateTime(mf.createdAt, locale)}
-                        </p>
-                      </div>
-
-                      <span className="rounded-full bg-saudi-green-light px-3 py-1 text-xs font-extrabold text-saudi-green-dark">
-                        {mf.status}
-                      </span>
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => void handleDownloadPdf(mf)}
-                      >
-                        <Download className="h-4 w-4 text-saudi-green" />
-                        <span>{t('admin.export_pdf')}</span>
-                      </Button>
-
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => void handleVerifyHash(mf)}
-                      >
-                        <ShieldCheck className="h-4 w-4 text-saudi-green" />
-                        <span>
-                          {isRtl ? 'تحقق من SHA-256' : 'Verify SHA-256'}
-                        </span>
-                      </Button>
-
-                      {vStatus === 'VERIFIED' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-saudi-green px-3 py-1 text-xs font-extrabold text-surface-pure">
-                          <CheckCircle2 className="h-4 w-4" />
-                          {isRtl ? 'موثّق' : 'VERIFIED'}
-                        </span>
-                      )}
-
-                      {vStatus === 'UNVERIFIED' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-offline-amber px-3 py-1 text-xs font-extrabold text-surface-pure">
-                          <ShieldAlert className="h-4 w-4" />
-                          {isRtl ? 'غير موثّق' : 'UNVERIFIED'}
-                        </span>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
+              {items.map((mf) => (
+                <KashafManifestCard
+                  key={mf.id}
+                  manifest={mf}
+                  verifyStatus={verifyState[mf.id]}
+                  onDownloadPdf={handleDownloadPdf}
+                  onVerifyHash={handleVerifyHash}
+                />
+              ))}
             </section>
           )}
         </main>
