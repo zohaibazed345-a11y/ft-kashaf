@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   db,
   drivers,
   driverLocations,
+  driverSessions,
   manifests,
   manifestPassengers,
   auditLogs,
@@ -24,18 +25,21 @@ const syncItemSchema = z.object({
 });
 
 const pushBatchSchema = z.object({
-  items: z.array(syncItemSchema).min(1).max(20),
+  items: z.array(syncItemSchema).min(1).max(50),
 });
 
 const gpsPayloadSchema = z.object({
   driverId: z.string().uuid(),
+  driverSessionId: z.string().uuid().optional(),
+  deviceId: z.string().max(120).optional(),
   vehicleId: z.string().uuid().optional(),
   manifestId: z.string().uuid().optional(),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
   speedKmh: z.number().min(0).max(300).optional(),
   heading: z.number().min(0).max(360).optional(),
-  recordedAt: z.number().int().positive(),
+  accuracy: z.number().min(0).optional(),
+  recordedAt: z.union([z.number().int().positive(), z.string()]),
 });
 
 const inspectionChecklistSchema = z
@@ -107,11 +111,6 @@ const manifestPayloadSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const session = assertRole(getSessionFromRequest(request), [
-      'ADMIN',
-      'DRIVER',
-    ]);
-
     let rawBody: unknown;
     try {
       rawBody = await request.json();
@@ -127,6 +126,25 @@ export async function POST(request: Request) {
       );
     }
 
+    const rawJwtSession = getSessionFromRequest(request);
+    const session = rawJwtSession
+      ? assertRole(rawJwtSession, ['ADMIN', 'DRIVER'])
+      : null;
+
+    // Non-GPS sync items strictly require a valid JWT session
+    const hasNonGpsItem = parsed.data.items.some(
+      (it) => it.entityType !== 'GPS_BREADCRUMB'
+    );
+    if (!session && hasNonGpsItem) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      );
+    }
+
+    // Cache validated driver sessions within this batch to avoid redundant DB lookups
+    const verifiedSessionCache = new Map<string, boolean>();
+
     const processedIds: number[] = [];
     const duplicatesSkipped: string[] = [];
     const itemErrors: Array<{ id: number; error: string }> = [];
@@ -141,12 +159,52 @@ export async function POST(request: Request) {
           }
           const gps = gpsParsed.data;
 
-          if (!canAccessDriverResource(session, gps.driverId)) {
-            processedIds.push(item.id);
-            continue;
+          if (session) {
+            if (!canAccessDriverResource(session, gps.driverId)) {
+              processedIds.push(item.id);
+              continue;
+            }
+          } else if (!gps.driverSessionId) {
+            return NextResponse.json(
+              { ok: false, sessionStatus: 'CLOSED', error: 'Authentication required' },
+              { status: 401 }
+            );
+          }
+
+          if (gps.driverSessionId) {
+            const cacheKey = `${gps.driverSessionId}:${gps.driverId}:${gps.deviceId ?? ''}`;
+            let isValidSess = verifiedSessionCache.get(cacheKey);
+            if (isValidSess === undefined) {
+              const [sess] = await db
+                .select()
+                .from(driverSessions)
+                .where(
+                  and(
+                    eq(driverSessions.id, gps.driverSessionId),
+                    eq(driverSessions.driverId, gps.driverId)
+                  )
+                )
+                .limit(1);
+              isValidSess = Boolean(
+                sess &&
+                  sess.status === 'APPROVED' &&
+                  (!sess.deviceId || !gps.deviceId || sess.deviceId === gps.deviceId)
+              );
+              verifiedSessionCache.set(cacheKey, isValidSess);
+            }
+            if (!isValidSess) {
+              return NextResponse.json(
+                { ok: false, sessionStatus: 'CLOSED' },
+                { status: 401 }
+              );
+            }
           }
 
           const recordedDate = new Date(gps.recordedAt);
+          if (Number.isNaN(recordedDate.getTime())) {
+            processedIds.push(item.id);
+            continue;
+          }
           const speed = gps.speedKmh ?? 0;
           const trackingStatus = speed > 3 ? 'MOVING' : 'IDLE';
 
@@ -178,23 +236,51 @@ export async function POST(request: Request) {
             })
             .onConflictDoNothing();
 
-          await db
-            .update(drivers)
-            .set({
-              lastLat: gps.latitude.toFixed(7),
-              lastLng: gps.longitude.toFixed(7),
-              lastSpeedKmh:
-                gps.speedKmh !== undefined ? gps.speedKmh.toFixed(2) : null,
-              lastSeenAt: recordedDate,
-              trackingStatus,
-            })
-            .where(eq(drivers.id, gps.driverId));
+          // Preserve newer live coordinates while keeping lastSeenAt accurate when flushing older offline points
+          const [existingDriver] = await db
+            .select({ lastLocationAt: drivers.lastLocationAt })
+            .from(drivers)
+            .where(eq(drivers.id, gps.driverId))
+            .limit(1);
+
+          const isNewerLocation =
+            !existingDriver?.lastLocationAt ||
+            recordedDate.getTime() >= existingDriver.lastLocationAt.getTime();
+          const nowDate = new Date();
+
+          if (isNewerLocation) {
+            await db
+              .update(drivers)
+              .set({
+                lastLat: gps.latitude.toFixed(7),
+                lastLng: gps.longitude.toFixed(7),
+                lastSpeedKmh:
+                  gps.speedKmh !== undefined ? gps.speedKmh.toFixed(2) : null,
+                lastLocationAt: recordedDate,
+                lastSeenAt: nowDate,
+                gpsState: 'ON',
+                locationOffSince: null,
+                trackingStatus,
+              })
+              .where(eq(drivers.id, gps.driverId));
+          } else {
+            await db
+              .update(drivers)
+              .set({ lastSeenAt: nowDate })
+              .where(eq(drivers.id, gps.driverId));
+          }
 
           processedIds.push(item.id);
           continue;
         }
 
         if (item.entityType === 'MANIFEST') {
+          if (!session) {
+            return NextResponse.json(
+              { error: 'Authentication required' },
+              { status: 401 }
+            );
+          }
           const mfParsed = manifestPayloadSchema.safeParse(item.payload);
           if (!mfParsed.success) {
             itemErrors.push({

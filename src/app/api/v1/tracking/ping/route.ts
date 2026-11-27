@@ -6,6 +6,7 @@ import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole, canAccessDriverResource } from '@/lib/auth/rbac';
 
 const trackingPingSchema = z.object({
+  idempotencyKey: z.string().uuid().optional(),
   driverId: z.string().uuid(),
   driverSessionId: z.string().uuid().optional(),
   deviceId: z.string().max(120).optional(),
@@ -129,32 +130,56 @@ export async function POST(request: Request) {
     const speed = ping.speedKmh ?? 0;
     const trackingStatus = speed > 3 ? 'MOVING' : 'IDLE';
 
-    await db.insert(driverLocations).values({
-      driverId: ping.driverId,
-      vehicleId: ping.vehicleId ?? null,
-      manifestId: ping.manifestId ?? null,
-      latitude: ping.latitude.toFixed(7),
-      longitude: ping.longitude.toFixed(7),
-      speedKmh: ping.speedKmh !== undefined ? ping.speedKmh.toFixed(2) : null,
-      heading: ping.heading !== undefined ? ping.heading.toFixed(2) : null,
-      recordedAt: recordedDate,
-      sourceMode: ping.sourceMode,
-    });
-
     await db
-      .update(drivers)
-      .set({
-        lastLat: ping.latitude.toFixed(7),
-        lastLng: ping.longitude.toFixed(7),
-        lastSpeedKmh:
-          ping.speedKmh !== undefined ? ping.speedKmh.toFixed(2) : null,
-        lastSeenAt: recordedDate,
-        lastLocationAt: recordedDate,
-        gpsState: 'ON',
-        locationOffSince: null,
-        trackingStatus,
+      .insert(driverLocations)
+      .values({
+        ...(ping.idempotencyKey ? { id: ping.idempotencyKey } : {}),
+        driverId: ping.driverId,
+        vehicleId: ping.vehicleId ?? null,
+        manifestId: ping.manifestId ?? null,
+        latitude: ping.latitude.toFixed(7),
+        longitude: ping.longitude.toFixed(7),
+        speedKmh: ping.speedKmh !== undefined ? ping.speedKmh.toFixed(2) : null,
+        heading: ping.heading !== undefined ? ping.heading.toFixed(2) : null,
+        recordedAt: recordedDate,
+        sourceMode: ping.sourceMode,
       })
-      .where(eq(drivers.id, ping.driverId));
+      .onConflictDoNothing();
+
+    const nowDate = new Date();
+    let shouldUpdateLiveCoords = true;
+    if (ping.sourceMode === 'OFFLINE_SYNC') {
+      const [existingDriver] = await db
+        .select({ lastLocationAt: drivers.lastLocationAt })
+        .from(drivers)
+        .where(eq(drivers.id, ping.driverId))
+        .limit(1);
+      shouldUpdateLiveCoords =
+        !existingDriver?.lastLocationAt ||
+        recordedDate.getTime() >= existingDriver.lastLocationAt.getTime();
+    }
+
+    if (shouldUpdateLiveCoords) {
+      await db
+        .update(drivers)
+        .set({
+          lastLat: ping.latitude.toFixed(7),
+          lastLng: ping.longitude.toFixed(7),
+          lastSpeedKmh:
+            ping.speedKmh !== undefined ? ping.speedKmh.toFixed(2) : null,
+          lastSeenAt: ping.sourceMode === 'OFFLINE_SYNC' ? nowDate : recordedDate,
+          lastLocationAt: recordedDate,
+          gpsState: 'ON',
+          locationOffSince: null,
+          trackingStatus,
+        })
+        .where(eq(drivers.id, ping.driverId));
+    } else {
+      await db
+        .update(drivers)
+        .set({ lastSeenAt: nowDate })
+        .where(eq(drivers.id, ping.driverId));
+    }
 
     return NextResponse.json({
       ok: true,
