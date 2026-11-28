@@ -113,30 +113,27 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean hasLanguage(String langTag) {
-            if (!ttsReady || nativeTts == null || langTag == null || langTag.trim().isEmpty()) {
+            if (!ttsReady || nativeTts == null) {
                 return false;
             }
             try {
-                Locale loc = Locale.forLanguageTag(langTag.trim());
-                int res = nativeTts.isLanguageAvailable(loc);
-                if (res >= TextToSpeech.LANG_AVAILABLE) return true;
-                String primary = langTag.trim().split("[-_]")[0];
-                if (!primary.isEmpty()) {
-                    int pRes = nativeTts.isLanguageAvailable(Locale.forLanguageTag(primary));
-                    return pRes >= TextToSpeech.LANG_AVAILABLE;
-                }
+                // Locked strictly to English (en-US / en-GB) Male voice output
+                int usRes = nativeTts.isLanguageAvailable(Locale.US);
+                if (usRes >= TextToSpeech.LANG_AVAILABLE) return true;
+                int ukRes = nativeTts.isLanguageAvailable(Locale.UK);
+                if (ukRes >= TextToSpeech.LANG_AVAILABLE) return true;
+                int enRes = nativeTts.isLanguageAvailable(Locale.ENGLISH);
+                return enRes >= TextToSpeech.LANG_AVAILABLE;
             } catch (Exception ignored) {
             }
             return false;
         }
 
-        private void selectPreferredMaleVoice(Locale targetLocale) {
-            if (nativeTts == null || targetLocale == null) return;
+        private void selectPreferredEnglishMaleVoice() {
+            if (nativeTts == null) return;
             try {
                 Set<Voice> voices = nativeTts.getVoices();
                 if (voices == null || voices.isEmpty()) return;
-                String targetLang = targetLocale.getLanguage().toLowerCase(Locale.US);
-                String targetCountry = targetLocale.getCountry().toLowerCase(Locale.US);
 
                 Voice bestVoice = null;
                 int bestScore = -1;
@@ -145,10 +142,11 @@ public class MainActivity extends BridgeActivity {
                     if (v == null || v.getLocale() == null) continue;
                     if (v.isNetworkConnectionRequired()) continue;
                     String vLang = v.getLocale().getLanguage().toLowerCase(Locale.US);
-                    if (!vLang.equals(targetLang)) continue;
+                    if (!"en".equals(vLang)) continue;
 
                     int score = 10;
-                    if (!targetCountry.isEmpty() && v.getLocale().getCountry().toLowerCase(Locale.US).equals(targetCountry)) {
+                    String vCountry = v.getLocale().getCountry().toLowerCase(Locale.US);
+                    if ("us".equals(vCountry) || "gb".equals(vCountry)) {
                         score += 10;
                     }
                     String nameLower = v.getName() != null ? v.getName().toLowerCase(Locale.US) : "";
@@ -156,23 +154,24 @@ public class MainActivity extends BridgeActivity {
                     String combined = nameLower + " " + featuresLower;
 
                     if (combined.contains("male") && !combined.contains("female")) {
-                        score += 50;
+                        score += 60;
                     } else if (
-                        nameLower.contains("-b-") ||
-                        nameLower.contains("-d-") ||
-                        nameLower.contains("urm") ||
-                        nameLower.contains("ard") ||
+                        nameLower.contains("iol") ||
+                        nameLower.contains("iob") ||
                         nameLower.contains("iom") ||
                         nameLower.contains("tpd") ||
+                        nameLower.contains("tpf") ||
+                        nameLower.contains("gba") ||
                         nameLower.contains("rjs") ||
-                        nameLower.contains("hie") ||
-                        nameLower.contains("pad") ||
+                        nameLower.contains("sfg") ||
+                        nameLower.contains("-b-") ||
+                        nameLower.contains("-d-") ||
                         nameLower.contains("m0") ||
                         nameLower.contains("m1")
                     ) {
-                        score += 35;
+                        score += 45;
                     } else if (combined.contains("female") || nameLower.contains("-a-") || nameLower.contains("-c-")) {
-                        score -= 10;
+                        score -= 15;
                     }
 
                     if (score > bestScore) {
@@ -185,7 +184,7 @@ public class MainActivity extends BridgeActivity {
                     nativeTts.setVoice(bestVoice);
                 }
             } catch (Exception ignored) {
-                // Gracefully keep locale default voice if voice enumeration is unavailable
+                // Gracefully keep English locale default voice
             }
         }
 
@@ -195,33 +194,16 @@ public class MainActivity extends BridgeActivity {
                 return;
             }
             try {
-                Locale target = (langTag != null && !langTag.trim().isEmpty())
-                    ? Locale.forLanguageTag(langTag.trim())
-                    : Locale.getDefault();
-                Locale resolvedLocale = target;
-                int res = nativeTts.setLanguage(target);
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    String primary = (langTag != null && !langTag.trim().isEmpty())
-                        ? langTag.trim().split("[-_]")[0]
-                        : "";
-                    Locale primaryLoc = !primary.isEmpty() ? Locale.forLanguageTag(primary) : null;
-                    int primaryRes = primaryLoc != null
-                        ? nativeTts.setLanguage(primaryLoc)
-                        : TextToSpeech.LANG_NOT_SUPPORTED;
-                    if (primaryRes >= TextToSpeech.LANG_AVAILABLE && primaryLoc != null) {
-                        resolvedLocale = primaryLoc;
-                    } else {
-                        int defRes = nativeTts.setLanguage(Locale.getDefault());
-                        if (defRes >= TextToSpeech.LANG_AVAILABLE) {
-                            resolvedLocale = Locale.getDefault();
-                        } else {
-                            nativeTts.setLanguage(Locale.US);
-                            resolvedLocale = Locale.US;
-                        }
+                // Always speak in English (en-US / en-GB) Male voice regardless of input language
+                int usRes = nativeTts.setLanguage(Locale.US);
+                if (usRes == TextToSpeech.LANG_MISSING_DATA || usRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    int ukRes = nativeTts.setLanguage(Locale.UK);
+                    if (ukRes == TextToSpeech.LANG_MISSING_DATA || ukRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        nativeTts.setLanguage(Locale.ENGLISH);
                     }
                 }
-                selectPreferredMaleVoice(resolvedLocale);
-                nativeTts.setPitch(0.84f);
+                selectPreferredEnglishMaleVoice();
+                nativeTts.setPitch(0.82f);
                 nativeTts.setSpeechRate(0.98f);
                 nativeTts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "ft_kashaf_tts");
             } catch (Exception ignored) {

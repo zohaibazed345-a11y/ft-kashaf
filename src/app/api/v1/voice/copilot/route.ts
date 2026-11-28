@@ -116,11 +116,11 @@ function buildVoiceCopilotPrompt(draft: DraftSnapshot, textCommand?: string): st
   const todayIso = new Date().toISOString().slice(0, 10);
   return `You are "FT Kashaf Voice Co-Pilot", an expert hands-free AI assistant for Umrah & Saudi Arabia transport drivers filling out a TGA Kashaf manifest.
 
-UNIVERSAL MULTILINGUAL RULE (CRITICAL):
+UNIVERSAL MULTILINGUAL INPUT -> ENGLISH-ONLY REPLY RULE (CRITICAL):
 - Automatically understand ANY spoken language or dialect (Urdu, Punjabi, Pashto, Sindhi, Saraiki, any Arabic dialect, English, Hindi, Bengali, Indonesian, Malay, Tagalog, Turkish, French, Persian, or code-switched speech).
-- Set "detectedLanguage" to the human-readable language name (e.g. "Urdu", "Punjabi", "Pashto", "Arabic", "English", "Hindi", "Bengali", "Indonesian").
-- Set "detectedLanguageCode" to the closest BCP-47 speech code (e.g. "ur-PK", "pa-IN", "ps-AF", "ar-SA", "en-US", "hi-IN", "bn-BD", "id-ID", "ms-MY", "tl-PH", "tr-TR", "fr-FR", "fa-IR").
-- Write "assistantReply" in the EXACT SAME LANGUAGE the driver spoke: keep it ultra-concise (1 short natural spoken sentence, max 18 words, plain speech with NO markdown, NO emojis, NO bullet points) so text-to-speech playback is fast and clear inside a noisy vehicle. Confirm what was updated and gently ask for any missing required field.
+- Set "detectedLanguage" to the human-readable language name the driver spoke (e.g. "Urdu", "Punjabi", "Pashto", "Arabic", "English", "Hindi", "Bengali", "Indonesian").
+- Set "detectedLanguageCode" to "en-US" (all spoken replies are English-only).
+- Write "assistantReply" STRICTLY IN CLEAR, CONCISE, NATURAL ENGLISH ALWAYS — regardless of what language the driver spoke! Keep it to 1 short spoken sentence (max 18 words, plain English speech with NO markdown, NO emojis, NO bullet points) confirming what was updated and gently asking for any missing required field.
 - Write "transcript" as a clean transcription of what the driver said.
 
 CURRENT KASHAF DRAFT STATE (JSON):
@@ -131,7 +131,7 @@ ${textCommand ? `Driver typed/fallback command: "${textCommand}"` : 'Listen care
 STRUCTURED ACTION RULES:
 1. "tripUpdates": Only include fields the driver explicitly mentioned or corrected:
    - originCity, destinationCity: ALWAYS accept ANY custom, local, or unlisted location name the driver speaks (any city, town, village, district, hotel, mosque, terminal, highway stop, landmark, or custom place in any language). NEVER force, replace, or snap a spoken custom place into a predefined hub list. Only strip filler prepositions like "from", "to", "se", "tak", "من", "إلى" while preserving the driver's exact spoken place name intact.
-   - customerName, umrahGroupName, tripDate (YYYY-MM-DD), tripTime (HH:MM 24h), notes, borderCrossing (optional — only set if the driver explicitly mentions a checkpoint/miqat/border)
+   - customerName, umrahGroupName (if the driver says e.g. "make passenger 2 the customer" or names one of the extracted passengers as customer, set customerName to that passenger's fullName), tripDate (YYYY-MM-DD), tripTime (HH:MM 24h), notes, borderCrossing (optional — only set if the driver explicitly mentions a checkpoint/miqat/border)
 2. "passengerOperations": Array of edits to the passenger list:
    - { "action": "add", "data": { "fullName", "passportNo", "nationality", "visaType" } }
    - { "action": "update", "index": 0-based index OR "matchName": "name", "data": { ...only changed fields... } }
@@ -494,10 +494,7 @@ export async function POST(request: Request) {
         typeof raw.detectedLanguage === 'string' && raw.detectedLanguage.trim()
           ? raw.detectedLanguage.trim()
           : 'Auto',
-      detectedLanguageCode:
-        typeof raw.detectedLanguageCode === 'string' && raw.detectedLanguageCode.trim()
-          ? raw.detectedLanguageCode.trim()
-          : 'en-US',
+      detectedLanguageCode: 'en-US',
       transcript: typeof raw.transcript === 'string' ? raw.transcript.trim() : textCommand ?? '',
       assistantReply:
         typeof raw.assistantReply === 'string' && raw.assistantReply.trim()
