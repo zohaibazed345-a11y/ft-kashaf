@@ -9,6 +9,9 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace "com.ftinternational.kashaf"
     compileSdk rootProject.ext.compileSdkVersion
+    buildFeatures {
+        buildConfig true
+    }
     defaultConfig {
         applicationId "com.ftinternational.kashaf"
         minSdkVersion rootProject.ext.minSdkVersion
@@ -20,6 +23,23 @@ android {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    flavorDimensions "app"
+    productFlavors {
+        standard {
+            dimension "app"
+            applicationId "com.ftinternational.kashaf"
+            resValue "string", "app_name", "FT Kashaf"
+            resValue "string", "title_activity_main", "FT Kashaf"
+            buildConfigField "String", "START_PATH", '"/driver"'
+        }
+        voice {
+            dimension "app"
+            applicationId "com.ftinternational.kashaf.voice"
+            resValue "string", "app_name", "FT Kashaf Voice"
+            resValue "string", "title_activity_main", "FT Kashaf Voice"
+            buildConfigField "String", "START_PATH", '"/driver-voice"'
         }
     }
     signingConfigs {

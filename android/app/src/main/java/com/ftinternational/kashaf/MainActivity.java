@@ -1,6 +1,8 @@
 package com.ftinternational.kashaf;
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -8,7 +10,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.webkit.PermissionRequest;
+import androidx.annotation.NonNull;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -17,12 +24,84 @@ import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static final int MAX_SHARE_BYTES = 10 * 1024 * 1024; // 10 MB
+    private static final int REQ_RECORD_AUDIO = 3101;
+    private static final String PROD_BASE_URL = "https://ft-kashaf-app.vercel.app";
+
+    private PermissionRequest pendingWebAudioRequest;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(FtLocationServicePlugin.class);
         super.onCreate(savedInstanceState);
+
+        configureWebViewAudioPermissions();
+
+        if ("/driver-voice".equals(BuildConfig.START_PATH)) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().loadUrl(PROD_BASE_URL + "/driver-voice");
+                }
+            });
+        }
+
         handleShareIntent(getIntent());
+    }
+
+    private void configureWebViewAudioPermissions() {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                if (request == null) return;
+                boolean wantsAudio = false;
+                for (String res : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                        wantsAudio = true;
+                        break;
+                    }
+                }
+                if (!wantsAudio) {
+                    super.onPermissionRequest(request);
+                    return;
+                }
+
+                runOnUiThread(() -> {
+                    boolean granted = ContextCompat.checkSelfPermission(
+                        MainActivity.this,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED;
+
+                    if (granted) {
+                        request.grant(request.getResources());
+                    } else {
+                        pendingWebAudioRequest = request;
+                        ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[] { Manifest.permission.RECORD_AUDIO },
+                            REQ_RECORD_AUDIO
+                        );
+                    }
+                });
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(
+        int requestCode,
+        @NonNull String[] permissions,
+        @NonNull int[] grantResults
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_RECORD_AUDIO && pendingWebAudioRequest != null) {
+            PermissionRequest req = pendingWebAudioRequest;
+            pendingWebAudioRequest = null;
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                req.grant(req.getResources());
+            } else {
+                req.deny();
+            }
+        }
     }
 
     @Override
