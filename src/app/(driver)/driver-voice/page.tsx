@@ -375,7 +375,7 @@ export default function DriverVoicePage() {
       const el = ttsAudioRef.current;
       if (!el) return false;
       return new Promise<boolean>((resolve) => {
-        const ttsUrl = `/api/v1/voice/tts?text=${encodeURIComponent(text)}&lang=${encodeURIComponent(langCode || 'en-US')}`;
+        const ttsUrl = `/api/v1/voice/tts?text=${encodeURIComponent(text)}&lang=${encodeURIComponent(langCode || 'en-US')}&gender=male`;
         let settled = false;
         const finish = (ok: boolean) => {
           if (settled) return;
@@ -397,6 +397,16 @@ export default function DriverVoicePage() {
           el.pause();
           el.src = ttsUrl;
           el.volume = 1.0;
+          // Deepen pitch subtly into a natural male vocal register across WebView/mobile browsers
+          const pitchEl = el as HTMLAudioElement & {
+            preservesPitch?: boolean;
+            mozPreservesPitch?: boolean;
+            webkitPreservesPitch?: boolean;
+          };
+          pitchEl.preservesPitch = false;
+          pitchEl.mozPreservesPitch = false;
+          pitchEl.webkitPreservesPitch = false;
+          el.playbackRate = 0.9;
           el.load();
           const playPromise = el.play();
           if (playPromise && typeof playPromise.then === 'function') {
@@ -428,6 +438,7 @@ export default function DriverVoicePage() {
         const utter = new SpeechSynthesisUtterance(text);
         const targetLang = langCode || 'en-US';
         utter.lang = targetLang;
+        utter.pitch = 0.85;
         utter.rate = 0.98;
         utter.volume = 1.0;
 
@@ -435,10 +446,24 @@ export default function DriverVoicePage() {
         if (voices.length > 0) {
           const lowerTarget = targetLang.toLowerCase();
           const primaryPrefix = lowerTarget.split('-')[0];
+          const isMaleVoice = (v: SpeechSynthesisVoice) => {
+            const n = v.name.toLowerCase();
+            return (
+              (n.includes('male') && !n.includes('female')) ||
+              /\b(david|mark|george|daniel|alex|rishi|naayf|hamed|asad|salman|tariq|maged|hamza|omar|ali)\b/.test(n)
+            );
+          };
+          const langMatches = voices.filter(
+            (v) =>
+              v.lang.toLowerCase() === lowerTarget ||
+              v.lang.toLowerCase().startsWith(`${primaryPrefix}-`) ||
+              v.lang.toLowerCase().startsWith(primaryPrefix)
+          );
           const matchedVoice =
-            voices.find((v) => v.lang.toLowerCase() === lowerTarget) ??
-            voices.find((v) => v.lang.toLowerCase().startsWith(`${primaryPrefix}-`)) ??
-            voices.find((v) => v.lang.toLowerCase().startsWith(primaryPrefix));
+            langMatches.find(isMaleVoice) ??
+            langMatches.find((v) => v.lang.toLowerCase() === lowerTarget) ??
+            langMatches[0] ??
+            voices.find(isMaleVoice);
           if (matchedVoice) {
             utter.voice = matchedVoice;
           }
@@ -1116,7 +1141,7 @@ export default function DriverVoicePage() {
       driverId={user?.driverId ?? driverRecord?.id ?? ''}
       vehicleId={vehicleRecord?.id ?? null}
     >
-      <div dir={dir} className="min-h-screen overflow-x-hidden bg-[#F4F6FA] pb-16 text-slate-deep">
+      <div dir={dir} className="min-h-screen overflow-x-hidden bg-[#F4F6FA] pb-32 text-slate-deep">
         {/* Persistent unlocked HTML5 audio element for Layer 2 multilingual TTS */}
         <audio ref={ttsAudioRef} playsInline className="hidden" />
         <datalist id="voice-ksa-cities">
@@ -1655,6 +1680,109 @@ export default function DriverVoicePage() {
           )}
         </section>
       </main>
+
+      {/* Permanently Pinned Floating Voice Assistant Dock */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
+        <div className="pointer-events-auto mx-auto flex max-w-3xl items-center justify-between gap-2.5 rounded-2xl border-2 border-[#162657]/20 bg-[#111C44]/95 px-3 py-2.5 text-white shadow-2xl backdrop-blur-md">
+          <button
+            type="button"
+            disabled={processingVoice}
+            onClick={handleToggleMic}
+            className={`flex min-h-[52px] shrink-0 items-center gap-2 rounded-xl px-4 text-xs font-black shadow-md transition-all active:scale-95 ${
+              recording
+                ? 'bg-red-600 text-white'
+                : processingVoice
+                  ? 'bg-amber-500 text-white'
+                  : 'bg-[#F47C20] text-white hover:bg-[#DF6A11]'
+            }`}
+            aria-label={recording ? 'Stop voice recording' : 'Tap to speak'}
+          >
+            {processingVoice ? (
+              <>
+                <Loader2 className="h-5 w-5 animate-spin" />
+                <span>Thinking...</span>
+              </>
+            ) : recording ? (
+              <>
+                <MicOff className="h-5 w-5 animate-pulse" />
+                <span>Stop ({recordingSec}s)</span>
+              </>
+            ) : (
+              <>
+                <Mic className="h-5 w-5" />
+                <span>Speak</span>
+              </>
+            )}
+          </button>
+
+          <div className="min-w-0 flex-1">
+            {recording ? (
+              <div className="flex items-center gap-2">
+                <div className="flex h-5 items-end gap-0.5">
+                  {audioLevels.map((lvl, i) => (
+                    <span
+                      key={i}
+                      className="w-1 rounded-full bg-[#F47C20] transition-all duration-100"
+                      style={{ height: `${Math.max(25, lvl)}%` }}
+                    />
+                  ))}
+                </div>
+                <span className="truncate text-xs font-extrabold text-amber-200">
+                  Listening...
+                </span>
+              </div>
+            ) : isSpeaking ? (
+              <p className="flex items-center gap-1.5 truncate text-xs font-extrabold text-emerald-300">
+                <Volume2 className="h-4 w-4 shrink-0 animate-pulse" />
+                <span className="truncate">Speaking...</span>
+              </p>
+            ) : (
+              <p className="truncate text-xs font-bold text-slate-200">
+                {assistantReply
+                  ? assistantReply
+                  : detectedLanguage
+                    ? `Ready (${detectedLanguage}) — tap Speak anytime`
+                    : 'Voice Co-Pilot pinned — tap Speak anytime'}
+              </p>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {assistantReply && (
+              <button
+                type="button"
+                onClick={() => {
+                  unlockHtmlAudio();
+                  speakAssistantReply(assistantReply, detectedLanguageCode, true);
+                }}
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25"
+                title="Replay voice reply"
+                aria-label="Replay voice reply"
+              >
+                <Volume2 className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setTtsEnabled((v) => {
+                  if (v) stopAllSpeech();
+                  return !v;
+                });
+              }}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                ttsEnabled
+                  ? 'bg-emerald-500/25 text-emerald-200 hover:bg-emerald-500/35'
+                  : 'bg-white/10 text-slate-400 hover:bg-white/20'
+              }`}
+              title={ttsEnabled ? 'Mute voice replies' : 'Unmute voice replies'}
+              aria-label="Toggle voice mute"
+            >
+              {ttsEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+      </div>
       </div>
     </LocationRequiredGate>
   );

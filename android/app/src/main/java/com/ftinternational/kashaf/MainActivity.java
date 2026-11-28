@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -24,6 +25,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Locale;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -128,6 +130,65 @@ public class MainActivity extends BridgeActivity {
             return false;
         }
 
+        private void selectPreferredMaleVoice(Locale targetLocale) {
+            if (nativeTts == null || targetLocale == null) return;
+            try {
+                Set<Voice> voices = nativeTts.getVoices();
+                if (voices == null || voices.isEmpty()) return;
+                String targetLang = targetLocale.getLanguage().toLowerCase(Locale.US);
+                String targetCountry = targetLocale.getCountry().toLowerCase(Locale.US);
+
+                Voice bestVoice = null;
+                int bestScore = -1;
+
+                for (Voice v : voices) {
+                    if (v == null || v.getLocale() == null) continue;
+                    if (v.isNetworkConnectionRequired()) continue;
+                    String vLang = v.getLocale().getLanguage().toLowerCase(Locale.US);
+                    if (!vLang.equals(targetLang)) continue;
+
+                    int score = 10;
+                    if (!targetCountry.isEmpty() && v.getLocale().getCountry().toLowerCase(Locale.US).equals(targetCountry)) {
+                        score += 10;
+                    }
+                    String nameLower = v.getName() != null ? v.getName().toLowerCase(Locale.US) : "";
+                    String featuresLower = v.getFeatures() != null ? v.getFeatures().toString().toLowerCase(Locale.US) : "";
+                    String combined = nameLower + " " + featuresLower;
+
+                    if (combined.contains("male") && !combined.contains("female")) {
+                        score += 50;
+                    } else if (
+                        nameLower.contains("-b-") ||
+                        nameLower.contains("-d-") ||
+                        nameLower.contains("urm") ||
+                        nameLower.contains("ard") ||
+                        nameLower.contains("iom") ||
+                        nameLower.contains("tpd") ||
+                        nameLower.contains("rjs") ||
+                        nameLower.contains("hie") ||
+                        nameLower.contains("pad") ||
+                        nameLower.contains("m0") ||
+                        nameLower.contains("m1")
+                    ) {
+                        score += 35;
+                    } else if (combined.contains("female") || nameLower.contains("-a-") || nameLower.contains("-c-")) {
+                        score -= 10;
+                    }
+
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestVoice = v;
+                    }
+                }
+
+                if (bestVoice != null) {
+                    nativeTts.setVoice(bestVoice);
+                }
+            } catch (Exception ignored) {
+                // Gracefully keep locale default voice if voice enumeration is unavailable
+            }
+        }
+
         @JavascriptInterface
         public void speak(String text, String langTag) {
             if (!ttsReady || nativeTts == null || text == null || text.trim().isEmpty()) {
@@ -137,21 +198,30 @@ public class MainActivity extends BridgeActivity {
                 Locale target = (langTag != null && !langTag.trim().isEmpty())
                     ? Locale.forLanguageTag(langTag.trim())
                     : Locale.getDefault();
+                Locale resolvedLocale = target;
                 int res = nativeTts.setLanguage(target);
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     String primary = (langTag != null && !langTag.trim().isEmpty())
                         ? langTag.trim().split("[-_]")[0]
                         : "";
-                    int primaryRes = !primary.isEmpty()
-                        ? nativeTts.setLanguage(Locale.forLanguageTag(primary))
+                    Locale primaryLoc = !primary.isEmpty() ? Locale.forLanguageTag(primary) : null;
+                    int primaryRes = primaryLoc != null
+                        ? nativeTts.setLanguage(primaryLoc)
                         : TextToSpeech.LANG_NOT_SUPPORTED;
-                    if (primaryRes == TextToSpeech.LANG_MISSING_DATA || primaryRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    if (primaryRes >= TextToSpeech.LANG_AVAILABLE && primaryLoc != null) {
+                        resolvedLocale = primaryLoc;
+                    } else {
                         int defRes = nativeTts.setLanguage(Locale.getDefault());
-                        if (defRes == TextToSpeech.LANG_MISSING_DATA || defRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        if (defRes >= TextToSpeech.LANG_AVAILABLE) {
+                            resolvedLocale = Locale.getDefault();
+                        } else {
                             nativeTts.setLanguage(Locale.US);
+                            resolvedLocale = Locale.US;
                         }
                     }
                 }
+                selectPreferredMaleVoice(resolvedLocale);
+                nativeTts.setPitch(0.84f);
                 nativeTts.setSpeechRate(0.98f);
                 nativeTts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "ft_kashaf_tts");
             } catch (Exception ignored) {
