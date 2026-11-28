@@ -29,7 +29,6 @@ import { useOfflineStatus } from '@/hooks/use-offline-status';
 import { useDriverGps } from '@/hooks/use-driver-gps';
 import { PinLoginScreen } from '@/components/driver/pin-login-screen';
 import { LocationRequiredGate } from '@/components/driver/location-required-gate';
-import { SignaturePad } from '@/components/driver/signature-pad';
 import {
   DEFAULT_INSPECTION_CHECKLIST,
   type Company,
@@ -112,6 +111,8 @@ export default function DriverVoicePage() {
   const [textCommand, setTextCommand] = React.useState('');
 
   const [detectedLanguage, setDetectedLanguage] = React.useState<string | null>(null);
+  const [detectedLanguageCode, setDetectedLanguageCode] = React.useState<string>('en-US');
+  const [isSpeaking, setIsSpeaking] = React.useState(false);
   const [lastTranscript, setLastTranscript] = React.useState<string | null>(null);
   const [assistantReply, setAssistantReply] = React.useState<string | null>(null);
   const [highlightedPaxIndices, setHighlightedPaxIndices] = React.useState<number[]>([]);
@@ -268,19 +269,65 @@ export default function DriverVoicePage() {
     };
   }, []);
 
+  // Warm up browser/WebView speech synthesis voices on mount
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      try {
+        window.speechSynthesis.getVoices();
+      } catch {
+        // ignore
+      }
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      try {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.onvoiceschanged = null;
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
   const speakAssistantReply = React.useCallback(
-    (text: string, langCode: string) => {
-      if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    (text: string, langCode: string, forceSpeak = false) => {
+      if (
+        (!ttsEnabled && !forceSpeak) ||
+        !text.trim() ||
+        typeof window === 'undefined' ||
+        !('speechSynthesis' in window)
+      ) {
         return;
       }
       try {
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = langCode || 'en-US';
-        utter.rate = 1.0;
+        const targetLang = langCode || 'en-US';
+        utter.lang = targetLang;
+        utter.rate = 0.98;
+        utter.volume = 1.0;
+
+        const voices = window.speechSynthesis.getVoices();
+        if (voices.length > 0) {
+          const lowerTarget = targetLang.toLowerCase();
+          const primaryPrefix = lowerTarget.split('-')[0];
+          const matchedVoice =
+            voices.find((v) => v.lang.toLowerCase() === lowerTarget) ??
+            voices.find((v) => v.lang.toLowerCase().startsWith(`${primaryPrefix}-`)) ??
+            voices.find((v) => v.lang.toLowerCase().startsWith(primaryPrefix));
+          if (matchedVoice) {
+            utter.voice = matchedVoice;
+          }
+        }
+
+        utter.onstart = () => setIsSpeaking(true);
+        utter.onend = () => setIsSpeaking(false);
+        utter.onerror = () => setIsSpeaking(false);
         window.speechSynthesis.speak(utter);
       } catch {
-        // Ignore TTS unsupported quirks on older Android WebViews
+        setIsSpeaking(false);
       }
     },
     [ttsEnabled]
@@ -289,9 +336,11 @@ export default function DriverVoicePage() {
   const applyCopilotResponse = React.useCallback(
     (res: VoiceCopilotResponse) => {
       setDetectedLanguage(res.detectedLanguage);
+      const nextLangCode = res.detectedLanguageCode || 'en-US';
+      setDetectedLanguageCode(nextLangCode);
       if (res.transcript) setLastTranscript(res.transcript);
       setAssistantReply(res.assistantReply);
-      speakAssistantReply(res.assistantReply, res.detectedLanguageCode);
+      speakAssistantReply(res.assistantReply, nextLangCode);
 
       const touchedIndices: number[] = [];
 
@@ -634,11 +683,15 @@ export default function DriverVoicePage() {
           const skipped = res.unreadableFiles?.length
             ? ` (${res.unreadableFiles.slice(0, 3).join(', ')})`
             : '';
-          setOcrStatus(
-            `Unclear scan${skipped} — nothing auto-filled to prevent wrong data. You can speak or re-upload clearly.`
-          );
+          const msg = `Unclear scan${skipped}. Please re-upload clearly or speak the passenger details.`;
+          setOcrStatus(msg);
+          setAssistantReply(msg);
+          speakAssistantReply(msg, detectedLanguageCode);
         } else {
-          setOcrStatus(`Added ${added} verified passenger(s) from scan.`);
+          const msg = `Added ${added} verified passenger${added === 1 ? '' : 's'} from your document scan.`;
+          setOcrStatus(msg);
+          setAssistantReply(msg);
+          speakAssistantReply(msg, detectedLanguageCode);
         }
       }
     } finally {
@@ -650,10 +703,6 @@ export default function DriverVoicePage() {
     setError(null);
     if (!draft.originCity.trim() || !draft.destinationCity.trim()) {
       setError('Please speak or enter both Pick-up and Drop-off locations first.');
-      return;
-    }
-    if (!draft.signatureDataUrl) {
-      setError('Please sign on the signature pad before generating the Kashaf PDF.');
       return;
     }
 
@@ -736,7 +785,7 @@ export default function DriverVoicePage() {
         },
         passengers: finalizedDraft.passengers,
         inspectionChecklist: finalizedDraft.inspectionChecklist,
-        signatureDataUrl: finalizedDraft.signatureDataUrl,
+        signatureDataUrl: null,
       });
 
       finalizedDraft.sha256Hash = generated.sha256Hash;
@@ -802,7 +851,7 @@ export default function DriverVoicePage() {
               driverId: finalizedDraft.driverId,
               sha256Hash: generated.sha256Hash,
               pdfBase64: uint8ToBase64(generated.pdfBytes),
-              signatureDataUrl: finalizedDraft.signatureDataUrl,
+              signatureDataUrl: null,
             }),
           }).catch(() => {});
         } catch {
@@ -1079,21 +1128,41 @@ export default function DriverVoicePage() {
             </button>
           </form>
 
-          {/* AI Assistant Reply & Transcript Banner */}
+          {/* AI Assistant Reply & Transcript Banner with Auto-Speak Indicator + Replay */}
           {(assistantReply || lastTranscript || ocrStatus) && (
-            <div className="mt-3 space-y-1.5 rounded-2xl border border-white/15 bg-white/10 p-3 text-xs">
+            <div className="mt-3 space-y-2 rounded-2xl border border-white/15 bg-white/10 p-3 text-xs">
               {lastTranscript && (
                 <p className="font-semibold text-slate-300">
                   <span className="font-black text-white">You:</span> {lastTranscript}
                 </p>
               )}
               {assistantReply && (
-                <p className="font-extrabold text-amber-200">
-                  <span className="font-black text-[#F47C20]">Co-Pilot:</span>{' '}
-                  {assistantReply}
-                </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <p className="min-w-0 flex-1 font-extrabold text-amber-200">
+                    <span className="font-black text-[#F47C20]">Co-Pilot:</span>{' '}
+                    {assistantReply}
+                  </p>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {isSpeaking && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
+                        <Volume2 className="h-3 w-3 animate-pulse" />
+                        Speaking...
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakAssistantReply(assistantReply, detectedLanguageCode, true)
+                      }
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-white/15 px-2.5 text-[10px] font-extrabold text-white hover:bg-white/25"
+                    >
+                      <Volume2 className="h-3 w-3" />
+                      <span>Replay</span>
+                    </button>
+                  </div>
+                </div>
               )}
-              {ocrStatus && !extractingDocs && (
+              {ocrStatus && !extractingDocs && ocrStatus !== assistantReply && (
                 <p className="font-bold text-emerald-200">{ocrStatus}</p>
               )}
             </div>
@@ -1334,16 +1403,8 @@ export default function DriverVoicePage() {
             )}
           </div>
 
-          {/* Signature Pad */}
-          <div className="border-t border-slate-200 pt-3">
-            <SignaturePad
-              value={draft.signatureDataUrl}
-              onChange={(sig) => updateDraft({ signatureDataUrl: sig })}
-            />
-          </div>
-
           {/* Generate & Share Actions */}
-          <div className="grid gap-3 pt-2 sm:grid-cols-2">
+          <div className="grid gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
             <button
               type="button"
               disabled={generatingPdf}

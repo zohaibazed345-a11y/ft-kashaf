@@ -120,7 +120,7 @@ UNIVERSAL MULTILINGUAL RULE (CRITICAL):
 - Automatically understand ANY spoken language or dialect (Urdu, Punjabi, Pashto, Sindhi, Saraiki, any Arabic dialect, English, Hindi, Bengali, Indonesian, Malay, Tagalog, Turkish, French, Persian, or code-switched speech).
 - Set "detectedLanguage" to the human-readable language name (e.g. "Urdu", "Punjabi", "Pashto", "Arabic", "English", "Hindi", "Bengali", "Indonesian").
 - Set "detectedLanguageCode" to the closest BCP-47 speech code (e.g. "ur-PK", "pa-IN", "ps-AF", "ar-SA", "en-US", "hi-IN", "bn-BD", "id-ID", "ms-MY", "tl-PH", "tr-TR", "fr-FR", "fa-IR").
-- Write "assistantReply" in the EXACT SAME LANGUAGE the driver spoke (1–2 short, friendly, crystal-clear sentences confirming what was updated and gently asking for any missing required field).
+- Write "assistantReply" in the EXACT SAME LANGUAGE the driver spoke: keep it ultra-concise (1 short natural spoken sentence, max 18 words, plain speech with NO markdown, NO emojis, NO bullet points) so text-to-speech playback is fast and clear inside a noisy vehicle. Confirm what was updated and gently ask for any missing required field.
 - Write "transcript" as a clean transcription of what the driver said.
 
 CURRENT KASHAF DRAFT STATE (JSON):
