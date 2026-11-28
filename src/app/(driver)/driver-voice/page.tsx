@@ -64,6 +64,23 @@ import {
 } from '@/lib/native/file-share-bridge';
 import type { VoiceCopilotResponse } from '@/app/api/v1/voice/copilot/route';
 
+interface FtNativeTtsBridge {
+  isAvailable?: () => boolean;
+  hasLanguage?: (langTag: string) => boolean;
+  speak?: (text: string, langTag: string) => void;
+  stop?: () => void;
+}
+
+function getNativeTtsBridge(): FtNativeTtsBridge | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { FtNativeTts?: FtNativeTtsBridge };
+  return w.FtNativeTts ?? null;
+}
+
+// Tiny valid silent WAV used to synchronously unlock HTML5 <audio> inside user gesture
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 0x8000;
@@ -136,6 +153,27 @@ export default function DriverVoicePage() {
   const analyserIntervalRef = React.useRef<number | null>(null);
   const recordingTimerRef = React.useRef<number | null>(null);
   const audioContextRef = React.useRef<AudioContext | null>(null);
+  const ttsAudioRef = React.useRef<HTMLAudioElement | null>(null);
+  const audioUnlockedRef = React.useRef(false);
+
+  const unlockHtmlAudio = React.useCallback(() => {
+    if (audioUnlockedRef.current || !ttsAudioRef.current) return;
+    try {
+      const el = ttsAudioRef.current;
+      el.src = SILENT_WAV_DATA_URI;
+      el.volume = 0.01;
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          el.pause();
+          el.volume = 1.0;
+          audioUnlockedRef.current = true;
+        }).catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const updateDraft = React.useCallback((patch: Partial<KashafWizardDraft>) => {
     setDraft((prev) => {
@@ -269,37 +307,121 @@ export default function DriverVoicePage() {
     };
   }, []);
 
-  // Warm up browser/WebView speech synthesis voices on mount
+  // Warm up speech synthesis voices & listen to native Android TTS state events
   React.useEffect(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const loadVoices = () => {
-      try {
-        window.speechSynthesis.getVoices();
-      } catch {
-        // ignore
-      }
+    if (typeof window === 'undefined') return;
+
+    const handleNativeTtsState = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ speaking?: boolean }>).detail;
+      setIsSpeaking(Boolean(detail?.speaking));
     };
-    loadVoices();
-    window.speechSynthesis.onvoiceschanged = loadVoices;
+    window.addEventListener('ft-tts-state', handleNativeTtsState);
+
+    if ('speechSynthesis' in window) {
+      const loadVoices = () => {
+        try {
+          window.speechSynthesis.getVoices();
+        } catch {
+          // ignore
+        }
+      };
+      loadVoices();
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+
     return () => {
+      window.removeEventListener('ft-tts-state', handleNativeTtsState);
       try {
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.onvoiceschanged = null;
+        getNativeTtsBridge()?.stop?.();
+        if (ttsAudioRef.current) {
+          ttsAudioRef.current.pause();
+        }
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.onvoiceschanged = null;
+        }
       } catch {
         // ignore
       }
     };
   }, []);
 
-  const speakAssistantReply = React.useCallback(
-    (text: string, langCode: string, forceSpeak = false) => {
-      if (
-        (!ttsEnabled && !forceSpeak) ||
-        !text.trim() ||
-        typeof window === 'undefined' ||
-        !('speechSynthesis' in window)
-      ) {
-        return;
+  const stopAllSpeech = React.useCallback(() => {
+    setIsSpeaking(false);
+    try {
+      getNativeTtsBridge()?.stop?.();
+    } catch {
+      // ignore
+    }
+    try {
+      if (ttsAudioRef.current) {
+        ttsAudioRef.current.pause();
+        ttsAudioRef.current.currentTime = 0;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const playServerTtsAudio = React.useCallback(
+    async (text: string, langCode: string): Promise<boolean> => {
+      const el = ttsAudioRef.current;
+      if (!el) return false;
+      return new Promise<boolean>((resolve) => {
+        const ttsUrl = `/api/v1/voice/tts?text=${encodeURIComponent(text)}&lang=${encodeURIComponent(langCode || 'en-US')}`;
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
+
+        el.onplay = () => setIsSpeaking(true);
+        el.onended = () => {
+          setIsSpeaking(false);
+          finish(true);
+        };
+        el.onerror = () => {
+          setIsSpeaking(false);
+          finish(false);
+        };
+
+        try {
+          el.pause();
+          el.src = ttsUrl;
+          el.volume = 1.0;
+          el.load();
+          const playPromise = el.play();
+          if (playPromise && typeof playPromise.then === 'function') {
+            playPromise
+              .then(() => {
+                setIsSpeaking(true);
+              })
+              .catch(() => {
+                setIsSpeaking(false);
+                finish(false);
+              });
+          }
+        } catch {
+          setIsSpeaking(false);
+          finish(false);
+        }
+      });
+    },
+    []
+  );
+
+  const speakWithBrowserSynthesis = React.useCallback(
+    (text: string, langCode: string): boolean => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return false;
       }
       try {
         window.speechSynthesis.cancel();
@@ -326,11 +448,51 @@ export default function DriverVoicePage() {
         utter.onend = () => setIsSpeaking(false);
         utter.onerror = () => setIsSpeaking(false);
         window.speechSynthesis.speak(utter);
+        return true;
       } catch {
         setIsSpeaking(false);
+        return false;
       }
     },
-    [ttsEnabled]
+    []
+  );
+
+  /**
+   * 3-Layer Resilient Voice Playback:
+   * Layer 1: Native Android TextToSpeech bridge (when device has matching language pack)
+   * Layer 2: Server MP3 TTS proxy (/api/v1/voice/tts) via unlocked HTML5 <audio> (Urdu/Punjabi/Pashto/Arabic/All)
+   * Layer 3: Native Android fallback (default/en-US) or Desktop browser speechSynthesis
+   */
+  const speakAssistantReply = React.useCallback(
+    (text: string, langCode: string, forceSpeak = false) => {
+      if ((!ttsEnabled && !forceSpeak) || !text.trim()) return;
+      stopAllSpeech();
+
+      const targetLang = langCode || 'en-US';
+      const nativeBridge = getNativeTtsBridge();
+
+      // Layer 1: Native Android TTS if available AND has the requested language pack
+      if (
+        nativeBridge?.isAvailable?.() &&
+        nativeBridge.hasLanguage?.(targetLang) &&
+        nativeBridge.speak
+      ) {
+        nativeBridge.speak(text.trim(), targetLang);
+        return;
+      }
+
+      // Layer 2: Server MP3 audio proxy for guaranteed Urdu/Punjabi/Pashto/Arabic/All-language playback
+      void playServerTtsAudio(text.trim(), targetLang).then((played) => {
+        if (played) return;
+        // Layer 3: Fallback to Native Android TTS (graceful default/en-US) or browser speechSynthesis
+        if (nativeBridge?.isAvailable?.() && nativeBridge.speak) {
+          nativeBridge.speak(text.trim(), targetLang);
+        } else {
+          speakWithBrowserSynthesis(text.trim(), targetLang);
+        }
+      });
+    },
+    [ttsEnabled, stopAllSpeech, playServerTtsAudio, speakWithBrowserSynthesis]
   );
 
   const applyCopilotResponse = React.useCallback(
@@ -619,10 +781,12 @@ export default function DriverVoicePage() {
   }, [sendToVoiceCopilot]);
 
   const handleToggleMic = () => {
+    unlockHtmlAudio();
     if (processingVoice) return;
     if (recording) {
       stopRecording();
     } else {
+      stopAllSpeech();
       void startRecording();
     }
   };
@@ -953,6 +1117,8 @@ export default function DriverVoicePage() {
       vehicleId={vehicleRecord?.id ?? null}
     >
       <div dir={dir} className="min-h-screen overflow-x-hidden bg-[#F4F6FA] pb-16 text-slate-deep">
+        {/* Persistent unlocked HTML5 audio element for Layer 2 multilingual TTS */}
+        <audio ref={ttsAudioRef} playsInline className="hidden" />
         <datalist id="voice-ksa-cities">
         {KSA_CITIES.map((city) => (
           <option key={city.code} value={city.nameEn}>
@@ -991,7 +1157,12 @@ export default function DriverVoicePage() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setTtsEnabled((v) => !v)}
+              onClick={() => {
+                setTtsEnabled((v) => {
+                  if (v) stopAllSpeech();
+                  return !v;
+                });
+              }}
               className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20"
               title={ttsEnabled ? 'Mute Voice Replies' : 'Enable Voice Replies'}
               aria-label="Toggle voice replies"
@@ -1115,6 +1286,7 @@ export default function DriverVoicePage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              unlockHtmlAudio();
               if (!textCommand.trim() || processingVoice) return;
               const cmd = textCommand.trim();
               setTextCommand('');
@@ -1161,9 +1333,10 @@ export default function DriverVoicePage() {
                     )}
                     <button
                       type="button"
-                      onClick={() =>
-                        speakAssistantReply(assistantReply, detectedLanguageCode, true)
-                      }
+                      onClick={() => {
+                        unlockHtmlAudio();
+                        speakAssistantReply(assistantReply, detectedLanguageCode, true);
+                      }}
                       className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-white/15 px-2.5 text-[10px] font-extrabold text-white hover:bg-white/25"
                     >
                       <Volume2 className="h-3 w-3" />

@@ -4,12 +4,16 @@ import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.util.Base64;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
@@ -19,6 +23,7 @@ import com.getcapacitor.BridgeWebChromeClient;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -28,13 +33,16 @@ public class MainActivity extends BridgeActivity {
     private static final String PROD_BASE_URL = "https://ft-kashaf-app.vercel.app";
 
     private PermissionRequest pendingWebAudioRequest;
+    private TextToSpeech nativeTts;
+    private volatile boolean ttsReady = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(FtLocationServicePlugin.class);
         super.onCreate(savedInstanceState);
 
-        configureWebViewAudioPermissions();
+        initNativeTts();
+        configureWebViewAudioAndTtsBridge();
 
         if ("/driver-voice".equals(BuildConfig.START_PATH)) {
             new Handler(Looper.getMainLooper()).post(() -> {
@@ -47,8 +55,129 @@ public class MainActivity extends BridgeActivity {
         handleShareIntent(getIntent());
     }
 
-    private void configureWebViewAudioPermissions() {
+    private void initNativeTts() {
+        try {
+            nativeTts = new TextToSpeech(getApplicationContext(), status -> {
+                if (status == TextToSpeech.SUCCESS && nativeTts != null) {
+                    ttsReady = true;
+                    try {
+                        AudioAttributes attrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build();
+                        nativeTts.setAudioAttributes(attrs);
+                        nativeTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                            @Override
+                            public void onStart(String utteranceId) {
+                                emitTtsStateToWeb(true);
+                            }
+
+                            @Override
+                            public void onDone(String utteranceId) {
+                                emitTtsStateToWeb(false);
+                            }
+
+                            @Override
+                            public void onError(String utteranceId) {
+                                emitTtsStateToWeb(false);
+                            }
+                        });
+                    } catch (Exception ignored) {
+                    }
+                } else {
+                    ttsReady = false;
+                }
+            });
+        } catch (Exception ignored) {
+            ttsReady = false;
+        }
+    }
+
+    private void emitTtsStateToWeb(boolean speaking) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                String js = "window.dispatchEvent(new CustomEvent('ft-tts-state', { detail: { speaking: "
+                    + (speaking ? "true" : "false") + " } }));";
+                getBridge().getWebView().evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    private class NativeTtsBridge {
+        @JavascriptInterface
+        public boolean isAvailable() {
+            return ttsReady && nativeTts != null;
+        }
+
+        @JavascriptInterface
+        public boolean hasLanguage(String langTag) {
+            if (!ttsReady || nativeTts == null || langTag == null || langTag.trim().isEmpty()) {
+                return false;
+            }
+            try {
+                Locale loc = Locale.forLanguageTag(langTag.trim());
+                int res = nativeTts.isLanguageAvailable(loc);
+                if (res >= TextToSpeech.LANG_AVAILABLE) return true;
+                String primary = langTag.trim().split("[-_]")[0];
+                if (!primary.isEmpty()) {
+                    int pRes = nativeTts.isLanguageAvailable(Locale.forLanguageTag(primary));
+                    return pRes >= TextToSpeech.LANG_AVAILABLE;
+                }
+            } catch (Exception ignored) {
+            }
+            return false;
+        }
+
+        @JavascriptInterface
+        public void speak(String text, String langTag) {
+            if (!ttsReady || nativeTts == null || text == null || text.trim().isEmpty()) {
+                return;
+            }
+            try {
+                Locale target = (langTag != null && !langTag.trim().isEmpty())
+                    ? Locale.forLanguageTag(langTag.trim())
+                    : Locale.getDefault();
+                int res = nativeTts.setLanguage(target);
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    String primary = (langTag != null && !langTag.trim().isEmpty())
+                        ? langTag.trim().split("[-_]")[0]
+                        : "";
+                    int primaryRes = !primary.isEmpty()
+                        ? nativeTts.setLanguage(Locale.forLanguageTag(primary))
+                        : TextToSpeech.LANG_NOT_SUPPORTED;
+                    if (primaryRes == TextToSpeech.LANG_MISSING_DATA || primaryRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        int defRes = nativeTts.setLanguage(Locale.getDefault());
+                        if (defRes == TextToSpeech.LANG_MISSING_DATA || defRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                            nativeTts.setLanguage(Locale.US);
+                        }
+                    }
+                }
+                nativeTts.setSpeechRate(0.98f);
+                nativeTts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "ft_kashaf_tts");
+            } catch (Exception ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public void stop() {
+            if (nativeTts != null) {
+                try {
+                    nativeTts.stop();
+                    emitTtsStateToWeb(false);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void configureWebViewAudioAndTtsBridge() {
         if (getBridge() == null || getBridge().getWebView() == null) return;
+        try {
+            getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+            getBridge().getWebView().addJavascriptInterface(new NativeTtsBridge(), "FtNativeTts");
+        } catch (Exception ignored) {
+        }
+
         getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
@@ -102,6 +231,20 @@ public class MainActivity extends BridgeActivity {
                 req.deny();
             }
         }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (nativeTts != null) {
+            try {
+                nativeTts.stop();
+                nativeTts.shutdown();
+            } catch (Exception ignored) {
+            }
+            nativeTts = null;
+            ttsReady = false;
+        }
+        super.onDestroy();
     }
 
     @Override
