@@ -935,6 +935,16 @@ export default function DriverVoicePage() {
     draft.destinationCity
   );
   const activeCheckpoint = draft.checkpointName || draft.borderCrossing || '';
+  const isCustomRoute = Boolean(
+    (draft.originCity.trim() &&
+      !KSA_CITIES.some(
+        (c) => c.nameEn.toLowerCase() === draft.originCity.trim().toLowerCase()
+      )) ||
+      (draft.destinationCity.trim() &&
+        !KSA_CITIES.some(
+          (c) => c.nameEn.toLowerCase() === draft.destinationCity.trim().toLowerCase()
+        ))
+  );
   const passedSafetyCount = Object.values(draft.inspectionChecklist).filter(Boolean).length;
 
   return (
@@ -1181,10 +1191,17 @@ export default function DriverVoicePage() {
         {/* Live Auto-Updating Kashaf Preview Card */}
         <section className="space-y-4 rounded-3xl border-2 border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-            <h2 className="flex items-center gap-2 text-base font-extrabold text-[#162657]">
-              <FileText className="h-5 w-5 text-saudi-green" />
-              <span>Live Kashaf Preview</span>
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="flex items-center gap-2 text-base font-extrabold text-[#162657]">
+                <FileText className="h-5 w-5 text-saudi-green" />
+                <span>Live Kashaf Preview</span>
+              </h2>
+              {isCustomRoute && (
+                <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[10px] font-extrabold text-[#162657]">
+                  Custom Route
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={() =>
@@ -1224,7 +1241,7 @@ export default function DriverVoicePage() {
                     borderCrossing: primaryCp,
                   });
                 }}
-                placeholder="e.g. Jeddah Airport (KAIA)"
+                placeholder="Any city, hotel, district, or custom pickup"
                 className="mt-1 min-h-[46px] w-full rounded-xl border-2 border-slate-200 bg-[#F8FAFC] px-3 text-sm font-bold text-[#162657] focus:border-saudi-green focus:bg-white focus:outline-none"
               />
             </div>
@@ -1248,7 +1265,7 @@ export default function DriverVoicePage() {
                     borderCrossing: primaryCp,
                   });
                 }}
-                placeholder="e.g. Makkah Hotels"
+                placeholder="Any city, hotel, district, or custom drop-off"
                 className="mt-1 min-h-[46px] w-full rounded-xl border-2 border-slate-200 bg-[#F8FAFC] px-3 text-sm font-bold text-[#162657] focus:border-saudi-green focus:bg-white focus:outline-none"
               />
             </div>
@@ -1258,7 +1275,11 @@ export default function DriverVoicePage() {
           <div className="rounded-2xl border border-saudi-green/30 bg-saudi-green-light/30 p-3">
             <p className="flex items-center gap-1.5 text-xs font-extrabold text-saudi-green-dark">
               <ShieldCheck className="h-4 w-4 shrink-0" />
-              <span>Saudi Checkpoint / Miqat (Auto-Resolved)</span>
+              <span>
+                {routeCheckpoints.length > 0
+                  ? 'Saudi Checkpoint / Miqat (Auto-Resolved)'
+                  : 'Checkpoint / Miqat (Optional — Custom Route Accepted)'}
+              </span>
             </p>
             {routeCheckpoints.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">

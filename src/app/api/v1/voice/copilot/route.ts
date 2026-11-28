@@ -130,8 +130,8 @@ ${textCommand ? `Driver typed/fallback command: "${textCommand}"` : 'Listen care
 
 STRUCTURED ACTION RULES:
 1. "tripUpdates": Only include fields the driver explicitly mentioned or corrected:
-   - originCity, destinationCity (use standard clean names like "Jeddah Airport (KAIA)", "Makkah Hotels", "Madinah Hotels", "Madinah Airport", "Jeddah City", "Riyadh City & Hotels", "Taif City", "Yanbu", "Dammam", "Abha", "Tabuk", or the exact KSA place mentioned)
-   - customerName, umrahGroupName, tripDate (YYYY-MM-DD), tripTime (HH:MM 24h), notes, borderCrossing
+   - originCity, destinationCity: ALWAYS accept ANY custom, local, or unlisted location name the driver speaks (any city, town, village, district, hotel, mosque, terminal, highway stop, landmark, or custom place in any language). NEVER force, replace, or snap a spoken custom place into a predefined hub list. Only strip filler prepositions like "from", "to", "se", "tak", "من", "إلى" while preserving the driver's exact spoken place name intact.
+   - customerName, umrahGroupName, tripDate (YYYY-MM-DD), tripTime (HH:MM 24h), notes, borderCrossing (optional — only set if the driver explicitly mentions a checkpoint/miqat/border)
 2. "passengerOperations": Array of edits to the passenger list:
    - { "action": "add", "data": { "fullName", "passportNo", "nationality", "visaType" } }
    - { "action": "update", "index": 0-based index OR "matchName": "name", "data": { ...only changed fields... } }
@@ -288,6 +288,14 @@ async function callGeminiVoiceCopilot(params: {
   return { error: lastError, status: lastStatus };
 }
 
+function cleanSpokenLocationName(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(?:from|to|at|in|near|via|se|tak|sy|من|إلى|الى|عند)\s+/i, '')
+    .replace(/\s+(?:se|tak|sy)$/i, '')
+    .trim();
+}
+
 export async function POST(request: Request) {
   try {
     assertRole(getSessionFromRequest(request), ['ADMIN', 'DRIVER']);
@@ -385,6 +393,12 @@ export async function POST(request: Request) {
     };
     strField('originCity');
     strField('destinationCity');
+    if (tripUpdates.originCity) {
+      tripUpdates.originCity = cleanSpokenLocationName(tripUpdates.originCity) || tripUpdates.originCity;
+    }
+    if (tripUpdates.destinationCity) {
+      tripUpdates.destinationCity = cleanSpokenLocationName(tripUpdates.destinationCity) || tripUpdates.destinationCity;
+    }
     strField('customerName');
     strField('umrahGroupName');
     strField('tripDate');
@@ -392,7 +406,7 @@ export async function POST(request: Request) {
     strField('notes');
     strField('borderCrossing');
 
-    // Auto-resolve authentic Saudi checkpoints whenever route is present or changed
+    // Best-effort Saudi checkpoint auto-resolution (never blocks or rejects custom/unlisted locations)
     const effectiveOrigin = tripUpdates.originCity ?? draft.originCity ?? '';
     const effectiveDest = tripUpdates.destinationCity ?? draft.destinationCity ?? '';
     const resolvedCheckpoints =
@@ -402,10 +416,11 @@ export async function POST(request: Request) {
 
     if (
       (tripUpdates.originCity || tripUpdates.destinationCity) &&
-      !tripUpdates.borderCrossing &&
-      resolvedCheckpoints.length > 0
+      !tripUpdates.borderCrossing
     ) {
-      tripUpdates.borderCrossing = resolvedCheckpoints[0].nameEn;
+      if (resolvedCheckpoints.length > 0) {
+        tripUpdates.borderCrossing = resolvedCheckpoints[0].nameEn;
+      }
     }
 
     const rawOps = Array.isArray(raw.passengerOperations)
