@@ -8,12 +8,16 @@ import {
   driverSessions,
   manifests,
   manifestPassengers,
+  vehicles,
   auditLogs,
   DEFAULT_INSPECTION_CHECKLIST,
 } from '@/db';
 import { getSessionFromRequest } from '@/lib/auth/session';
 import { AuthError, assertRole, canAccessDriverResource } from '@/lib/auth/rbac';
-import { mirrorManifestToAppsScript } from '@/lib/sync/apps-script-webhook';
+import {
+  mirrorManifestToAppsScript,
+  sanitizeOperatingCardNumber,
+} from '@/lib/sync/apps-script-webhook';
 
 const syncItemSchema = z.object({
   id: z.number().int().positive(),
@@ -311,6 +315,18 @@ export async function POST(request: Request) {
 
           const checklist = mf.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST;
 
+          const [vehicleRow] = await db
+            .select({ operatingCardNumber: vehicles.operatingCardNumber })
+            .from(vehicles)
+            .where(eq(vehicles.id, mf.vehicleId))
+            .limit(1);
+
+          const resolvedOperatingCard = sanitizeOperatingCardNumber(
+            mf.operatingCardNumber,
+            vehicleRow?.operatingCardNumber ?? null,
+            mf.driverCardNumber
+          );
+
           await db
             .insert(manifests)
             .values({
@@ -335,7 +351,7 @@ export async function POST(request: Request) {
               tripDate: mf.tripDate ?? null,
               tripTime: mf.tripTime ?? null,
               customerName: mf.customerName ?? mf.umrahGroupName ?? null,
-              operatingCardNumber: mf.operatingCardNumber ?? null,
+              operatingCardNumber: resolvedOperatingCard,
               driverCardNumber: mf.driverCardNumber ?? null,
               notes: mf.notes ?? null,
               manifestRequest: mf.manifestRequest ?? 'REQUESTED',
@@ -380,7 +396,7 @@ export async function POST(request: Request) {
                 tripDate: mf.tripDate ?? null,
                 tripTime: mf.tripTime ?? null,
                 customerName: mf.customerName ?? mf.umrahGroupName ?? null,
-                operatingCardNumber: mf.operatingCardNumber ?? null,
+                operatingCardNumber: resolvedOperatingCard,
                 driverCardNumber: mf.driverCardNumber ?? null,
                 notes: mf.notes ?? null,
                 manifestRequest: mf.manifestRequest ?? 'REQUESTED',
@@ -434,7 +450,7 @@ export async function POST(request: Request) {
             destinationCity: mf.destinationCity,
             driverId: mf.driverId,
             vehicleId: mf.vehicleId,
-            operatingCardNumber: mf.operatingCardNumber,
+            operatingCardNumber: resolvedOperatingCard,
             driverCardNumber: mf.driverCardNumber,
             notes: mf.notes,
             manifestRequest: mf.manifestRequest ?? 'REQUESTED',

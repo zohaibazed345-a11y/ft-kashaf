@@ -1,8 +1,5 @@
 import type { InspectionChecklist } from '@/db/schema';
 
-export const DEFAULT_APPS_SCRIPT_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbwzuM7oJS8BYBRdCqqVetwJG6lm-kb58cyuzjC2u5WmhwkH4LFLUfH6EzLEor7Z7QfW/exec';
-
 export interface AppsScriptPassengerPayload {
   fullName: string;
   passportNo: string;
@@ -33,9 +30,40 @@ export interface AppsScriptMirrorPayload {
   passengers?: AppsScriptPassengerPayload[];
 }
 
+const IQAMA_OR_NATIONAL_ID_RE = /^[12]\d{9}$/;
+
 /**
- * Optional non-blocking mirror to the FT International Services Google Sheet Apps Script webhook.
- * Never throws or blocks manifest generation/sync if the webhook is slow or unreachable.
+ * Ensures `operatingCardNumber` strictly reflects the vehicle's official TGA Operation Card
+ * (e.g. `35-00065881`..`35-00065886`) and never falls back to a 10-digit driver Iqama/ID.
+ */
+export function sanitizeOperatingCardNumber(
+  candidate: string | null | undefined,
+  vehicleOperatingCard?: string | null,
+  driverCardOrIqama?: string | null
+): string | null {
+  const cleanVehicleCard = vehicleOperatingCard?.trim() || null;
+  if (cleanVehicleCard && !IQAMA_OR_NATIONAL_ID_RE.test(cleanVehicleCard)) {
+    return cleanVehicleCard;
+  }
+
+  const cleanCandidate = candidate?.trim() || null;
+  if (!cleanCandidate) return null;
+
+  const cleanDriverId = driverCardOrIqama?.trim() || null;
+  if (cleanDriverId && cleanCandidate === cleanDriverId) {
+    return null;
+  }
+  if (IQAMA_OR_NATIONAL_ID_RE.test(cleanCandidate)) {
+    return null;
+  }
+
+  return cleanCandidate;
+}
+
+/**
+ * Optional non-blocking mirror to a configured Google Sheet Apps Script webhook.
+ * Fires ONLY when `process.env.APPS_SCRIPT_WEBHOOK_URL` is explicitly configured
+ * and `process.env.APPS_SCRIPT_SYNC_ENABLED !== 'false'`.
  */
 export async function mirrorManifestToAppsScript(
   payload: AppsScriptMirrorPayload
@@ -44,11 +72,16 @@ export async function mirrorManifestToAppsScript(
     return;
   }
 
-  const webhookUrl =
-    process.env.APPS_SCRIPT_WEBHOOK_URL?.trim() ||
-    DEFAULT_APPS_SCRIPT_WEBHOOK_URL;
+  const webhookUrl = process.env.APPS_SCRIPT_WEBHOOK_URL?.trim();
+  if (!webhookUrl) {
+    return;
+  }
 
-  if (!webhookUrl) return;
+  const safeOperatingCard = sanitizeOperatingCardNumber(
+    payload.operatingCardNumber,
+    null,
+    payload.driverCardNumber
+  );
 
   try {
     await fetch(webhookUrl, {
@@ -59,6 +92,7 @@ export async function mirrorManifestToAppsScript(
         source: 'ft-kashaf-app',
         timestamp: new Date().toISOString(),
         ...payload,
+        operatingCardNumber: safeOperatingCard,
       }),
       signal:
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal

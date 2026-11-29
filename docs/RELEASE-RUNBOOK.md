@@ -1,6 +1,6 @@
 # FT International Services — Kashaf Platform Release Runbook
 
-This runbook covers production deployment of the **Unified Cloud Core (GitHub + Vercel)** and generation of the **Signed Native Android APK (`FT Kashaf`)** via Capacitor.
+This runbook covers production deployment of the **Unified Cloud Core (GitHub + Vercel)** and generation of the **Dual Signed Native Android APKs (`FT Kashaf` + `FT Kashaf Voice`)** via Capacitor. See [TECHNICAL_ARCHITECTURE.md](./TECHNICAL_ARCHITECTURE.md) for the full system architecture and official 6-vehicle TGA fleet registry.
 
 ---
 
@@ -10,20 +10,18 @@ Configure the following environment variables in **Vercel Project Settings → E
 
 | Variable | Description |
 | :--- | :--- |
-| `POSTGRES_URL` | Vercel Postgres pooled connection string (`sslmode=require`) |
+| `POSTGRES_URL` | Neon / Vercel Postgres pooled connection string (`sslmode=require`) |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob storage read/write token for Kashaf PDFs & signatures |
-| `JWT_SECRET` | High-entropy 256-bit secret for HMAC-SHA256 session & 7-day offline tokens |
-| `NEXT_PUBLIC_APP_URL` | Public production base URL (e.g. `https://kashaf.ftinternational.sa`) |
+| `JWT_SECRET` | High-entropy 256-bit secret for HMAC-SHA256 session tokens |
+| `NEXT_PUBLIC_APP_URL` | Public production base URL (`https://ft-kashaf-app.vercel.app`) |
+| `GEMINI_API_KEY` / `GEMINI_API_KEY_2` | Gemini (`gemini-3.5-flash-lite`) OCR & Voice Co-Pilot keys (alternate-day rotation + key-first failover) |
+| `APPS_SCRIPT_WEBHOOK_URL` *(optional)* | Explicit Google Apps Script webhook URL; mirroring is disabled when unset or `APPS_SCRIPT_SYNC_ENABLED=false` |
 
-### Optional One-Time Operator Bootstrap (Zero Demo Data Policy)
-The platform ships with **zero demo data**. To bootstrap your initial production company and `ADMIN` account once after pushing the schema, set these variables locally and run `npm run db:seed`:
+### Operator & 6-Vehicle TGA Fleet Seed
+`npm run db:seed` idempotently upserts **FT International Services** (`شركة اف تي انترناشونال سيرفيسز`, CR `7054629014`, TGA License `35/00009764`, City `Nufi / نفي`, `2026-11-05` → `2029-11-05`), the `ADMIN` account, and all **6 official Hyundai STARIA vehicles** (`35-00065881`–`35-00065886`, `2026-11-05` → `2027-11-07`).
 
 ```bash
-BOOTSTRAP_COMPANY_NAME_AR="شركة إف تي للخدمات الدولية"
-BOOTSTRAP_COMPANY_NAME_EN="FT International Services"
-BOOTSTRAP_CR_NUMBER="1010XXXXXX"
-BOOTSTRAP_TGA_LICENSE="TGA-FRT-YYYY-XXXXX"
-BOOTSTRAP_ADMIN_EMAIL="admin@yourdomain.sa"
+BOOTSTRAP_ADMIN_EMAIL="admin@ftinternational.sa"
 BOOTSTRAP_ADMIN_PASSWORD="StrongOperatorPassword!"
 BOOTSTRAP_ADMIN_MOBILE="+9665XXXXXXXX"
 ```
@@ -32,59 +30,48 @@ BOOTSTRAP_ADMIN_MOBILE="+9665XXXXXXXX"
 
 ## 2. Database Push & Vercel Cloud Deployment
 
-1. Push the repository to GitHub and import into Vercel.
-2. Link Vercel Postgres and Vercel Blob stores to the project.
-3. Push the Drizzle ORM schema to Vercel Postgres:
+1. Push schema updates to Neon / Vercel Postgres:
    ```bash
    npx drizzle-kit push
    ```
-4. (First-time setup only) Bootstrap the initial company and `ADMIN` operator:
+2. Run seed/upsert when provisioning or refreshing fleet defaults:
    ```bash
    npm run db:seed
    ```
-5. Verify pre-deploy checks locally:
+3. Verify pre-deploy checks locally:
    ```bash
-   npm run verify:release
-   npx tsc --noEmit
+   npm run type-check
    npm run build
    ```
-6. Deploy to Vercel (`main` branch auto-deploy or `vercel --prod`).
+4. Push to `origin main` (Vercel auto-deploys `main`).
 
 ---
 
-## 3. Signed Native Android APK Build (Capacitor)
+## 3. Dual Signed Native Android APK Builds (Capacitor)
 
-Prerequisites: **JDK 17+**, **Android Studio**, and **Android SDK Platform Tools** (`zipalign`, `apksigner`).
+Prerequisites: **JDK 17** and **Android SDK Platform Tools**. Signing credentials live locally in `android/keystore.properties` (git-ignored).
 
-1. Initialize the native Android wrapper (first time only):
+1. Sync Capacitor Android assets & plugins:
    ```bash
-   npx cap add android
-   ```
-2. Export static web assets and copy into Android:
-   ```bash
-   npm run build:apk
    npx cap sync android
    ```
-3. Configure Android permissions in `android/app/src/main/AndroidManifest.xml` for `@capacitor/geolocation`, `@capacitor/camera`, `@capacitor/filesystem`, and `@capacitor/network`.
-4. Build the release APK via Gradle (or Android Studio → **Build → Generate Signed Bundle / APK**):
-   ```bash
+2. Build both signed release product flavors:
+   ```powershell
    cd android
-   ./gradlew assembleRelease
+   .\gradlew.bat assembleStandardRelease assembleVoiceRelease
    ```
-5. Align and sign the APK with your production keystore:
-   ```bash
-   zipalign -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk FT-Kashaf-aligned.apk
-   apksigner sign --ks ft-kashaf-release.jks --out FT-Kashaf-signed.apk FT-Kashaf-aligned.apk
-   apksigner verify --verbose FT-Kashaf-signed.apk
-   ```
+3. Output APKs:
+   - **Standard Driver App (`com.ftinternational.kashaf` / `/driver`):**
+     `android\app\build\outputs\apk\standard\release\app-standard-release.apk` → `ft-kashaf-release.apk`
+   - **Voice Co-Pilot App (`com.ftinternational.kashaf.voice` / `/driver-voice`):**
+     `android\app\build\outputs\apk\voice\release\app-voice-release.apk` → `ft-kashaf-voice-release.apk`
 
 ---
 
 ## 4. Post-Launch Operational Verification Checklist
 
-- [ ] **Authentication & RBAC (`/login`)**: Sign in as `ADMIN` and `DRIVER`; verify `DRIVER` is restricted from `/dashboard`, `/fleet`, `/drivers`, `/live-map`, `/manifests`, `/settings`.
-- [ ] **7-Day Offline Persistence**: Sign in as `DRIVER`, enable Airplane Mode, reload `/driver`, and verify session remains active.
-- [ ] **Driver 4-Step Wizard (`/driver`)**: Complete Steps 1–4 offline, draw signature, capture GPS, generate A4 Kashaf PDF, save locally (`FT_Kashaf_Manifests/`), and verify outbox badge increments.
-- [ ] **Two-Way Sync & Checkpoint Verification**: Reconnect network, confirm auto-sync pushes to `/api/v1/sync/push`, archive PDF to Vercel Blob, and scan/visit `/api/v1/verify/<sha256Hash>` to confirm `verified: true`.
-- [ ] **Live Fleet Map (`/live-map`)**: Confirm free OpenStreetMap tiles load, driver markers appear with `MOVING` / `IDLE` / `OFFLINE` colors, and 12-second polling updates live.
-- [ ] **Admin Governance**: Verify `/fleet` dual-language plate CRUD, `/drivers` 30-day compliance watchdog & driver login provisioning, `/manifests` CSV export & SHA-256 verification, and `/settings` company Sajil/TGA updates.
+- [ ] **Authentication & RBAC (`/login`)**: Verify `ADMIN` access to `/dashboard`, `/fleet`, `/drivers`, `/live-map`, `/manifests`, `/routes`, `/settings` and `DRIVER` session approval flow.
+- [ ] **Official 6-Vehicle TGA Registry**: Verify `/fleet`, `/driver`, `/driver-voice`, and generated 4-page PDFs show `35/00009764` (`Nufi`) and exact Operation Cards `35-00065881`–`35-00065886`.
+- [ ] **Standard Driver App (`/driver`)**: Create a Kashaf with 16-point safety inspection, signature, GPS stamp, and verify 4-page PDF + `/api/v1/verify/<sha256Hash>`.
+- [ ] **Voice Co-Pilot App (`/driver-voice`)**: Test multilingual voice input → English-only Male TTS playback (`FtNativeTts` + `/api/v1/voice/tts`), custom origin/destination acceptance, 1-tap customer selection, and signature-free **Digitally Verified** 4-page PDF.
+- [ ] **Live Fleet Map (`/live-map`)**: Confirm smooth marker updates, independent per-driver trails, and stale `MOVING` → `IDLE` → `OFFLINE` transitions.

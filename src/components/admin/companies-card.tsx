@@ -188,7 +188,7 @@ export function CompaniesCard({
             required
             value={tgaLicenseNumber}
             onChange={(e) => setTgaLicenseNumber(e.target.value)}
-            placeholder="TGA License No. (e.g. 35/00009662)"
+            placeholder="TGA License No. (e.g. 35/00009764)"
             className="min-h-[46px] rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold text-[#162657]"
           />
           <input

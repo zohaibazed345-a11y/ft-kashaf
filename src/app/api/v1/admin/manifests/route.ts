@@ -15,6 +15,7 @@ import {
   UMRAH_STANDARD_CORRIDORS,
   generateKashafManifestNumber,
 } from '@/lib/compliance/ksa-corridors';
+import { sanitizeOperatingCardNumber } from '@/lib/sync/apps-script-webhook';
 
 const dispatchTripSchema = z.object({
   driverId: z.string().uuid(),
@@ -328,16 +329,16 @@ export async function POST(request: Request) {
         : matchedCorridor?.borderCrossing ?? null;
     const resolvedTripType =
       data.tripType || matchedCorridor?.tripType || 'AIRPORT_PICKUP';
-    const resolvedOperatingCard =
-      data.operatingCardNumber ??
-      vehicleRec?.operatingCardNumber ??
-      driverRec?.operatingCardNumber ??
-      null;
     const resolvedDriverCard =
       data.driverCardNumber ??
       driverRec?.driverCardNumber ??
       driverRec?.identityNumber ??
       null;
+    const resolvedOperatingCard = sanitizeOperatingCardNumber(
+      data.operatingCardNumber ?? driverRec?.operatingCardNumber ?? null,
+      vehicleRec?.operatingCardNumber ?? null,
+      resolvedDriverCard
+    );
 
     const [created] = await db
       .insert(manifests)
