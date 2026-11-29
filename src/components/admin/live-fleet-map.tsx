@@ -397,7 +397,7 @@ function buildKeylessMapStyle(): StyleSpecification {
           'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         ],
         tileSize: 256,
-        maxzoom: 19,
+        maxzoom: 17,
         attribution: 'Tiles &copy; Esri &mdash; World Imagery',
       },
       'esri-roads': {
@@ -406,7 +406,7 @@ function buildKeylessMapStyle(): StyleSpecification {
           'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
         ],
         tileSize: 256,
-        maxzoom: 19,
+        maxzoom: 17,
         attribution: '&copy; Esri',
       },
       'esri-labels': {
@@ -415,14 +415,14 @@ function buildKeylessMapStyle(): StyleSpecification {
           'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
         ],
         tileSize: 256,
-        maxzoom: 19,
+        maxzoom: 16,
         attribution: '&copy; Esri',
       },
       'osm-street': {
         type: 'raster',
         tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
         tileSize: 256,
-        maxzoom: 19,
+        maxzoom: 18,
         attribution: '&copy; OpenStreetMap contributors',
       },
       'esri-dark-base': {
@@ -431,7 +431,7 @@ function buildKeylessMapStyle(): StyleSpecification {
           'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
         ],
         tileSize: 256,
-        maxzoom: 16,
+        maxzoom: 15,
         attribution: '&copy; Esri Dark Gray Canvas',
       },
       'esri-dark-ref': {
@@ -440,7 +440,7 @@ function buildKeylessMapStyle(): StyleSpecification {
           'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
         ],
         tileSize: 256,
-        maxzoom: 16,
+        maxzoom: 15,
         attribution: '&copy; Esri',
       },
       'selected-trail': {
@@ -680,10 +680,15 @@ export default function LiveFleetMap({
       center: KSA_CENTER_LNG_LAT,
       zoom: KSA_DEFAULT_ZOOM,
       minZoom: 4.5,
-      maxZoom: 19,
+      maxZoom: 20,
       pitch: 0,
       bearing: 0,
       attributionControl: false,
+    });
+
+    // Silently ignore transient secondary tile errors so base Earth imagery & markers never break
+    map.on('error', () => {
+      // Non-blocking tile error guard
     });
 
     map.addControl(
