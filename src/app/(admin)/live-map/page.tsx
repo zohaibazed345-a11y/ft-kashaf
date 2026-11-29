@@ -33,7 +33,7 @@ type StatusFilter =
 
 const SIGNAL_DELAYED_THRESHOLD_MS = 25_000;
 const STALE_OFFLINE_THRESHOLD_MS = 120_000;
-const LIVE_MAP_POLL_INTERVAL_MS = 8_000;
+const LIVE_MAP_POLL_INTERVAL_MS = 4_000;
 const OVERSPEED_KMH = 135;
 
 export default function AdminLiveMapPage() {
@@ -49,8 +49,13 @@ export default function AdminLiveMapPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [serverOffsetMs, setServerOffsetMs] = React.useState(0);
   const [tickNowMs, setTickNowMs] = React.useState(() => Date.now());
+  const abortControllerRef = React.useRef<AbortController | null>(null);
 
   const fetchFleet = React.useCallback(async () => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setLoading(true);
     setError(null);
     try {
@@ -62,6 +67,7 @@ export default function AdminLiveMapPage() {
       const res = await fetch('/api/v1/admin/live-fleet', {
         headers,
         cache: 'no-store',
+        signal: controller.signal,
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -71,6 +77,7 @@ export default function AdminLiveMapPage() {
         fleet: LiveFleetUnit[];
         serverTime?: string;
       };
+      if (controller.signal.aborted) return;
       if (json.serverTime) {
         const parsedServer = Date.parse(json.serverTime);
         if (!Number.isNaN(parsedServer)) {
@@ -79,16 +86,24 @@ export default function AdminLiveMapPage() {
       }
       setFleet(json.fleet ?? []);
     } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       setError(
         err instanceof Error ? err.message : 'Failed to load live fleet map'
       );
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, []);
 
   React.useEffect(() => {
     void fetchFleet();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [fetchFleet]);
 
   React.useEffect(() => {
@@ -186,10 +201,10 @@ export default function AdminLiveMapPage() {
           : 'Live Fleet Command Map (60fps Earth View)',
     subtitle:
       locale === 'ar-SA'
-        ? 'تتبع تنبؤي فائق السلاسة كل ٨ ثوانٍ مع عرض القمر الصناعي ونقاط التفتيش السعودية'
+        ? 'تتبع تنبؤي فائق السلاسة كل ٤ ثوانٍ مع عرض القمر الصناعي ونقاط التفتيش السعودية'
         : locale === 'ur-PK'
-          ? 'ہر 8 سیکنڈ میں 60fps لائیو اپ ڈیٹ، سیٹلائٹ ویو اور سعودی چیک پوسٹس'
-          : '60fps dead-reckoning telemetry every 8s • Satellite Earth View • KSA Checkpoints',
+          ? 'ہر 4 سیکنڈ میں 60fps لائیو اپ ڈیٹ، سیٹلائٹ ویو اور سعودی چیک پوسٹس'
+          : '60fps dead-reckoning telemetry every 4s • Satellite Earth View • KSA Checkpoints',
     pause:
       locale === 'ar-SA'
         ? 'إيقاف التحديث'
@@ -316,7 +331,7 @@ export default function AdminLiveMapPage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-700 sm:inline-flex">
                 <Radio className="h-3.5 w-3.5" />
-                {polling ? '8s LIVE' : 'PAUSED'}
+                {polling ? '4s LIVE' : 'PAUSED'}
               </span>
 
               <Button

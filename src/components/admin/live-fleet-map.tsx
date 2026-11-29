@@ -33,24 +33,76 @@ import type { LiveFleetUnit } from '@/app/api/v1/admin/live-fleet/route';
 const KSA_CENTER: [number, number] = [23.8859, 45.0792];
 const KSA_DEFAULT_ZOOM = 6;
 const OVERSPEED_KMH = 135;
-const MAX_DEAD_RECKON_SEC = 14;
+const MAX_EXTRAPOLATION_SEC = 12;
 const TRAJECTORY_PREDICTION_SEC = 30;
 const EARTH_RADIUS_M = 6_371_000;
+const TELEPORT_SNAP_METERS = 5_000;
+const MAX_WAYPOINT_QUEUE = 25;
 
 export type MapStyleMode = 'hybrid' | 'satellite' | 'street' | 'dark';
 
-interface KinematicState {
-  renderLat: number;
-  renderLng: number;
-  renderHeading: number;
-  anchorLat: number;
-  anchorLng: number;
-  anchorTimeMs: number;
+interface QueuedWaypoint {
+  lat: number;
+  lng: number;
+  heading: number | null;
+  speedMps: number;
+  recordedAtMs: number;
+}
+
+interface VehicleKinematicState {
+  currentLat: number;
+  currentLng: number;
+  currentHeading: number;
+  targetLat: number;
+  targetLng: number;
   targetHeading: number;
-  speedKmh: number;
+  velocityMps: number;
+  waypointsQueue: QueuedWaypoint[];
+  lastQueuedRecordedAtMs: number;
+  lastPingTs: number;
   isMoving: boolean;
   isOverspeed: boolean;
-  color: string;
+  ringColor: string;
+  // Cached child DOM references — created ONCE per marker, never recreated via setIcon()
+  rotatorEl: HTMLElement | null;
+  ringEl: HTMLElement | null;
+  pillEl: HTMLElement | null;
+  dotEl: HTMLElement | null;
+  plateEl: HTMLElement | null;
+  speedEl: HTMLElement | null;
+}
+
+function haversineMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return EARTH_RADIUS_M * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function bearingBetweenDeg(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const deltaLambda = toRad(lng2 - lng1);
+  const y = Math.sin(deltaLambda) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(deltaLambda);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
 function projectPoint(
@@ -90,7 +142,11 @@ function headingToCardinal(deg: number | null): string {
   return `${Math.round(deg)}° ${dirs[idx]}`;
 }
 
-function formatPingAge(sinceIso: string | null, serverNowMs: number, locale: string): string {
+function formatPingAge(
+  sinceIso: string | null,
+  serverNowMs: number,
+  locale: string
+): string {
   if (!sinceIso) {
     if (locale === 'ar-SA') return 'لا توجد إشارة';
     if (locale === 'ur-PK') return 'کوئی سگنل نہیں';
@@ -182,6 +238,20 @@ function resolveStatusVisual(unit: LiveFleetUnit): {
   };
 }
 
+function buildRingShadow(
+  ringColor: string,
+  pulse: boolean,
+  selected: boolean
+): string {
+  if (pulse) {
+    return '0 0 0 6px rgba(239,68,68,0.45), 0 4px 14px rgba(15,23,42,0.6)';
+  }
+  if (selected) {
+    return '0 0 0 4px rgba(244,124,32,0.65), 0 4px 14px rgba(15,23,42,0.6)';
+  }
+  return `0 0 0 3px ${ringColor}55, 0 4px 12px rgba(15,23,42,0.5)`;
+}
+
 function buildStariaMarkerHtml(
   unit: LiveFleetUnit,
   headingDeg: number,
@@ -193,11 +263,7 @@ function buildStariaMarkerHtml(
     unit.lastSpeedKmh !== null && Number.isFinite(unit.lastSpeedKmh)
       ? Math.round(unit.lastSpeedKmh)
       : 0;
-  const ringShadow = vis.pulse
-    ? `0 0 0 6px rgba(239,68,68,0.45), 0 4px 14px rgba(15,23,42,0.6)`
-    : selected
-      ? `0 0 0 4px rgba(244,124,32,0.55), 0 4px 14px rgba(15,23,42,0.6)`
-      : `0 0 0 3px ${vis.ringColor}55, 0 4px 12px rgba(15,23,42,0.5)`;
+  const ringShadow = buildRingShadow(vis.ringColor, vis.pulse, selected);
   const pulseClass = vis.pulse ? 'ft-overspeed-ring' : '';
   const bodyFill =
     unit.vehicle?.vehicleColor?.toLowerCase().includes('grey') ||
@@ -207,32 +273,25 @@ function buildStariaMarkerHtml(
 
   return `
     <div style="position:relative;display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
-      <div class="${pulseClass}" style="width:44px;height:44px;border-radius:9999px;background:rgba(15,23,42,0.82);border:2.5px solid ${vis.ringColor};box-shadow:${ringShadow};display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);">
+      <div class="ft-staria-ring ${pulseClass}" style="width:44px;height:44px;border-radius:9999px;background:rgba(15,23,42,0.82);border:2.5px solid ${vis.ringColor};box-shadow:${ringShadow};display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);">
         <div class="ft-staria-rotator" style="width:24px;height:36px;transform:rotate(${headingDeg}deg);will-change:transform;display:flex;align-items:center;justify-content:center;">
           <svg viewBox="0 0 32 52" width="22" height="34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <!-- Hyundai STARIA Top-Down Body -->
             <rect x="4" y="3" width="24" height="46" rx="8" fill="${bodyFill}" stroke="#FFFFFF" stroke-width="1.8"/>
-            <!-- Iconic STARIA Full-Width Front LED Light Bar -->
             <rect x="7" y="4.5" width="18" height="2.2" rx="1" fill="#FDE047"/>
-            <!-- Panoramic Windshield -->
             <path d="M7.5 11.5 Q16 8.5 24.5 11.5 L23 18.5 Q16 16.8 9 18.5 Z" fill="#38BDF8" fill-opacity="0.88"/>
-            <!-- Roof & Subtle Center Spine -->
             <rect x="9" y="20.5" width="14" height="19" rx="3" fill="#0F172A" fill-opacity="0.32"/>
-            <!-- Side Mirrors -->
             <rect x="1.5" y="13.5" width="2.8" height="5" rx="1" fill="#E2E8F0"/>
             <rect x="27.7" y="13.5" width="2.8" height="5" rx="1" fill="#E2E8F0"/>
-            <!-- Rear Window -->
             <rect x="8.5" y="41.5" width="15" height="4" rx="1.5" fill="#38BDF8" fill-opacity="0.6"/>
-            <!-- Parametric Pixel Taillights -->
             <rect x="6" y="46.5" width="4.5" height="2" rx="0.8" fill="#EF4444"/>
             <rect x="21.5" y="46.5" width="4.5" height="2" rx="0.8" fill="#EF4444"/>
           </svg>
         </div>
       </div>
-      <div style="margin-top:3px;display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:9999px;background:rgba(15,23,42,0.92);border:1.2px solid ${vis.ringColor};color:#FFFFFF;font-family:system-ui,-apple-system,sans-serif;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);direction:ltr;">
-        <span style="width:6px;height:6px;border-radius:9999px;background:${vis.dotColor};display:inline-block;"></span>
-        <span>${plate}</span>
-        <span style="color:#CBD5E1;font-weight:700;">${speedNum} km/h</span>
+      <div class="ft-staria-pill" style="margin-top:3px;display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:9999px;background:rgba(15,23,42,0.92);border:1.2px solid ${vis.ringColor};color:#FFFFFF;font-family:system-ui,-apple-system,sans-serif;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);direction:ltr;">
+        <span class="ft-staria-dot" style="width:6px;height:6px;border-radius:9999px;background:${vis.dotColor};display:inline-block;"></span>
+        <span class="ft-staria-plate">${plate}</span>
+        <span class="ft-staria-speed" style="color:#CBD5E1;font-weight:700;">${speedNum} km/h</span>
       </div>
     </div>
   `;
@@ -249,6 +308,53 @@ function createStariaDivIcon(
     iconSize: [110, 68],
     iconAnchor: [55, 22],
   });
+}
+
+function cacheMarkerDomRefs(marker: L.Marker, kin: VehicleKinematicState): void {
+  const el = marker.getElement();
+  if (!el) return;
+  kin.rotatorEl = el.querySelector<HTMLElement>('.ft-staria-rotator');
+  kin.ringEl = el.querySelector<HTMLElement>('.ft-staria-ring');
+  kin.pillEl = el.querySelector<HTMLElement>('.ft-staria-pill');
+  kin.dotEl = el.querySelector<HTMLElement>('.ft-staria-dot');
+  kin.plateEl = el.querySelector<HTMLElement>('.ft-staria-plate');
+  kin.speedEl = el.querySelector<HTMLElement>('.ft-staria-speed');
+}
+
+function updateMarkerDomInPlace(
+  marker: L.Marker,
+  kin: VehicleKinematicState,
+  unit: LiveFleetUnit,
+  selected: boolean
+): void {
+  if (!kin.rotatorEl || !kin.ringEl || !kin.speedEl) {
+    cacheMarkerDomRefs(marker, kin);
+  }
+  const vis = resolveStatusVisual(unit);
+  const plate = unit.vehicle?.plateNumberEn || 'STARIA';
+  const speedNum =
+    unit.lastSpeedKmh !== null && Number.isFinite(unit.lastSpeedKmh)
+      ? Math.round(unit.lastSpeedKmh)
+      : 0;
+
+  if (kin.plateEl && kin.plateEl.textContent !== plate) {
+    kin.plateEl.textContent = plate;
+  }
+  const speedText = `${speedNum} km/h`;
+  if (kin.speedEl && kin.speedEl.textContent !== speedText) {
+    kin.speedEl.textContent = speedText;
+  }
+  if (kin.dotEl) {
+    kin.dotEl.style.background = vis.dotColor;
+  }
+  if (kin.pillEl) {
+    kin.pillEl.style.borderColor = vis.ringColor;
+  }
+  if (kin.ringEl) {
+    kin.ringEl.style.borderColor = vis.ringColor;
+    kin.ringEl.style.boxShadow = buildRingShadow(vis.ringColor, vis.pulse, selected);
+    kin.ringEl.classList.toggle('ft-overspeed-ring', vis.pulse);
+  }
 }
 
 function createPoiIcon(kind: KsaPoiKind): L.DivIcon {
@@ -311,14 +417,20 @@ export default function LiveFleetMap({
   const poiLayerRef = React.useRef<L.LayerGroup | null>(null);
   const markersByDriverRef = React.useRef<Map<string, L.Marker>>(new Map());
   const trajectoryByDriverRef = React.useRef<Map<string, L.Polyline>>(new Map());
-  const kinematicsRef = React.useRef<Map<string, KinematicState>>(new Map());
+  const kinematicsRef = React.useRef<Map<string, VehicleKinematicState>>(new Map());
   const trailLayerRef = React.useRef<L.Polyline | null>(null);
   const followLockedRef = React.useRef(false);
   const selectedDriverIdRef = React.useRef<string | null>(selectedDriverId);
+  const onSelectDriverRef = React.useRef(onSelectDriver);
+  const fleetByIdRef = React.useRef<Map<string, LiveFleetUnit>>(new Map());
 
   const [mapStyle, setMapStyle] = React.useState<MapStyleMode>('hybrid');
   const [showKsaPois, setShowKsaPois] = React.useState(false);
   const [followLocked, setFollowLocked] = React.useState(false);
+
+  React.useEffect(() => {
+    onSelectDriverRef.current = onSelectDriver;
+  }, [onSelectDriver]);
 
   React.useEffect(() => {
     selectedDriverIdRef.current = selectedDriverId;
@@ -349,7 +461,7 @@ export default function LiveFleetMap({
     markersLayerRef.current = L.layerGroup().addTo(map);
     poiLayerRef.current = L.layerGroup();
 
-    // Release camera lock if admin manually drags the map
+    // Release camera lock cleanly if admin manually drags the map
     map.on('dragstart', () => {
       if (followLockedRef.current) {
         followLockedRef.current = false;
@@ -497,7 +609,7 @@ export default function LiveFleetMap({
     }
   }, []);
 
-  // 4. Reconcile incoming fleet telemetry into kinematic targets + markers (no abrupt jumping)
+  // 4. Ingest incoming telemetry into persistent waypoint queues — NEVER recreate L.DivIcon!
   React.useEffect(() => {
     const layer = markersLayerRef.current;
     const map = mapRef.current;
@@ -506,10 +618,14 @@ export default function LiveFleetMap({
     const markersByDriver = markersByDriverRef.current;
     const trajectoryByDriver = trajectoryByDriverRef.current;
     const kinematics = kinematicsRef.current;
+    const fleetById = fleetByIdRef.current;
+    fleetById.clear();
+
     const activeIds = new Set<string>();
     const nowClientMs = performance.now();
 
     for (const unit of fleet) {
+      fleetById.set(unit.driverId, unit);
       if (!hasValidCoords(unit)) continue;
       activeIds.add(unit.driverId);
 
@@ -518,69 +634,179 @@ export default function LiveFleetMap({
         unit.lastSpeedKmh !== null && Number.isFinite(unit.lastSpeedKmh)
           ? Math.max(0, unit.lastSpeedKmh)
           : 0;
+      const velocityMps = speedKmh / 3.6;
       const isMoving =
         unit.trackingStatus === 'MOVING' &&
         unit.telemetryStatus === 'ONLINE' &&
         speedKmh > 3;
       const overspeed = isUnitOverspeed(unit);
-      const targetHeading =
+      const latestRecordedAtMs = unit.lastLocationAt
+        ? Date.parse(unit.lastLocationAt)
+        : unit.lastSeenAt
+          ? Date.parse(unit.lastSeenAt)
+          : Date.now();
+      const safeLatestTs = Number.isNaN(latestRecordedAtMs)
+        ? Date.now()
+        : latestRecordedAtMs;
+
+      const initialHeading =
         unit.lastHeading !== null && Number.isFinite(unit.lastHeading)
           ? unit.lastHeading
           : kinematics.get(unit.driverId)?.targetHeading ?? 0;
 
-      const prevKin = kinematics.get(unit.driverId);
-      if (prevKin) {
-        prevKin.anchorLat = unit.lastLat;
-        prevKin.anchorLng = unit.lastLng;
-        prevKin.anchorTimeMs = nowClientMs;
-        prevKin.targetHeading = targetHeading;
-        prevKin.speedKmh = speedKmh;
-        prevKin.isMoving = isMoving;
-        prevKin.isOverspeed = overspeed;
-        prevKin.color = vis.ringColor;
-      } else {
-        kinematics.set(unit.driverId, {
-          renderLat: unit.lastLat,
-          renderLng: unit.lastLng,
-          renderHeading: targetHeading,
-          anchorLat: unit.lastLat,
-          anchorLng: unit.lastLng,
-          anchorTimeMs: nowClientMs,
-          targetHeading,
-          speedKmh,
+      let kin = kinematics.get(unit.driverId);
+
+      if (!kin) {
+        // First time seeing this vehicle — initialize smoothly at latest position
+        kin = {
+          currentLat: unit.lastLat,
+          currentLng: unit.lastLng,
+          currentHeading: initialHeading,
+          targetLat: unit.lastLat,
+          targetLng: unit.lastLng,
+          targetHeading: initialHeading,
+          velocityMps,
+          waypointsQueue: [],
+          lastQueuedRecordedAtMs: safeLatestTs,
+          lastPingTs: nowClientMs,
           isMoving,
           isOverspeed: overspeed,
-          color: vis.ringColor,
-        });
+          ringColor: vis.ringColor,
+          rotatorEl: null,
+          ringEl: null,
+          pillEl: null,
+          dotEl: null,
+          plateEl: null,
+          speedEl: null,
+        };
+        kinematics.set(unit.driverId, kin);
+      } else {
+        // Existing vehicle — append only NEW chronological trail points + latest ping to waypointsQueue
+        const distFromCurrent = haversineMeters(
+          kin.currentLat,
+          kin.currentLng,
+          unit.lastLat,
+          unit.lastLng
+        );
+
+        if (distFromCurrent > TELEPORT_SNAP_METERS) {
+          // Huge jump (e.g., returned online in another city): snap cleanly without flying across map
+          kin.currentLat = unit.lastLat;
+          kin.currentLng = unit.lastLng;
+          kin.targetLat = unit.lastLat;
+          kin.targetLng = unit.lastLng;
+          kin.currentHeading = initialHeading;
+          kin.targetHeading = initialHeading;
+          kin.waypointsQueue = [];
+          kin.lastQueuedRecordedAtMs = safeLatestTs;
+          kin.lastPingTs = nowClientMs;
+        } else {
+          // Enqueue any newer trail breadcrumbs so exact road curves replay seamlessly
+          let pushedAny = false;
+          for (const pt of unit.recentTrail) {
+            if (!Number.isFinite(pt.latitude) || !Number.isFinite(pt.longitude)) {
+              continue;
+            }
+            const ptTs = Date.parse(pt.recordedAt);
+            if (!Number.isNaN(ptTs) && ptTs > kin.lastQueuedRecordedAtMs) {
+              const prevRef =
+                kin.waypointsQueue.length > 0
+                  ? kin.waypointsQueue[kin.waypointsQueue.length - 1]
+                  : { lat: kin.currentLat, lng: kin.currentLng };
+              const segDist = haversineMeters(
+                prevRef.lat,
+                prevRef.lng,
+                pt.latitude,
+                pt.longitude
+              );
+              if (segDist >= 2) {
+                kin.waypointsQueue.push({
+                  lat: pt.latitude,
+                  lng: pt.longitude,
+                  heading: pt.heading,
+                  speedMps:
+                    pt.speedKmh !== null && Number.isFinite(pt.speedKmh)
+                      ? Math.max(0, pt.speedKmh / 3.6)
+                      : velocityMps,
+                  recordedAtMs: ptTs,
+                });
+                pushedAny = true;
+              }
+              kin.lastQueuedRecordedAtMs = ptTs;
+            }
+          }
+
+          // Ensure latest ping itself is queued if distinct from last queued point
+          const lastQueued =
+            kin.waypointsQueue.length > 0
+              ? kin.waypointsQueue[kin.waypointsQueue.length - 1]
+              : { lat: kin.targetLat, lng: kin.targetLng };
+          const tailDist = haversineMeters(
+            lastQueued.lat,
+            lastQueued.lng,
+            unit.lastLat,
+            unit.lastLng
+          );
+          if (tailDist >= 2 && (safeLatestTs >= kin.lastQueuedRecordedAtMs || !pushedAny)) {
+            kin.waypointsQueue.push({
+              lat: unit.lastLat,
+              lng: unit.lastLng,
+              heading: unit.lastHeading,
+              speedMps: velocityMps,
+              recordedAtMs: safeLatestTs,
+            });
+            kin.lastQueuedRecordedAtMs = Math.max(
+              kin.lastQueuedRecordedAtMs,
+              safeLatestTs
+            );
+            pushedAny = true;
+          }
+
+          if (kin.waypointsQueue.length > MAX_WAYPOINT_QUEUE) {
+            kin.waypointsQueue.splice(0, kin.waypointsQueue.length - MAX_WAYPOINT_QUEUE);
+          }
+
+          if (pushedAny) {
+            kin.lastPingTs = nowClientMs;
+          }
+          kin.targetLat = unit.lastLat;
+          kin.targetLng = unit.lastLng;
+          if (unit.lastHeading !== null && Number.isFinite(unit.lastHeading)) {
+            kin.targetHeading = unit.lastHeading;
+          }
+        }
+
+        kin.velocityMps = velocityMps;
+        kin.isMoving = isMoving;
+        kin.isOverspeed = overspeed;
+        kin.ringColor = vis.ringColor;
       }
 
-      const kin = kinematics.get(unit.driverId)!;
       const isSelected = selectedDriverId === unit.driverId;
       const existing = markersByDriver.get(unit.driverId);
 
       if (existing) {
-        existing.setIcon(createStariaDivIcon(unit, kin.renderHeading, isSelected));
+        // NEVER call setIcon() — mutate cached child DOM nodes in place!
+        updateMarkerDomInPlace(existing, kin, unit, isSelected);
         existing.setZIndexOffset(isSelected ? 1000 : overspeed ? 500 : 100);
-        existing.off('click');
-        existing.on('click', () => {
-          onSelectDriver(unit.driverId);
-          drawTrailForUnit(unit);
-        });
       } else {
-        const marker = L.marker([kin.renderLat, kin.renderLng], {
-          icon: createStariaDivIcon(unit, kin.renderHeading, isSelected),
+        // Create L.Marker & L.DivIcon ONCE per driverId
+        const marker = L.marker([kin.currentLat, kin.currentLng], {
+          icon: createStariaDivIcon(unit, kin.currentHeading, isSelected),
           zIndexOffset: isSelected ? 1000 : overspeed ? 500 : 100,
         });
         marker.on('click', () => {
-          onSelectDriver(unit.driverId);
-          drawTrailForUnit(unit);
+          onSelectDriverRef.current(unit.driverId);
+          const latestUnit = fleetByIdRef.current.get(unit.driverId) ?? unit;
+          drawTrailForUnit(latestUnit);
         });
         marker.addTo(layer);
+        cacheMarkerDomRefs(marker, kin);
         markersByDriver.set(unit.driverId, marker);
       }
     }
 
-    // Cleanup removed drivers
+    // Remove markers for drivers no longer in filtered fleet or without coords
     for (const [driverId, marker] of Array.from(markersByDriver.entries())) {
       if (!activeIds.has(driverId)) {
         layer.removeLayer(marker);
@@ -598,15 +824,15 @@ export default function LiveFleetMap({
       ? fleet.find((u) => u.driverId === selectedDriverId) ?? null
       : null;
     drawTrailForUnit(selectedUnit);
-  }, [fleet, selectedDriverId, onSelectDriver, drawTrailForUnit]);
+  }, [fleet, selectedDriverId, drawTrailForUnit]);
 
-  // 5. 60fps requestAnimationFrame Dead-Reckoning, Heading Rotation & Predicted 30s Trajectory Loop
+  // 5. Single Continuous 60fps requestAnimationFrame Waypoint + Velocity Extrapolation Loop
   React.useEffect(() => {
     let rafId = 0;
     let lastFrameMs = performance.now();
 
     const tick = (nowMs: number) => {
-      const dtSec = Math.min(0.1, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+      const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
       lastFrameMs = nowMs;
 
       const map = mapRef.current;
@@ -615,60 +841,118 @@ export default function LiveFleetMap({
       const kinematics = kinematicsRef.current;
 
       if (map) {
-        const alphaPos = 1 - Math.exp(-dtSec * 4.5);
-        const alphaRot = 1 - Math.exp(-dtSec * 6.0);
+        const rotAlpha = 1 - Math.exp(-dt * 7.5);
 
         for (const [driverId, kin] of Array.from(kinematics.entries())) {
           const marker = markersByDriver.get(driverId);
           if (!marker) continue;
 
-          // Predict expected position along velocity vector between GPS pings
-          let targetLat = kin.anchorLat;
-          let targetLng = kin.anchorLng;
-          if (kin.isMoving && kin.speedKmh > 3) {
-            const elapsedSec = Math.min(
-              MAX_DEAD_RECKON_SEC,
-              Math.max(0, (nowMs - kin.anchorTimeMs) / 1000)
-            );
-            const distM = (kin.speedKmh / 3.6) * elapsedSec;
-            [targetLat, targetLng] = projectPoint(
-              kin.anchorLat,
-              kin.anchorLng,
-              kin.targetHeading,
-              distM
-            );
-          }
+          if (kin.waypointsQueue.length > 0) {
+            // Mode A: Glide continuously along queued waypoints at actual velocity (+ gentle catch-up boost)
+            const backlogBoost =
+              1 + Math.min(1.6, (kin.waypointsQueue.length - 1) * 0.25);
+            let remainingStepM =
+              Math.max(kin.velocityMps, kin.waypointsQueue[0].speedMps, 4.0) *
+              backlogBoost *
+              dt;
 
-          // Smooth exponential interpolation (reconciles smoothly with new pings without snapping)
-          kin.renderLat += (targetLat - kin.renderLat) * alphaPos;
-          kin.renderLng += (targetLng - kin.renderLng) * alphaPos;
-          const angleDiff = shortestAngleDelta(kin.renderHeading, kin.targetHeading);
-          kin.renderHeading = (kin.renderHeading + angleDiff * alphaRot + 360) % 360;
+            while (kin.waypointsQueue.length > 0 && remainingStepM > 0) {
+              const wp = kin.waypointsQueue[0];
+              const distM = haversineMeters(
+                kin.currentLat,
+                kin.currentLng,
+                wp.lat,
+                wp.lng
+              );
 
-          marker.setLatLng([kin.renderLat, kin.renderLng]);
+              if (distM > 2.5) {
+                kin.targetHeading = bearingBetweenDeg(
+                  kin.currentLat,
+                  kin.currentLng,
+                  wp.lat,
+                  wp.lng
+                );
+              } else if (wp.heading !== null && Number.isFinite(wp.heading)) {
+                kin.targetHeading = wp.heading;
+              }
 
-          // Direct GPU transform rotation on the STARIA SVG element (zero icon rebuilds at 60fps)
-          const el = marker.getElement();
-          if (el) {
-            const rotator = el.querySelector<HTMLElement>('.ft-staria-rotator');
-            if (rotator) {
-              rotator.style.transform = `rotate(${kin.renderHeading.toFixed(1)}deg)`;
+              if (remainingStepM >= distM) {
+                kin.currentLat = wp.lat;
+                kin.currentLng = wp.lng;
+                remainingStepM -= distM;
+                kin.waypointsQueue.shift();
+              } else {
+                const segBearing =
+                  distM > 0.5
+                    ? bearingBetweenDeg(kin.currentLat, kin.currentLng, wp.lat, wp.lng)
+                    : kin.currentHeading;
+                const [nextLat, nextLng] = projectPoint(
+                  kin.currentLat,
+                  kin.currentLng,
+                  segBearing,
+                  remainingStepM
+                );
+                kin.currentLat = nextLat;
+                kin.currentLng = nextLng;
+                remainingStepM = 0;
+              }
+            }
+          } else if (kin.isMoving && kin.velocityMps > 0.83) {
+            // Mode B: Caught up to latest ping — seamlessly extrapolate forward along currentHeading
+            // for up to 12 seconds so the vehicle NEVER freezes between GPS updates!
+            const elapsedSec = (nowMs - kin.lastPingTs) / 1000;
+            if (elapsedSec >= 0 && elapsedSec <= MAX_EXTRAPOLATION_SEC) {
+              // Gentle ease-down only in final 2 seconds (10s..12s) if signal hasn't arrived yet
+              const taper =
+                elapsedSec > MAX_EXTRAPOLATION_SEC - 2
+                  ? Math.max(0, (MAX_EXTRAPOLATION_SEC - elapsedSec) / 2)
+                  : 1;
+              const stepM = kin.velocityMps * taper * dt;
+              if (stepM > 0.01) {
+                const [extLat, extLng] = projectPoint(
+                  kin.currentLat,
+                  kin.currentLng,
+                  kin.currentHeading,
+                  stepM
+                );
+                kin.currentLat = extLat;
+                kin.currentLng = extLng;
+              }
             }
           }
 
+          // Shortest-angle smooth heading interpolation (no 360-degree flips)
+          const angleDelta = shortestAngleDelta(
+            kin.currentHeading,
+            kin.targetHeading
+          );
+          kin.currentHeading =
+            (kin.currentHeading + angleDelta * rotAlpha + 360) % 360;
+
+          // Direct marker coordinate update (zero React re-renders, zero setIcon)
+          marker.setLatLng([kin.currentLat, kin.currentLng]);
+
+          // Direct GPU transform rotation on cached rotator DOM node
+          if (!kin.rotatorEl) {
+            cacheMarkerDomRefs(marker, kin);
+          }
+          if (kin.rotatorEl) {
+            kin.rotatorEl.style.transform = `rotate(${kin.currentHeading.toFixed(1)}deg)`;
+          }
+
           // Update subtle 30-second Predicted Trajectory Vector for moving vehicles
-          if (kin.isMoving && kin.speedKmh > 3) {
-            const predDistM = (kin.speedKmh / 3.6) * TRAJECTORY_PREDICTION_SEC;
+          if (kin.isMoving && kin.velocityMps > 0.83) {
+            const predDistM = kin.velocityMps * TRAJECTORY_PREDICTION_SEC;
             const [predLat, predLng] = projectPoint(
-              kin.renderLat,
-              kin.renderLng,
-              kin.renderHeading,
+              kin.currentLat,
+              kin.currentLng,
+              kin.currentHeading,
               predDistM
             );
             const existingTraj = trajectoryByDriver.get(driverId);
             if (existingTraj) {
               existingTraj.setLatLngs([
-                [kin.renderLat, kin.renderLng],
+                [kin.currentLat, kin.currentLng],
                 [predLat, predLng],
               ]);
               existingTraj.setStyle({
@@ -677,7 +961,7 @@ export default function LiveFleetMap({
             } else {
               const traj = L.polyline(
                 [
-                  [kin.renderLat, kin.renderLng],
+                  [kin.currentLat, kin.currentLng],
                   [predLat, predLng],
                 ],
                 {
@@ -697,9 +981,14 @@ export default function LiveFleetMap({
             }
           }
 
-          // Smooth camera lock when Follow Vehicle mode is active
-          if (followLockedRef.current && selectedDriverIdRef.current === driverId) {
-            map.panTo([kin.renderLat, kin.renderLng], { animate: false });
+          // Google Maps-style continuous 60fps camera follow (animate: false prevents pan cancellation)
+          if (
+            followLockedRef.current &&
+            selectedDriverIdRef.current === driverId
+          ) {
+            map.setView([kin.currentLat, kin.currentLng], map.getZoom(), {
+              animate: false,
+            });
           }
         }
       }
@@ -718,7 +1007,10 @@ export default function LiveFleetMap({
     setFollowLocked(false);
     const coords: [number, number][] = fleet
       .filter(hasValidCoords)
-      .map((u) => [u.lastLat, u.lastLng]);
+      .map((u) => {
+        const kin = kinematicsRef.current.get(u.driverId);
+        return [kin?.currentLat ?? u.lastLat, kin?.currentLng ?? u.lastLng];
+      });
     if (coords.length === 0) {
       map.flyTo(KSA_CENTER, KSA_DEFAULT_ZOOM, { duration: 0.7 });
       return;
@@ -743,8 +1035,8 @@ export default function LiveFleetMap({
       drawTrailForUnit(unit);
       if (mapRef.current && hasValidCoords(unit)) {
         const kin = kinematicsRef.current.get(unit.driverId);
-        const lat = kin?.renderLat ?? unit.lastLat;
-        const lng = kin?.renderLng ?? unit.lastLng;
+        const lat = kin?.currentLat ?? unit.lastLat;
+        const lng = kin?.currentLng ?? unit.lastLng;
         mapRef.current.flyTo([lat, lng], Math.max(mapRef.current.getZoom(), 14), {
           duration: 0.75,
         });
@@ -754,7 +1046,10 @@ export default function LiveFleetMap({
   );
 
   const selectedUnit = React.useMemo(
-    () => (selectedDriverId ? fleet.find((u) => u.driverId === selectedDriverId) ?? null : null),
+    () =>
+      selectedDriverId
+        ? fleet.find((u) => u.driverId === selectedDriverId) ?? null
+        : null,
     [fleet, selectedDriverId]
   );
 
@@ -814,30 +1109,30 @@ export default function LiveFleetMap({
         <div className="relative min-w-0 overflow-hidden rounded-3xl border-2 border-slate-200 bg-slate-950 shadow-lg lg:col-span-3">
           <div ref={mapContainerRef} className="h-[560px] w-full sm:h-[620px]" />
 
-          {/* Floating Top-Left Map Style Switcher & KSA Overlay Controls */}
+          {/* Floating Top Map Style Switcher & KSA Overlay Controls */}
           <div className="pointer-events-none absolute inset-x-3 top-3 z-[450] flex flex-wrap items-center justify-between gap-2">
-            {/* Map Style Switcher */}
             <div className="pointer-events-auto inline-flex flex-wrap items-center gap-1 rounded-2xl border border-white/20 bg-slate-900/80 p-1 shadow-xl backdrop-blur-md">
               <span className="hidden items-center gap-1 px-2 text-[11px] font-extrabold text-slate-300 sm:inline-flex">
                 <Layers className="h-3.5 w-3.5 text-[#F47C20]" />
               </span>
-              {(['hybrid', 'satellite', 'street', 'dark'] as MapStyleMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setMapStyle(mode)}
-                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold transition-all ${
-                    mapStyle === mode
-                      ? 'bg-[#F47C20] text-white shadow'
-                      : 'text-slate-200 hover:bg-white/10'
-                  }`}
-                >
-                  {mapStyleLabels[mode]}
-                </button>
-              ))}
+              {(['hybrid', 'satellite', 'street', 'dark'] as MapStyleMode[]).map(
+                (mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setMapStyle(mode)}
+                    className={`rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold transition-all ${
+                      mapStyle === mode
+                        ? 'bg-[#F47C20] text-white shadow'
+                        : 'text-slate-200 hover:bg-white/10'
+                    }`}
+                  >
+                    {mapStyleLabels[mode]}
+                  </button>
+                )
+              )}
             </div>
 
-            {/* KSA Checkpoints Overlay + Zoom Shortcuts */}
             <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -890,7 +1185,7 @@ export default function LiveFleetMap({
             </div>
           </div>
 
-          {/* Glassmorphic Vehicle Telemetry HUD Card (when a vehicle is selected) */}
+          {/* Glassmorphic Vehicle Telemetry HUD Card */}
           {selectedUnit && (
             <div className="pointer-events-auto absolute bottom-3 start-3 z-[460] w-[calc(100%-24px)] max-w-md rounded-2xl border border-white/20 bg-slate-950/88 p-4 text-white shadow-2xl backdrop-blur-xl">
               {(() => {
@@ -910,7 +1205,6 @@ export default function LiveFleetMap({
                   : null;
                 return (
                   <div className="space-y-3">
-                    {/* HUD Header */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -950,7 +1244,6 @@ export default function LiveFleetMap({
                       </button>
                     </div>
 
-                    {/* Telemetry Grid */}
                     <div className="grid grid-cols-3 gap-2 rounded-xl bg-white/5 p-2.5 text-xs">
                       <div>
                         <div className="flex items-center gap-1 text-[10px] font-bold text-slate-400">
@@ -1003,7 +1296,6 @@ export default function LiveFleetMap({
                       </div>
                     </div>
 
-                    {/* Official TGA Operation Card + Nearest Checkpoint */}
                     <div className="space-y-1.5 text-xs">
                       <div className="flex items-center justify-between gap-2 rounded-xl bg-white/5 px-2.5 py-1.5">
                         <span className="inline-flex items-center gap-1.5 font-bold text-slate-300">
@@ -1044,7 +1336,6 @@ export default function LiveFleetMap({
                       )}
                     </div>
 
-                    {/* HUD Action Row: Follow Lock, WhatsApp, Call, 1-Tap Kashaf PDF */}
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
@@ -1053,13 +1344,13 @@ export default function LiveFleetMap({
                           setFollowLocked(next);
                           if (next && mapRef.current && hasValidCoords(selectedUnit)) {
                             const kin = kinematicsRef.current.get(selectedUnit.driverId);
-                            mapRef.current.flyTo(
+                            mapRef.current.setView(
                               [
-                                kin?.renderLat ?? selectedUnit.lastLat,
-                                kin?.renderLng ?? selectedUnit.lastLng,
+                                kin?.currentLat ?? selectedUnit.lastLat,
+                                kin?.currentLng ?? selectedUnit.lastLng,
                               ],
                               Math.max(mapRef.current.getZoom(), 15),
-                              { duration: 0.6 }
+                              { animate: false }
                             );
                           }
                         }}
@@ -1143,7 +1434,7 @@ export default function LiveFleetMap({
             <div className="pointer-events-none absolute inset-x-4 bottom-4 z-[440] rounded-2xl border border-white/20 bg-slate-900/90 px-4 py-3 text-center text-sm font-bold text-slate-100 shadow-xl backdrop-blur">
               {isRtl
                 ? 'لا توجد إحداثيات GPS حية بعد. ستظهر المركبات تلقائياً فور إرسال السائقين لإشارات التتبع.'
-                : 'No live GPS pings recorded yet. Vehicles will appear smoothly at 60fps as telemetry arrives.'}
+                : 'No live GPS pings recorded yet. Vehicles will glide continuously at 60fps as telemetry arrives.'}
             </div>
           )}
         </div>

@@ -51,7 +51,7 @@ export interface LiveFleetUnit {
 const SIGNAL_DELAYED_THRESHOLD_MS = 25 * 1000;
 const STALE_MOVING_THRESHOLD_MS = 45 * 1000;
 const STALE_OFFLINE_THRESHOLD_MS = 2 * 60 * 1000;
-const TRAIL_POINTS_PER_DRIVER = 12;
+const TRAIL_POINTS_PER_DRIVER = 20;
 
 function computeBearingDeg(
   lat1: number,
