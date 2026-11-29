@@ -34,10 +34,31 @@ const KSA_CENTER: [number, number] = [23.8859, 45.0792];
 const KSA_DEFAULT_ZOOM = 6;
 const OVERSPEED_KMH = 135;
 const MAX_EXTRAPOLATION_SEC = 12;
+const STALE_PING_AGE_SEC = 45;
+const STALE_WAYPOINT_MAX_AGE_MS = 6_000;
 const TRAJECTORY_PREDICTION_SEC = 30;
 const EARTH_RADIUS_M = 6_371_000;
 const TELEPORT_SNAP_METERS = 5_000;
 const MAX_WAYPOINT_QUEUE = 25;
+// 1x1 transparent GIF for resilient keyless tile fallback (no broken tile icons)
+const TRANSPARENT_TILE_DATA_URI =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+function isValidGpsCoord(
+  lat: number | null | undefined,
+  lng: number | null | undefined
+): boolean {
+  if (typeof lat !== 'number' || typeof lng !== 'number') return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  // Reject (0, 0) Null Island corrupt GPS fixes
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return false;
+  return true;
+}
+
+function isValidHeading(heading: number | null | undefined): heading is number {
+  return typeof heading === 'number' && Number.isFinite(heading) && heading >= 0;
+}
 
 export type MapStyleMode = 'hybrid' | 'satellite' | 'street' | 'dark';
 
@@ -60,6 +81,7 @@ interface VehicleKinematicState {
   waypointsQueue: QueuedWaypoint[];
   lastQueuedRecordedAtMs: number;
   lastPingTs: number;
+  lastPingAgeSeconds: number | null;
   isMoving: boolean;
   isOverspeed: boolean;
   ringColor: string;
@@ -136,7 +158,7 @@ function shortestAngleDelta(fromDeg: number, toDeg: number): number {
 }
 
 function headingToCardinal(deg: number | null): string {
-  if (deg === null || !Number.isFinite(deg)) return '—';
+  if (!isValidHeading(deg)) return '—';
   const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
   return `${Math.round(deg)}° ${dirs[idx]}`;
@@ -377,12 +399,7 @@ function hasValidCoords(unit: LiveFleetUnit): unit is LiveFleetUnit & {
   lastLat: number;
   lastLng: number;
 } {
-  return (
-    unit.lastLat !== null &&
-    unit.lastLng !== null &&
-    Number.isFinite(unit.lastLat) &&
-    Number.isFinite(unit.lastLng)
-  );
+  return isValidGpsCoord(unit.lastLat, unit.lastLng);
 }
 
 function formatWhatsAppUrl(mobile: string): string {
@@ -471,11 +488,20 @@ export default function LiveFleetMap({
 
     mapRef.current = map;
 
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      resizeObserver.observe(mapContainerRef.current);
+    }
+
     const markersByDriver = markersByDriverRef.current;
     const trajectoryByDriver = trajectoryByDriverRef.current;
     const kinematics = kinematicsRef.current;
 
     return () => {
+      resizeObserver?.disconnect();
       markersByDriver.clear();
       trajectoryByDriver.clear();
       kinematics.clear();
@@ -509,6 +535,7 @@ export default function LiveFleetMap({
         {
           attribution: 'Tiles &copy; Esri &mdash; World Imagery',
           maxZoom: 19,
+          errorTileUrl: TRANSPARENT_TILE_DATA_URI,
         }
       ).addTo(map);
 
@@ -520,6 +547,7 @@ export default function LiveFleetMap({
             subdomains: 'abcd',
             maxZoom: 19,
             opacity: 0.92,
+            errorTileUrl: TRANSPARENT_TILE_DATA_URI,
           }
         ).addTo(map);
       }
@@ -530,6 +558,7 @@ export default function LiveFleetMap({
           attribution: '&copy; OpenStreetMap &copy; CARTO',
           subdomains: 'abcd',
           maxZoom: 19,
+          errorTileUrl: TRANSPARENT_TILE_DATA_URI,
         }
       ).addTo(map);
     } else {
@@ -538,6 +567,7 @@ export default function LiveFleetMap({
         {
           attribution: '&copy; OpenStreetMap contributors',
           maxZoom: 19,
+          errorTileUrl: TRANSPARENT_TILE_DATA_URI,
         }
       ).addTo(map);
     }
@@ -590,8 +620,8 @@ export default function LiveFleetMap({
     }
 
     if (!unit) return;
-    const validTrail = unit.recentTrail.filter(
-      (pt) => Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude)
+    const validTrail = unit.recentTrail.filter((pt) =>
+      isValidGpsCoord(pt.latitude, pt.longitude)
     );
 
     if (validTrail.length >= 2) {
@@ -635,9 +665,17 @@ export default function LiveFleetMap({
           ? Math.max(0, unit.lastSpeedKmh)
           : 0;
       const velocityMps = speedKmh / 3.6;
+      const pingAgeSec =
+        typeof unit.lastPingAgeSeconds === 'number' &&
+        Number.isFinite(unit.lastPingAgeSeconds)
+          ? unit.lastPingAgeSeconds
+          : null;
+      const isStalePing = pingAgeSec !== null && pingAgeSec > STALE_PING_AGE_SEC;
+      // Strictly disable motion/extrapolation when parked (<= 3 km/h) or stale (> 45s) or offline
       const isMoving =
         unit.trackingStatus === 'MOVING' &&
         unit.telemetryStatus === 'ONLINE' &&
+        !isStalePing &&
         speedKmh > 3;
       const overspeed = isUnitOverspeed(unit);
       const latestRecordedAtMs = unit.lastLocationAt
@@ -649,10 +687,12 @@ export default function LiveFleetMap({
         ? Date.now()
         : latestRecordedAtMs;
 
-      const initialHeading =
-        unit.lastHeading !== null && Number.isFinite(unit.lastHeading)
-          ? unit.lastHeading
-          : kinematics.get(unit.driverId)?.targetHeading ?? 0;
+      const existingKinHeading = kinematics.get(unit.driverId)?.targetHeading;
+      const initialHeading = isValidHeading(unit.lastHeading)
+        ? unit.lastHeading
+        : isValidHeading(existingKinHeading)
+          ? existingKinHeading
+          : 0;
 
       let kin = kinematics.get(unit.driverId);
 
@@ -669,6 +709,7 @@ export default function LiveFleetMap({
           waypointsQueue: [],
           lastQueuedRecordedAtMs: safeLatestTs,
           lastPingTs: nowClientMs,
+          lastPingAgeSeconds: pingAgeSec,
           isMoving,
           isOverspeed: overspeed,
           ringColor: vis.ringColor,
@@ -681,7 +722,6 @@ export default function LiveFleetMap({
         };
         kinematics.set(unit.driverId, kin);
       } else {
-        // Existing vehicle — append only NEW chronological trail points + latest ping to waypointsQueue
         const distFromCurrent = haversineMeters(
           kin.currentLat,
           kin.currentLng,
@@ -689,7 +729,21 @@ export default function LiveFleetMap({
           unit.lastLng
         );
 
-        if (distFromCurrent > TELEPORT_SNAP_METERS) {
+        if (!isMoving) {
+          // Parked or stale/offline: anchor cleanly to exact last reported coordinate with zero drift
+          kin.currentLat = unit.lastLat;
+          kin.currentLng = unit.lastLng;
+          kin.targetLat = unit.lastLat;
+          kin.targetLng = unit.lastLng;
+          kin.waypointsQueue = [];
+          kin.lastQueuedRecordedAtMs = Math.max(
+            kin.lastQueuedRecordedAtMs,
+            safeLatestTs
+          );
+          if (isValidHeading(unit.lastHeading)) {
+            kin.targetHeading = unit.lastHeading;
+          }
+        } else if (distFromCurrent > TELEPORT_SNAP_METERS) {
           // Huge jump (e.g., returned online in another city): snap cleanly without flying across map
           kin.currentLat = unit.lastLat;
           kin.currentLng = unit.lastLng;
@@ -701,10 +755,10 @@ export default function LiveFleetMap({
           kin.lastQueuedRecordedAtMs = safeLatestTs;
           kin.lastPingTs = nowClientMs;
         } else {
-          // Enqueue any newer trail breadcrumbs so exact road curves replay seamlessly
+          // Enqueue only valid, fresh trail breadcrumbs so exact road curves replay seamlessly
           let pushedAny = false;
           for (const pt of unit.recentTrail) {
-            if (!Number.isFinite(pt.latitude) || !Number.isFinite(pt.longitude)) {
+            if (!isValidGpsCoord(pt.latitude, pt.longitude)) {
               continue;
             }
             const ptTs = Date.parse(pt.recordedAt);
@@ -723,7 +777,7 @@ export default function LiveFleetMap({
                 kin.waypointsQueue.push({
                   lat: pt.latitude,
                   lng: pt.longitude,
-                  heading: pt.heading,
+                  heading: isValidHeading(pt.heading) ? pt.heading : null,
                   speedMps:
                     pt.speedKmh !== null && Number.isFinite(pt.speedKmh)
                       ? Math.max(0, pt.speedKmh / 3.6)
@@ -747,11 +801,14 @@ export default function LiveFleetMap({
             unit.lastLat,
             unit.lastLng
           );
-          if (tailDist >= 2 && (safeLatestTs >= kin.lastQueuedRecordedAtMs || !pushedAny)) {
+          if (
+            tailDist >= 2 &&
+            (safeLatestTs >= kin.lastQueuedRecordedAtMs || !pushedAny)
+          ) {
             kin.waypointsQueue.push({
               lat: unit.lastLat,
               lng: unit.lastLng,
-              heading: unit.lastHeading,
+              heading: isValidHeading(unit.lastHeading) ? unit.lastHeading : null,
               speedMps: velocityMps,
               recordedAtMs: safeLatestTs,
             });
@@ -763,7 +820,10 @@ export default function LiveFleetMap({
           }
 
           if (kin.waypointsQueue.length > MAX_WAYPOINT_QUEUE) {
-            kin.waypointsQueue.splice(0, kin.waypointsQueue.length - MAX_WAYPOINT_QUEUE);
+            kin.waypointsQueue.splice(
+              0,
+              kin.waypointsQueue.length - MAX_WAYPOINT_QUEUE
+            );
           }
 
           if (pushedAny) {
@@ -771,12 +831,13 @@ export default function LiveFleetMap({
           }
           kin.targetLat = unit.lastLat;
           kin.targetLng = unit.lastLng;
-          if (unit.lastHeading !== null && Number.isFinite(unit.lastHeading)) {
+          if (isValidHeading(unit.lastHeading)) {
             kin.targetHeading = unit.lastHeading;
           }
         }
 
         kin.velocityMps = velocityMps;
+        kin.lastPingAgeSeconds = pingAgeSec;
         kin.isMoving = isMoving;
         kin.isOverspeed = overspeed;
         kin.ringColor = vis.ringColor;
@@ -831,8 +892,40 @@ export default function LiveFleetMap({
     let rafId = 0;
     let lastFrameMs = performance.now();
 
+    const pruneStaleBacklogAfterSleep = () => {
+      const nowWallMs = Date.now();
+      const nowPerfMs = performance.now();
+      for (const kin of Array.from(kinematicsRef.current.values())) {
+        const hadStale = kin.waypointsQueue.some(
+          (wp) => nowWallMs - wp.recordedAtMs > STALE_WAYPOINT_MAX_AGE_MS
+        );
+        if (hadStale) {
+          kin.waypointsQueue = kin.waypointsQueue.filter(
+            (wp) => nowWallMs - wp.recordedAtMs <= STALE_WAYPOINT_MAX_AGE_MS
+          );
+          if (kin.waypointsQueue.length === 0) {
+            kin.currentLat = kin.targetLat;
+            kin.currentLng = kin.targetLng;
+          }
+          kin.lastPingTs = nowPerfMs;
+        }
+      }
+      lastFrameMs = nowPerfMs;
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        pruneStaleBacklogAfterSleep();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     const tick = (nowMs: number) => {
-      const dt = Math.min(0.1, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+      const rawDtSec = (nowMs - lastFrameMs) / 1000;
+      if (rawDtSec > 6) {
+        pruneStaleBacklogAfterSleep();
+      }
+      const dt = Math.min(0.1, Math.max(0.001, rawDtSec));
       lastFrameMs = nowMs;
 
       const map = mapRef.current;
@@ -847,7 +940,11 @@ export default function LiveFleetMap({
           const marker = markersByDriver.get(driverId);
           if (!marker) continue;
 
-          if (kin.waypointsQueue.length > 0) {
+          const stalePing =
+            kin.lastPingAgeSeconds !== null &&
+            kin.lastPingAgeSeconds > STALE_PING_AGE_SEC;
+
+          if (kin.waypointsQueue.length > 0 && kin.isMoving && !stalePing) {
             // Mode A: Glide continuously along queued waypoints at actual velocity (+ gentle catch-up boost)
             const backlogBoost =
               1 + Math.min(1.6, (kin.waypointsQueue.length - 1) * 0.25);
@@ -872,7 +969,7 @@ export default function LiveFleetMap({
                   wp.lat,
                   wp.lng
                 );
-              } else if (wp.heading !== null && Number.isFinite(wp.heading)) {
+              } else if (isValidHeading(wp.heading)) {
                 kin.targetHeading = wp.heading;
               }
 
@@ -897,7 +994,7 @@ export default function LiveFleetMap({
                 remainingStepM = 0;
               }
             }
-          } else if (kin.isMoving && kin.velocityMps > 0.83) {
+          } else if (kin.isMoving && !stalePing && kin.velocityMps > 3 / 3.6) {
             // Mode B: Caught up to latest ping — seamlessly extrapolate forward along currentHeading
             // for up to 12 seconds so the vehicle NEVER freezes between GPS updates!
             const elapsedSec = (nowMs - kin.lastPingTs) / 1000;
@@ -941,7 +1038,7 @@ export default function LiveFleetMap({
           }
 
           // Update subtle 30-second Predicted Trajectory Vector for moving vehicles
-          if (kin.isMoving && kin.velocityMps > 0.83) {
+          if (kin.isMoving && !stalePing && kin.velocityMps > 3 / 3.6) {
             const predDistM = kin.velocityMps * TRAJECTORY_PREDICTION_SEC;
             const [predLat, predLng] = projectPoint(
               kin.currentLat,
@@ -997,7 +1094,10 @@ export default function LiveFleetMap({
     };
 
     rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   // Zoom controls
@@ -1019,7 +1119,12 @@ export default function LiveFleetMap({
       map.flyTo(coords[0], 14, { duration: 0.7 });
       return;
     }
-    map.fitBounds(L.latLngBounds(coords), { padding: [56, 56], maxZoom: 15 });
+    const bounds = L.latLngBounds(coords);
+    if (!bounds.isValid() || bounds.getSouthWest().equals(bounds.getNorthEast())) {
+      map.flyTo(coords[0], 14, { duration: 0.7 });
+      return;
+    }
+    map.fitBounds(bounds, { padding: [56, 56], maxZoom: 15 });
   }, [fleet]);
 
   const handleFocusKsa = React.useCallback(() => {
@@ -1515,10 +1620,9 @@ export default function LiveFleetMap({
                           <Navigation
                             className="h-3 w-3 text-[#162657]"
                             style={{
-                              transform:
-                                unit.lastHeading !== null
-                                  ? `rotate(${unit.lastHeading}deg)`
-                                  : undefined,
+                              transform: isValidHeading(unit.lastHeading)
+                                ? `rotate(${unit.lastHeading}deg)`
+                                : undefined,
                             }}
                           />
                           {hasCoords

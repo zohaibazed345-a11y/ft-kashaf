@@ -17,6 +17,7 @@ export interface LiveFleetUnit {
   lastLng: number | null;
   lastSpeedKmh: number | null;
   lastHeading: number | null;
+  lastPingAgeSeconds: number | null;
   lastSeenAt: string | null;
   lastLocationAt: string | null;
   locationOffSince: string | null;
@@ -52,6 +53,22 @@ const SIGNAL_DELAYED_THRESHOLD_MS = 25 * 1000;
 const STALE_MOVING_THRESHOLD_MS = 45 * 1000;
 const STALE_OFFLINE_THRESHOLD_MS = 2 * 60 * 1000;
 const TRAIL_POINTS_PER_DRIVER = 20;
+
+function isValidGpsCoord(
+  lat: number | null | undefined,
+  lng: number | null | undefined
+): boolean {
+  if (typeof lat !== 'number' || typeof lng !== 'number') return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  // Reject (0, 0) Null Island corrupt GPS fixes
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return false;
+  return true;
+}
+
+function isValidHeading(heading: number | null | undefined): heading is number {
+  return typeof heading === 'number' && Number.isFinite(heading) && heading >= 0;
+}
 
 function computeBearingDeg(
   lat1: number,
@@ -159,20 +176,17 @@ export async function GET(request: Request) {
             return {
               latitude: Number(loc.latitude),
               longitude: Number(loc.longitude),
-              heading:
-                parsedHeading !== null && Number.isFinite(parsedHeading)
-                  ? ((parsedHeading % 360) + 360) % 360
-                  : null,
+              heading: isValidHeading(parsedHeading)
+                ? ((parsedHeading % 360) + 360) % 360
+                : null,
               speedKmh:
-                parsedSpeed !== null && Number.isFinite(parsedSpeed)
+                parsedSpeed !== null && Number.isFinite(parsedSpeed) && parsedSpeed >= 0
                   ? parsedSpeed
                   : null,
               recordedAt: loc.recordedAt.toISOString(),
             };
           })
-          .filter(
-            (pt) => Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude)
-          )
+          .filter((pt) => isValidGpsCoord(pt.latitude, pt.longitude))
       );
     }
 
@@ -242,12 +256,14 @@ export async function GET(request: Request) {
 
       const parsedLat = d.lastLat !== null ? Number(d.lastLat) : null;
       const parsedLng = d.lastLng !== null ? Number(d.lastLng) : null;
+      const coordsValid = isValidGpsCoord(parsedLat, parsedLng);
 
       const chronologicalTrail = (trailByDriver.get(d.id) ?? []).slice().reverse();
       let resolvedHeading: number | null = null;
       for (let i = chronologicalTrail.length - 1; i >= 0; i--) {
-        if (chronologicalTrail[i].heading !== null) {
-          resolvedHeading = chronologicalTrail[i].heading;
+        const h = chronologicalTrail[i].heading;
+        if (isValidHeading(h)) {
+          resolvedHeading = h;
           break;
         }
       }
@@ -259,12 +275,14 @@ export async function GET(request: Request) {
             chronologicalTrail[i].latitude,
             chronologicalTrail[i].longitude
           );
-          if (b !== null) {
+          if (isValidHeading(b)) {
             resolvedHeading = b;
             break;
           }
         }
       }
+
+      const parsedSpeed = d.lastSpeedKmh !== null ? Number(d.lastSpeedKmh) : null;
 
       return {
         driverId: d.id,
@@ -275,10 +293,14 @@ export async function GET(request: Request) {
         telemetryStatus,
         locationState,
         gpsState,
-        lastLat: parsedLat !== null && Number.isFinite(parsedLat) ? parsedLat : null,
-        lastLng: parsedLng !== null && Number.isFinite(parsedLng) ? parsedLng : null,
-        lastSpeedKmh: d.lastSpeedKmh !== null ? Number(d.lastSpeedKmh) : null,
+        lastLat: coordsValid ? parsedLat : null,
+        lastLng: coordsValid ? parsedLng : null,
+        lastSpeedKmh:
+          parsedSpeed !== null && Number.isFinite(parsedSpeed) && parsedSpeed >= 0
+            ? parsedSpeed
+            : null,
         lastHeading: resolvedHeading,
+        lastPingAgeSeconds: ageMs !== null ? Math.floor(ageMs / 1000) : null,
         lastSeenAt: lastSeenIso,
         lastLocationAt: lastLocationIso,
         locationOffSince: locationOffSinceIso,
