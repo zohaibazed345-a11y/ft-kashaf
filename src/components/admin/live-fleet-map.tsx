@@ -1,9 +1,17 @@
 'use client';
 
 import * as React from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
+import * as maplibregl from 'maplibre-gl';
+import type {
+  GeoJSONSource,
+  Map as MapLibreMap,
+  MapLayerMouseEvent,
+  Marker as MapLibreMarker,
+  StyleSpecification,
+} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import {
+  Box,
   Compass,
   Crosshair,
   ExternalLink,
@@ -26,12 +34,12 @@ import { formatSpeedKmh, getLocalizedLabel } from '@/lib/i18n/formatters';
 import {
   KSA_MAP_POIS,
   findNearestKsaPoi,
-  type KsaPoiKind,
 } from '@/lib/compliance/ksa-map-pois';
 import type { LiveFleetUnit } from '@/app/api/v1/admin/live-fleet/route';
 
-const KSA_CENTER: [number, number] = [23.8859, 45.0792];
-const KSA_DEFAULT_ZOOM = 6;
+// MapLibre uses [lng, lat]
+const KSA_CENTER_LNG_LAT: [number, number] = [45.0792, 23.8859];
+const KSA_DEFAULT_ZOOM = 5.6;
 const OVERSPEED_KMH = 135;
 const MAX_EXTRAPOLATION_SEC = 12;
 const STALE_PING_AGE_SEC = 45;
@@ -40,27 +48,8 @@ const TRAJECTORY_PREDICTION_SEC = 30;
 const EARTH_RADIUS_M = 6_371_000;
 const TELEPORT_SNAP_METERS = 5_000;
 const MAX_WAYPOINT_QUEUE = 25;
-// 1x1 transparent GIF for resilient keyless tile fallback (no broken tile icons)
-const TRANSPARENT_TILE_DATA_URI =
-  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-function isValidGpsCoord(
-  lat: number | null | undefined,
-  lng: number | null | undefined
-): boolean {
-  if (typeof lat !== 'number' || typeof lng !== 'number') return false;
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
-  // Reject (0, 0) Null Island corrupt GPS fixes
-  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return false;
-  return true;
-}
-
-function isValidHeading(heading: number | null | undefined): heading is number {
-  return typeof heading === 'number' && Number.isFinite(heading) && heading >= 0;
-}
-
-export type MapStyleMode = 'hybrid' | 'satellite' | 'street' | 'dark';
+export type MapStyleMode = 'hybrid' | 'satellite' | 'voyager' | 'dark';
 
 interface QueuedWaypoint {
   lat: number;
@@ -85,13 +74,29 @@ interface VehicleKinematicState {
   isMoving: boolean;
   isOverspeed: boolean;
   ringColor: string;
-  // Cached child DOM references — created ONCE per marker, never recreated via setIcon()
+  // Cached child DOM references — created ONCE per marker, never recreated on poll updates
   rotatorEl: HTMLElement | null;
   ringEl: HTMLElement | null;
   pillEl: HTMLElement | null;
   dotEl: HTMLElement | null;
   plateEl: HTMLElement | null;
   speedEl: HTMLElement | null;
+}
+
+function isValidGpsCoord(
+  lat: number | null | undefined,
+  lng: number | null | undefined
+): boolean {
+  if (typeof lat !== 'number' || typeof lng !== 'number') return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+  // Reject (0, 0) Null Island corrupt GPS fixes
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return false;
+  return true;
+}
+
+function isValidHeading(heading: number | null | undefined): heading is number {
+  return typeof heading === 'number' && Number.isFinite(heading) && heading >= 0;
 }
 
 function haversineMeters(
@@ -274,11 +279,23 @@ function buildRingShadow(
   return `0 0 0 3px ${ringColor}55, 0 4px 12px rgba(15,23,42,0.5)`;
 }
 
-function buildStariaMarkerHtml(
+/**
+ * Creates a single persistent HTML element for a Hyundai STARIA vehicle marker.
+ * Created ONCE per driverId; position, rotation, and telemetry text update in place.
+ */
+function createStariaMarkerElement(
   unit: LiveFleetUnit,
   headingDeg: number,
   selected: boolean
-): string {
+): {
+  rootEl: HTMLDivElement;
+  rotatorEl: HTMLElement | null;
+  ringEl: HTMLElement | null;
+  pillEl: HTMLElement | null;
+  dotEl: HTMLElement | null;
+  plateEl: HTMLElement | null;
+  speedEl: HTMLElement | null;
+} {
   const vis = resolveStatusVisual(unit);
   const plate = unit.vehicle?.plateNumberEn || 'STARIA';
   const speedNum =
@@ -293,65 +310,51 @@ function buildStariaMarkerHtml(
       ? '#CBD5E1'
       : '#1E293B';
 
-  return `
-    <div style="position:relative;display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
-      <div class="ft-staria-ring ${pulseClass}" style="width:44px;height:44px;border-radius:9999px;background:rgba(15,23,42,0.82);border:2.5px solid ${vis.ringColor};box-shadow:${ringShadow};display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);">
-        <div class="ft-staria-rotator" style="width:24px;height:36px;transform:rotate(${headingDeg}deg);will-change:transform;display:flex;align-items:center;justify-content:center;">
-          <svg viewBox="0 0 32 52" width="22" height="34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect x="4" y="3" width="24" height="46" rx="8" fill="${bodyFill}" stroke="#FFFFFF" stroke-width="1.8"/>
-            <rect x="7" y="4.5" width="18" height="2.2" rx="1" fill="#FDE047"/>
-            <path d="M7.5 11.5 Q16 8.5 24.5 11.5 L23 18.5 Q16 16.8 9 18.5 Z" fill="#38BDF8" fill-opacity="0.88"/>
-            <rect x="9" y="20.5" width="14" height="19" rx="3" fill="#0F172A" fill-opacity="0.32"/>
-            <rect x="1.5" y="13.5" width="2.8" height="5" rx="1" fill="#E2E8F0"/>
-            <rect x="27.7" y="13.5" width="2.8" height="5" rx="1" fill="#E2E8F0"/>
-            <rect x="8.5" y="41.5" width="15" height="4" rx="1.5" fill="#38BDF8" fill-opacity="0.6"/>
-            <rect x="6" y="46.5" width="4.5" height="2" rx="0.8" fill="#EF4444"/>
-            <rect x="21.5" y="46.5" width="4.5" height="2" rx="0.8" fill="#EF4444"/>
-          </svg>
-        </div>
-      </div>
-      <div class="ft-staria-pill" style="margin-top:3px;display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:9999px;background:rgba(15,23,42,0.92);border:1.2px solid ${vis.ringColor};color:#FFFFFF;font-family:system-ui,-apple-system,sans-serif;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);direction:ltr;">
-        <span class="ft-staria-dot" style="width:6px;height:6px;border-radius:9999px;background:${vis.dotColor};display:inline-block;"></span>
-        <span class="ft-staria-plate">${plate}</span>
-        <span class="ft-staria-speed" style="color:#CBD5E1;font-weight:700;">${speedNum} km/h</span>
+  const rootEl = document.createElement('div');
+  rootEl.className = 'ft-kashaf-staria-marker';
+  rootEl.style.cursor = 'pointer';
+  rootEl.style.display = 'flex';
+  rootEl.style.flexDirection = 'column';
+  rootEl.style.alignItems = 'center';
+  rootEl.innerHTML = `
+    <div class="ft-staria-ring ${pulseClass}" style="width:44px;height:44px;border-radius:9999px;background:rgba(15,23,42,0.82);border:2.5px solid ${vis.ringColor};box-shadow:${ringShadow};display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);">
+      <div class="ft-staria-rotator" style="width:24px;height:36px;transform:rotate(${headingDeg}deg);will-change:transform;display:flex;align-items:center;justify-content:center;">
+        <svg viewBox="0 0 32 52" width="22" height="34" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="4" y="3" width="24" height="46" rx="8" fill="${bodyFill}" stroke="#FFFFFF" stroke-width="1.8"/>
+          <rect x="7" y="4.5" width="18" height="2.2" rx="1" fill="#FDE047"/>
+          <path d="M7.5 11.5 Q16 8.5 24.5 11.5 L23 18.5 Q16 16.8 9 18.5 Z" fill="#38BDF8" fill-opacity="0.88"/>
+          <rect x="9" y="20.5" width="14" height="19" rx="3" fill="#0F172A" fill-opacity="0.32"/>
+          <rect x="1.5" y="13.5" width="2.8" height="5" rx="1" fill="#E2E8F0"/>
+          <rect x="27.7" y="13.5" width="2.8" height="5" rx="1" fill="#E2E8F0"/>
+          <rect x="8.5" y="41.5" width="15" height="4" rx="1.5" fill="#38BDF8" fill-opacity="0.6"/>
+          <rect x="6" y="46.5" width="4.5" height="2" rx="0.8" fill="#EF4444"/>
+          <rect x="21.5" y="46.5" width="4.5" height="2" rx="0.8" fill="#EF4444"/>
+        </svg>
       </div>
     </div>
+    <div class="ft-staria-pill" style="margin-top:3px;display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:9999px;background:rgba(15,23,42,0.92);border:1.2px solid ${vis.ringColor};color:#FFFFFF;font-family:system-ui,-apple-system,sans-serif;font-size:10px;font-weight:800;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);direction:ltr;">
+      <span class="ft-staria-dot" style="width:6px;height:6px;border-radius:9999px;background:${vis.dotColor};display:inline-block;"></span>
+      <span class="ft-staria-plate">${plate}</span>
+      <span class="ft-staria-speed" style="color:#CBD5E1;font-weight:700;">${speedNum} km/h</span>
+    </div>
   `;
-}
 
-function createStariaDivIcon(
-  unit: LiveFleetUnit,
-  headingDeg: number,
-  selected: boolean
-): L.DivIcon {
-  return L.divIcon({
-    className: 'ft-kashaf-staria-marker',
-    html: buildStariaMarkerHtml(unit, headingDeg, selected),
-    iconSize: [110, 68],
-    iconAnchor: [55, 22],
-  });
-}
-
-function cacheMarkerDomRefs(marker: L.Marker, kin: VehicleKinematicState): void {
-  const el = marker.getElement();
-  if (!el) return;
-  kin.rotatorEl = el.querySelector<HTMLElement>('.ft-staria-rotator');
-  kin.ringEl = el.querySelector<HTMLElement>('.ft-staria-ring');
-  kin.pillEl = el.querySelector<HTMLElement>('.ft-staria-pill');
-  kin.dotEl = el.querySelector<HTMLElement>('.ft-staria-dot');
-  kin.plateEl = el.querySelector<HTMLElement>('.ft-staria-plate');
-  kin.speedEl = el.querySelector<HTMLElement>('.ft-staria-speed');
+  return {
+    rootEl,
+    rotatorEl: rootEl.querySelector<HTMLElement>('.ft-staria-rotator'),
+    ringEl: rootEl.querySelector<HTMLElement>('.ft-staria-ring'),
+    pillEl: rootEl.querySelector<HTMLElement>('.ft-staria-pill'),
+    dotEl: rootEl.querySelector<HTMLElement>('.ft-staria-dot'),
+    plateEl: rootEl.querySelector<HTMLElement>('.ft-staria-plate'),
+    speedEl: rootEl.querySelector<HTMLElement>('.ft-staria-speed'),
+  };
 }
 
 function updateMarkerDomInPlace(
-  marker: L.Marker,
   kin: VehicleKinematicState,
   unit: LiveFleetUnit,
   selected: boolean
 ): void {
-  if (!kin.rotatorEl || !kin.ringEl || !kin.speedEl) {
-    cacheMarkerDomRefs(marker, kin);
-  }
   const vis = resolveStatusVisual(unit);
   const plate = unit.vehicle?.plateNumberEn || 'STARIA';
   const speedNum =
@@ -379,20 +382,163 @@ function updateMarkerDomInPlace(
   }
 }
 
-function createPoiIcon(kind: KsaPoiKind): L.DivIcon {
-  const palette: Record<KsaPoiKind, { bg: string; label: string }> = {
-    HUB: { bg: '#162657', label: 'H' },
-    CHECKPOINT: { bg: '#D97706', label: 'C' },
-    MIQAT: { bg: '#006C35', label: 'M' },
-    BORDER: { bg: '#7C3AED', label: 'B' },
+/**
+ * Single unified 100% keyless MapLibre GL StyleSpecification hosting all 4 raster
+ * basemaps (Esri Satellite, Hybrid Labels, CARTO Voyager, CARTO Dark) plus GPU GeoJSON
+ * layers. Switching styles toggles layer visibility with zero flicker and preserves
+ * camera center, zoom, pitch, bearing, and all GeoJSON overlays.
+ */
+function buildKeylessMapStyle(): StyleSpecification {
+  return {
+    version: 8,
+    sources: {
+      'esri-imagery': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: 'Tiles &copy; Esri &mdash; World Imagery',
+      },
+      'carto-labels': {
+        type: 'raster',
+        tiles: [
+          'https://a.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png',
+          'https://b.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png',
+          'https://c.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '&copy; CARTO',
+      },
+      'carto-voyager': {
+        type: 'raster',
+        tiles: [
+          'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+          'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+          'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+      },
+      'carto-dark': {
+        type: 'raster',
+        tiles: [
+          'https://a.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}@2x.png',
+          'https://b.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}@2x.png',
+          'https://c.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}@2x.png',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+      },
+      'selected-trail': {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      },
+      'predicted-trajectories': {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      },
+      'ksa-pois': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: KSA_MAP_POIS.map((poi) => ({
+            type: 'Feature' as const,
+            properties: {
+              code: poi.code,
+              kind: poi.kind,
+              nameEn: poi.nameEn,
+              nameAr: poi.nameAr,
+              nameUr: poi.nameUr,
+              region: poi.region,
+            },
+            geometry: {
+              type: 'Point' as const,
+              coordinates: [poi.lng, poi.lat],
+            },
+          })),
+        },
+      },
+    },
+    layers: [
+      {
+        id: 'basemap-esri-imagery',
+        type: 'raster',
+        source: 'esri-imagery',
+        layout: { visibility: 'visible' },
+      },
+      {
+        id: 'basemap-carto-labels',
+        type: 'raster',
+        source: 'carto-labels',
+        paint: { 'raster-opacity': 0.94 },
+        layout: { visibility: 'visible' },
+      },
+      {
+        id: 'basemap-carto-voyager',
+        type: 'raster',
+        source: 'carto-voyager',
+        layout: { visibility: 'none' },
+      },
+      {
+        id: 'basemap-carto-dark',
+        type: 'raster',
+        source: 'carto-dark',
+        layout: { visibility: 'none' },
+      },
+      {
+        id: 'selected-trail-line',
+        type: 'line',
+        source: 'selected-trail',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], '#10B981'],
+          'line-width': 4,
+          'line-opacity': 0.9,
+        },
+      },
+      {
+        id: 'predicted-trajectories-line',
+        type: 'line',
+        source: 'predicted-trajectories',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], '#38BDF8'],
+          'line-width': 3,
+          'line-opacity': 0.88,
+          'line-dasharray': [2, 2],
+        },
+      },
+      {
+        id: 'ksa-pois-circle',
+        type: 'circle',
+        source: 'ksa-pois',
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': 6.5,
+          'circle-stroke-width': 2,
+          'circle-stroke-color': '#FFFFFF',
+          'circle-color': [
+            'match',
+            ['get', 'kind'],
+            'HUB',
+            '#162657',
+            'CHECKPOINT',
+            '#D97706',
+            'MIQAT',
+            '#006C35',
+            'BORDER',
+            '#7C3AED',
+            '#162657',
+          ],
+        },
+      },
+    ],
   };
-  const cfg = palette[kind];
-  return L.divIcon({
-    className: 'ft-ksa-poi-marker',
-    html: `<div style="width:20px;height:20px;border-radius:6px;background:${cfg.bg};border:2px solid #FFFFFF;color:#FFFFFF;font-size:10px;font-weight:900;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.45);">${cfg.label}</div>`,
-    iconSize: [20, 20],
-    iconAnchor: [10, 10],
-  });
 }
 
 function hasValidCoords(unit: LiveFleetUnit): unit is LiveFleetUnit & {
@@ -427,23 +573,24 @@ export default function LiveFleetMap({
 }: LiveFleetMapProps) {
   const { locale, isRtl } = useLanguage();
   const mapContainerRef = React.useRef<HTMLDivElement | null>(null);
-  const mapRef = React.useRef<L.Map | null>(null);
-  const baseTileLayerRef = React.useRef<L.TileLayer | null>(null);
-  const labelOverlayLayerRef = React.useRef<L.TileLayer | null>(null);
-  const markersLayerRef = React.useRef<L.LayerGroup | null>(null);
-  const poiLayerRef = React.useRef<L.LayerGroup | null>(null);
-  const markersByDriverRef = React.useRef<Map<string, L.Marker>>(new Map());
-  const trajectoryByDriverRef = React.useRef<Map<string, L.Polyline>>(new Map());
+  const mapRef = React.useRef<MapLibreMap | null>(null);
+  const mapReadyRef = React.useRef(false);
+  const markersByDriverRef = React.useRef<Map<string, MapLibreMarker>>(new Map());
   const kinematicsRef = React.useRef<Map<string, VehicleKinematicState>>(new Map());
-  const trailLayerRef = React.useRef<L.Polyline | null>(null);
   const followLockedRef = React.useRef(false);
   const selectedDriverIdRef = React.useRef<string | null>(selectedDriverId);
   const onSelectDriverRef = React.useRef(onSelectDriver);
   const fleetByIdRef = React.useRef<Map<string, LiveFleetUnit>>(new Map());
+  const localeRef = React.useRef(locale);
 
   const [mapStyle, setMapStyle] = React.useState<MapStyleMode>('hybrid');
+  const [is3dTilt, setIs3dTilt] = React.useState(false);
   const [showKsaPois, setShowKsaPois] = React.useState(false);
   const [followLocked, setFollowLocked] = React.useState(false);
+
+  React.useEffect(() => {
+    localeRef.current = locale;
+  }, [locale]);
 
   React.useEffect(() => {
     onSelectDriverRef.current = onSelectDriver;
@@ -461,24 +608,113 @@ export default function LiveFleetMap({
     followLockedRef.current = followLocked;
   }, [followLocked]);
 
-  // 1. Initialize Leaflet canvas once
+  // Helper to update selected driver's GeoJSON breadcrumb trail
+  const updateSelectedTrailSource = React.useCallback(
+    (unit: LiveFleetUnit | null) => {
+      const map = mapRef.current;
+      if (!map || !mapReadyRef.current) return;
+      const src = map.getSource('selected-trail') as GeoJSONSource | undefined;
+      if (!src) return;
+
+      if (!unit) {
+        src.setData({ type: 'FeatureCollection', features: [] });
+        return;
+      }
+
+      const validTrail = unit.recentTrail.filter((pt) =>
+        isValidGpsCoord(pt.latitude, pt.longitude)
+      );
+      if (validTrail.length < 2) {
+        src.setData({ type: 'FeatureCollection', features: [] });
+        return;
+      }
+
+      const vis = resolveStatusVisual(unit);
+      src.setData({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: { color: vis.ringColor },
+            geometry: {
+              type: 'LineString',
+              coordinates: validTrail.map((pt) => [pt.longitude, pt.latitude]),
+            },
+          },
+        ],
+      });
+    },
+    []
+  );
+
+  // 1. Initialize 100% keyless MapLibre GL JS canvas once
   React.useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
 
-    const map = L.map(mapContainerRef.current, {
-      center: KSA_CENTER,
+    const map = new maplibregl.Map({
+      container: mapContainerRef.current,
+      style: buildKeylessMapStyle(),
+      center: KSA_CENTER_LNG_LAT,
       zoom: KSA_DEFAULT_ZOOM,
-      minZoom: 5,
+      minZoom: 4.5,
       maxZoom: 19,
-      zoomControl: false,
+      pitch: 0,
+      bearing: 0,
+      attributionControl: false,
     });
 
-    L.control.zoom({ position: 'bottomright' }).addTo(map);
+    map.addControl(
+      new maplibregl.NavigationControl({ visualizePitch: true }),
+      'bottom-right'
+    );
+    map.addControl(
+      new maplibregl.AttributionControl({ compact: true }),
+      'bottom-left'
+    );
 
-    markersLayerRef.current = L.layerGroup().addTo(map);
-    poiLayerRef.current = L.layerGroup();
+    const poiPopup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 10,
+    });
 
-    // Release camera lock cleanly if admin manually drags the map
+    map.on('load', () => {
+      mapReadyRef.current = true;
+
+      // Hover tooltip for KSA Checkpoints & Hubs GeoJSON layer
+      map.on('mouseenter', 'ksa-pois-circle', (e: MapLayerMouseEvent) => {
+        map.getCanvas().style.cursor = 'pointer';
+        const feat = e.features?.[0];
+        if (!feat || feat.geometry.type !== 'Point') return;
+        const coords = feat.geometry.coordinates as [number, number];
+        const props = feat.properties as Record<string, string> | null;
+        const curLocale = localeRef.current;
+        const label =
+          curLocale === 'ar-SA'
+            ? props?.nameAr
+            : curLocale === 'ur-PK'
+              ? props?.nameUr
+              : props?.nameEn;
+        poiPopup
+          .setLngLat(coords)
+          .setHTML(
+            `<div style="font-family:system-ui,sans-serif;font-weight:800;font-size:11px;color:#0F172A;">${label ?? ''}</div><div style="font-size:10px;color:#475569;">${props?.kind ?? ''} • ${props?.region ?? ''}</div>`
+          )
+          .addTo(map);
+      });
+
+      map.on('mouseleave', 'ksa-pois-circle', () => {
+        map.getCanvas().style.cursor = '';
+        poiPopup.remove();
+      });
+
+      const selId = selectedDriverIdRef.current;
+      if (selId) {
+        updateSelectedTrailSource(fleetByIdRef.current.get(selId) ?? null);
+      }
+    });
+
+    // Release camera lock if admin manually drags the map
     map.on('dragstart', () => {
       if (followLockedRef.current) {
         followLockedRef.current = false;
@@ -491,162 +727,84 @@ export default function LiveFleetMap({
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
       resizeObserver = new ResizeObserver(() => {
-        map.invalidateSize({ animate: false });
+        map.resize();
       });
       resizeObserver.observe(mapContainerRef.current);
     }
 
     const markersByDriver = markersByDriverRef.current;
-    const trajectoryByDriver = trajectoryByDriverRef.current;
     const kinematics = kinematicsRef.current;
 
     return () => {
       resizeObserver?.disconnect();
+      poiPopup.remove();
+      for (const m of Array.from(markersByDriver.values())) {
+        m.remove();
+      }
       markersByDriver.clear();
-      trajectoryByDriver.clear();
       kinematics.clear();
+      mapReadyRef.current = false;
       map.remove();
       mapRef.current = null;
-      baseTileLayerRef.current = null;
-      labelOverlayLayerRef.current = null;
-      markersLayerRef.current = null;
-      poiLayerRef.current = null;
-      trailLayerRef.current = null;
     };
-  }, []);
+  }, [updateSelectedTrailSource]);
 
-  // 2. Switch high-res tile layers smoothly when mapStyle changes
+  // 2. Instant zero-flicker style layer switching (preserves center, zoom, pitch, bearing)
   React.useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    if (baseTileLayerRef.current) {
-      map.removeLayer(baseTileLayerRef.current);
-      baseTileLayerRef.current = null;
-    }
-    if (labelOverlayLayerRef.current) {
-      map.removeLayer(labelOverlayLayerRef.current);
-      labelOverlayLayerRef.current = null;
-    }
-
-    if (mapStyle === 'satellite' || mapStyle === 'hybrid') {
-      baseTileLayerRef.current = L.tileLayer(
-        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        {
-          attribution: 'Tiles &copy; Esri &mdash; World Imagery',
-          maxZoom: 19,
-          errorTileUrl: TRANSPARENT_TILE_DATA_URI,
+    const applyStyleLayers = () => {
+      const setVis = (layerId: string, visible: boolean) => {
+        if (map.getLayer(layerId)) {
+          map.setLayoutProperty(
+            layerId,
+            'visibility',
+            visible ? 'visible' : 'none'
+          );
         }
-      ).addTo(map);
+      };
+      setVis('basemap-esri-imagery', mapStyle === 'hybrid' || mapStyle === 'satellite');
+      setVis('basemap-carto-labels', mapStyle === 'hybrid');
+      setVis('basemap-carto-voyager', mapStyle === 'voyager');
+      setVis('basemap-carto-dark', mapStyle === 'dark');
+    };
 
-      if (mapStyle === 'hybrid') {
-        labelOverlayLayerRef.current = L.tileLayer(
-          'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png',
-          {
-            attribution: '&copy; CARTO',
-            subdomains: 'abcd',
-            maxZoom: 19,
-            opacity: 0.92,
-            errorTileUrl: TRANSPARENT_TILE_DATA_URI,
-          }
-        ).addTo(map);
-      }
-    } else if (mapStyle === 'dark') {
-      baseTileLayerRef.current = L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-        {
-          attribution: '&copy; OpenStreetMap &copy; CARTO',
-          subdomains: 'abcd',
-          maxZoom: 19,
-          errorTileUrl: TRANSPARENT_TILE_DATA_URI,
-        }
-      ).addTo(map);
+    if (mapReadyRef.current) {
+      applyStyleLayers();
     } else {
-      baseTileLayerRef.current = L.tileLayer(
-        'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-        {
-          attribution: '&copy; OpenStreetMap contributors',
-          maxZoom: 19,
-          errorTileUrl: TRANSPARENT_TILE_DATA_URI,
-        }
-      ).addTo(map);
+      map.once('load', applyStyleLayers);
     }
   }, [mapStyle]);
 
-  // 3. Toggleable KSA Checkpoints & Hubs overlay layer
+  // 3. Toggle KSA Checkpoints & Hubs GPU GeoJSON circle layer
   React.useEffect(() => {
-    const map = mapRef.current;
-    const poiLayer = poiLayerRef.current;
-    if (!map || !poiLayer) return;
-
-    poiLayer.clearLayers();
-    if (!showKsaPois) {
-      if (map.hasLayer(poiLayer)) {
-        map.removeLayer(poiLayer);
-      }
-      return;
-    }
-
-    for (const poi of KSA_MAP_POIS) {
-      const poiLabel =
-        locale === 'ar-SA'
-          ? poi.nameAr
-          : locale === 'ur-PK'
-            ? poi.nameUr
-            : poi.nameEn;
-      const m = L.marker([poi.lat, poi.lng], {
-        icon: createPoiIcon(poi.kind),
-        interactive: true,
-      });
-      m.bindTooltip(
-        `<div style="font-weight:800;font-size:11px;">${poiLabel}</div><div style="font-size:10px;opacity:0.8;">${poi.kind} • ${poi.region}</div>`,
-        { direction: 'top', offset: [0, -8] }
-      );
-      m.addTo(poiLayer);
-    }
-    if (!map.hasLayer(poiLayer)) {
-      poiLayer.addTo(map);
-    }
-  }, [showKsaPois, locale]);
-
-  // Helper to draw selected driver's breadcrumb trail
-  const drawTrailForUnit = React.useCallback((unit: LiveFleetUnit | null) => {
     const map = mapRef.current;
     if (!map) return;
 
-    if (trailLayerRef.current) {
-      trailLayerRef.current.remove();
-      trailLayerRef.current = null;
+    const applyPoiVis = () => {
+      if (map.getLayer('ksa-pois-circle')) {
+        map.setLayoutProperty(
+          'ksa-pois-circle',
+          'visibility',
+          showKsaPois ? 'visible' : 'none'
+        );
+      }
+    };
+
+    if (mapReadyRef.current) {
+      applyPoiVis();
+    } else {
+      map.once('load', applyPoiVis);
     }
+  }, [showKsaPois]);
 
-    if (!unit) return;
-    const validTrail = unit.recentTrail.filter((pt) =>
-      isValidGpsCoord(pt.latitude, pt.longitude)
-    );
-
-    if (validTrail.length >= 2) {
-      const latLngs: [number, number][] = validTrail.map((pt) => [
-        pt.latitude,
-        pt.longitude,
-      ]);
-      const vis = resolveStatusVisual(unit);
-      trailLayerRef.current = L.polyline(latLngs, {
-        color: vis.ringColor,
-        weight: 4,
-        opacity: 0.9,
-        lineJoin: 'round',
-      }).addTo(map);
-    }
-  }, []);
-
-  // 4. Ingest incoming telemetry into persistent waypoint queues — NEVER recreate L.DivIcon!
+  // 4. Ingest incoming telemetry into persistent waypoint queues — create each Marker ONCE
   React.useEffect(() => {
-    const layer = markersLayerRef.current;
     const map = mapRef.current;
-    if (!layer || !map) return;
+    if (!map) return;
 
     const markersByDriver = markersByDriverRef.current;
-    const trajectoryByDriver = trajectoryByDriverRef.current;
     const kinematics = kinematicsRef.current;
     const fleetById = fleetByIdRef.current;
     fleetById.clear();
@@ -697,7 +855,6 @@ export default function LiveFleetMap({
       let kin = kinematics.get(unit.driverId);
 
       if (!kin) {
-        // First time seeing this vehicle — initialize smoothly at latest position
         kin = {
           currentLat: unit.lastLat,
           currentLng: unit.lastLng,
@@ -744,7 +901,6 @@ export default function LiveFleetMap({
             kin.targetHeading = unit.lastHeading;
           }
         } else if (distFromCurrent > TELEPORT_SNAP_METERS) {
-          // Huge jump (e.g., returned online in another city): snap cleanly without flying across map
           kin.currentLat = unit.lastLat;
           kin.currentLng = unit.lastLng;
           kin.targetLat = unit.lastLat;
@@ -755,12 +911,9 @@ export default function LiveFleetMap({
           kin.lastQueuedRecordedAtMs = safeLatestTs;
           kin.lastPingTs = nowClientMs;
         } else {
-          // Enqueue only valid, fresh trail breadcrumbs so exact road curves replay seamlessly
           let pushedAny = false;
           for (const pt of unit.recentTrail) {
-            if (!isValidGpsCoord(pt.latitude, pt.longitude)) {
-              continue;
-            }
+            if (!isValidGpsCoord(pt.latitude, pt.longitude)) continue;
             const ptTs = Date.parse(pt.recordedAt);
             if (!Number.isNaN(ptTs) && ptTs > kin.lastQueuedRecordedAtMs) {
               const prevRef =
@@ -790,7 +943,6 @@ export default function LiveFleetMap({
             }
           }
 
-          // Ensure latest ping itself is queued if distinct from last queued point
           const lastQueued =
             kin.waypointsQueue.length > 0
               ? kin.waypointsQueue[kin.waypointsQueue.length - 1]
@@ -847,50 +999,59 @@ export default function LiveFleetMap({
       const existing = markersByDriver.get(unit.driverId);
 
       if (existing) {
-        // NEVER call setIcon() — mutate cached child DOM nodes in place!
-        updateMarkerDomInPlace(existing, kin, unit, isSelected);
-        existing.setZIndexOffset(isSelected ? 1000 : overspeed ? 500 : 100);
+        updateMarkerDomInPlace(kin, unit, isSelected);
+        existing.getElement().style.zIndex = isSelected
+          ? '30'
+          : overspeed
+            ? '20'
+            : '10';
       } else {
-        // Create L.Marker & L.DivIcon ONCE per driverId
-        const marker = L.marker([kin.currentLat, kin.currentLng], {
-          icon: createStariaDivIcon(unit, kin.currentHeading, isSelected),
-          zIndexOffset: isSelected ? 1000 : overspeed ? 500 : 100,
-        });
-        marker.on('click', () => {
+        const built = createStariaMarkerElement(unit, kin.currentHeading, isSelected);
+        kin.rotatorEl = built.rotatorEl;
+        kin.ringEl = built.ringEl;
+        kin.pillEl = built.pillEl;
+        kin.dotEl = built.dotEl;
+        kin.plateEl = built.plateEl;
+        kin.speedEl = built.speedEl;
+
+        built.rootEl.style.zIndex = isSelected ? '30' : overspeed ? '20' : '10';
+        built.rootEl.addEventListener('click', (ev) => {
+          ev.stopPropagation();
           onSelectDriverRef.current(unit.driverId);
           const latestUnit = fleetByIdRef.current.get(unit.driverId) ?? unit;
-          drawTrailForUnit(latestUnit);
+          updateSelectedTrailSource(latestUnit);
         });
-        marker.addTo(layer);
-        cacheMarkerDomRefs(marker, kin);
+
+        const marker = new maplibregl.Marker({
+          element: built.rootEl,
+          anchor: 'center',
+        })
+          .setLngLat([kin.currentLng, kin.currentLat])
+          .addTo(map);
+
         markersByDriver.set(unit.driverId, marker);
       }
     }
 
-    // Remove markers for drivers no longer in filtered fleet or without coords
     for (const [driverId, marker] of Array.from(markersByDriver.entries())) {
       if (!activeIds.has(driverId)) {
-        layer.removeLayer(marker);
+        marker.remove();
         markersByDriver.delete(driverId);
         kinematics.delete(driverId);
-        const traj = trajectoryByDriver.get(driverId);
-        if (traj) {
-          traj.remove();
-          trajectoryByDriver.delete(driverId);
-        }
       }
     }
 
     const selectedUnit = selectedDriverId
       ? fleet.find((u) => u.driverId === selectedDriverId) ?? null
       : null;
-    drawTrailForUnit(selectedUnit);
-  }, [fleet, selectedDriverId, drawTrailForUnit]);
+    updateSelectedTrailSource(selectedUnit);
+  }, [fleet, selectedDriverId, updateSelectedTrailSource]);
 
-  // 5. Single Continuous 60fps requestAnimationFrame Waypoint + Velocity Extrapolation Loop
+  // 5. Single Continuous 60fps GPU requestAnimationFrame Loop (Waypoint Queue + 12s Extrapolation)
   React.useEffect(() => {
     let rafId = 0;
     let lastFrameMs = performance.now();
+    let lastTrajectoryPushMs = 0;
 
     const pruneStaleBacklogAfterSleep = () => {
       const nowWallMs = Date.now();
@@ -930,11 +1091,16 @@ export default function LiveFleetMap({
 
       const map = mapRef.current;
       const markersByDriver = markersByDriverRef.current;
-      const trajectoryByDriver = trajectoryByDriverRef.current;
       const kinematics = kinematicsRef.current;
 
       if (map) {
         const rotAlpha = 1 - Math.exp(-dt * 7.5);
+        const shouldPushTrajectories = nowMs - lastTrajectoryPushMs >= 100;
+        const trajectoryFeatures: Array<{
+          type: 'Feature';
+          properties: { color: string };
+          geometry: { type: 'LineString'; coordinates: [number, number][] };
+        }> = [];
 
         for (const [driverId, kin] of Array.from(kinematics.entries())) {
           const marker = markersByDriver.get(driverId);
@@ -945,7 +1111,6 @@ export default function LiveFleetMap({
             kin.lastPingAgeSeconds > STALE_PING_AGE_SEC;
 
           if (kin.waypointsQueue.length > 0 && kin.isMoving && !stalePing) {
-            // Mode A: Glide continuously along queued waypoints at actual velocity (+ gentle catch-up boost)
             const backlogBoost =
               1 + Math.min(1.6, (kin.waypointsQueue.length - 1) * 0.25);
             let remainingStepM =
@@ -995,11 +1160,8 @@ export default function LiveFleetMap({
               }
             }
           } else if (kin.isMoving && !stalePing && kin.velocityMps > 3 / 3.6) {
-            // Mode B: Caught up to latest ping — seamlessly extrapolate forward along currentHeading
-            // for up to 12 seconds so the vehicle NEVER freezes between GPS updates!
             const elapsedSec = (nowMs - kin.lastPingTs) / 1000;
             if (elapsedSec >= 0 && elapsedSec <= MAX_EXTRAPOLATION_SEC) {
-              // Gentle ease-down only in final 2 seconds (10s..12s) if signal hasn't arrived yet
               const taper =
                 elapsedSec > MAX_EXTRAPOLATION_SEC - 2
                   ? Math.max(0, (MAX_EXTRAPOLATION_SEC - elapsedSec) / 2)
@@ -1018,7 +1180,7 @@ export default function LiveFleetMap({
             }
           }
 
-          // Shortest-angle smooth heading interpolation (no 360-degree flips)
+          // Shortest-angle heading interpolation
           const angleDelta = shortestAngleDelta(
             kin.currentHeading,
             kin.targetHeading
@@ -1026,19 +1188,13 @@ export default function LiveFleetMap({
           kin.currentHeading =
             (kin.currentHeading + angleDelta * rotAlpha + 360) % 360;
 
-          // Direct marker coordinate update (zero React re-renders, zero setIcon)
-          marker.setLatLng([kin.currentLat, kin.currentLng]);
-
-          // Direct GPU transform rotation on cached rotator DOM node
-          if (!kin.rotatorEl) {
-            cacheMarkerDomRefs(marker, kin);
-          }
+          // Direct GPU MapLibre Marker position + SVG rotation
+          marker.setLngLat([kin.currentLng, kin.currentLat]);
           if (kin.rotatorEl) {
             kin.rotatorEl.style.transform = `rotate(${kin.currentHeading.toFixed(1)}deg)`;
           }
 
-          // Update subtle 30-second Predicted Trajectory Vector for moving vehicles
-          if (kin.isMoving && !stalePing && kin.velocityMps > 3 / 3.6) {
+          if (shouldPushTrajectories && kin.isMoving && !stalePing && kin.velocityMps > 3 / 3.6) {
             const predDistM = kin.velocityMps * TRAJECTORY_PREDICTION_SEC;
             const [predLat, predLng] = projectPoint(
               kin.currentLat,
@@ -1046,45 +1202,37 @@ export default function LiveFleetMap({
               kin.currentHeading,
               predDistM
             );
-            const existingTraj = trajectoryByDriver.get(driverId);
-            if (existingTraj) {
-              existingTraj.setLatLngs([
-                [kin.currentLat, kin.currentLng],
-                [predLat, predLng],
-              ]);
-              existingTraj.setStyle({
-                color: kin.isOverspeed ? '#EF4444' : '#38BDF8',
-              });
-            } else {
-              const traj = L.polyline(
-                [
-                  [kin.currentLat, kin.currentLng],
-                  [predLat, predLng],
+            trajectoryFeatures.push({
+              type: 'Feature',
+              properties: { color: kin.isOverspeed ? '#EF4444' : '#38BDF8' },
+              geometry: {
+                type: 'LineString',
+                coordinates: [
+                  [kin.currentLng, kin.currentLat],
+                  [predLng, predLat],
                 ],
-                {
-                  color: kin.isOverspeed ? '#EF4444' : '#38BDF8',
-                  weight: 3,
-                  opacity: 0.85,
-                  dashArray: '6 6',
-                }
-              ).addTo(map);
-              trajectoryByDriver.set(driverId, traj);
-            }
-          } else {
-            const existingTraj = trajectoryByDriver.get(driverId);
-            if (existingTraj) {
-              existingTraj.remove();
-              trajectoryByDriver.delete(driverId);
-            }
+              },
+            });
           }
 
-          // Google Maps-style continuous 60fps camera follow (animate: false prevents pan cancellation)
+          // 60fps Google Maps-style background glide when Follow Vehicle lock is active
           if (
             followLockedRef.current &&
             selectedDriverIdRef.current === driverId
           ) {
-            map.setView([kin.currentLat, kin.currentLng], map.getZoom(), {
-              animate: false,
+            map.jumpTo({ center: [kin.currentLng, kin.currentLat] });
+          }
+        }
+
+        if (shouldPushTrajectories && mapReadyRef.current) {
+          lastTrajectoryPushMs = nowMs;
+          const trajSrc = map.getSource('predicted-trajectories') as
+            | GeoJSONSource
+            | undefined;
+          if (trajSrc) {
+            trajSrc.setData({
+              type: 'FeatureCollection',
+              features: trajectoryFeatures,
             });
           }
         }
@@ -1100,6 +1248,16 @@ export default function LiveFleetMap({
     };
   }, []);
 
+  // 2D / 3D Tilt toggle
+  const handleToggle3dTilt = React.useCallback(() => {
+    const map = mapRef.current;
+    const next = !is3dTilt;
+    setIs3dTilt(next);
+    if (map) {
+      map.easeTo({ pitch: next ? 45 : 0, duration: 500 });
+    }
+  }, [is3dTilt]);
+
   // Zoom controls
   const handleFitAllVehicles = React.useCallback(() => {
     const map = mapRef.current;
@@ -1109,45 +1267,55 @@ export default function LiveFleetMap({
       .filter(hasValidCoords)
       .map((u) => {
         const kin = kinematicsRef.current.get(u.driverId);
-        return [kin?.currentLat ?? u.lastLat, kin?.currentLng ?? u.lastLng];
+        return [kin?.currentLng ?? u.lastLng, kin?.currentLat ?? u.lastLat];
       });
     if (coords.length === 0) {
-      map.flyTo(KSA_CENTER, KSA_DEFAULT_ZOOM, { duration: 0.7 });
+      map.flyTo({ center: KSA_CENTER_LNG_LAT, zoom: KSA_DEFAULT_ZOOM, duration: 700 });
       return;
     }
     if (coords.length === 1) {
-      map.flyTo(coords[0], 14, { duration: 0.7 });
+      map.flyTo({ center: coords[0], zoom: 14, duration: 700 });
       return;
     }
-    const bounds = L.latLngBounds(coords);
-    if (!bounds.isValid() || bounds.getSouthWest().equals(bounds.getNorthEast())) {
-      map.flyTo(coords[0], 14, { duration: 0.7 });
+    const bounds = new maplibregl.LngLatBounds(coords[0], coords[0]);
+    for (const c of coords) bounds.extend(c);
+    const sw = bounds.getSouthWest();
+    const ne = bounds.getNorthEast();
+    if (sw.lng === ne.lng && sw.lat === ne.lat) {
+      map.flyTo({ center: coords[0], zoom: 14, duration: 700 });
       return;
     }
-    map.fitBounds(bounds, { padding: [56, 56], maxZoom: 15 });
+    map.fitBounds(bounds, { padding: 64, maxZoom: 15, duration: 700 });
   }, [fleet]);
 
   const handleFocusKsa = React.useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
     setFollowLocked(false);
-    map.flyTo(KSA_CENTER, KSA_DEFAULT_ZOOM, { duration: 0.7 });
+    map.flyTo({
+      center: KSA_CENTER_LNG_LAT,
+      zoom: KSA_DEFAULT_ZOOM,
+      bearing: 0,
+      duration: 700,
+    });
   }, []);
 
   const handleFocusUnit = React.useCallback(
     (unit: LiveFleetUnit) => {
       onSelectDriver(unit.driverId);
-      drawTrailForUnit(unit);
+      updateSelectedTrailSource(unit);
       if (mapRef.current && hasValidCoords(unit)) {
         const kin = kinematicsRef.current.get(unit.driverId);
-        const lat = kin?.currentLat ?? unit.lastLat;
         const lng = kin?.currentLng ?? unit.lastLng;
-        mapRef.current.flyTo([lat, lng], Math.max(mapRef.current.getZoom(), 14), {
-          duration: 0.75,
+        const lat = kin?.currentLat ?? unit.lastLat;
+        mapRef.current.flyTo({
+          center: [lng, lat],
+          zoom: Math.max(mapRef.current.getZoom(), 14),
+          duration: 750,
         });
       }
     },
-    [onSelectDriver, drawTrailForUnit]
+    [onSelectDriver, updateSelectedTrailSource]
   );
 
   const selectedUnit = React.useMemo(
@@ -1177,19 +1345,19 @@ export default function LiveFleetMap({
         ? 'قمر صناعي'
         : locale === 'ur-PK'
           ? 'سیٹلائٹ'
-          : 'Satellite',
-    street:
+          : 'Satellite Earth',
+    voyager:
       locale === 'ar-SA'
         ? 'خريطة الطرق'
         : locale === 'ur-PK'
           ? 'اسٹریٹ میپ'
-          : 'Street',
+          : 'CARTO Voyager',
     dark:
       locale === 'ar-SA'
         ? 'الوضع الليلي'
         : locale === 'ur-PK'
           ? 'ڈارک کمانڈ'
-          : 'Dark Command',
+          : 'CARTO Dark',
   };
 
   return (
@@ -1202,25 +1370,25 @@ export default function LiveFleetMap({
         .ft-overspeed-ring {
           animation: ftOverspeedPulse 1.2s ease-in-out infinite;
         }
-        .ft-kashaf-staria-marker,
-        .ft-ksa-poi-marker {
-          background: transparent !important;
-          border: none !important;
+        .maplibregl-popup-content {
+          border-radius: 10px !important;
+          padding: 6px 9px !important;
+          box-shadow: 0 6px 18px rgba(15, 23, 42, 0.25) !important;
         }
       `}</style>
 
       <div className="grid gap-4 lg:grid-cols-4">
-        {/* Main Earth-View Command Map Canvas */}
+        {/* Main GPU-Accelerated MapLibre GL Earth Command Canvas */}
         <div className="relative min-w-0 overflow-hidden rounded-3xl border-2 border-slate-200 bg-slate-950 shadow-lg lg:col-span-3">
           <div ref={mapContainerRef} className="h-[560px] w-full sm:h-[620px]" />
 
-          {/* Floating Top Map Style Switcher & KSA Overlay Controls */}
-          <div className="pointer-events-none absolute inset-x-3 top-3 z-[450] flex flex-wrap items-center justify-between gap-2">
+          {/* Floating Top Map Style Switcher, 2D/3D Tilt & KSA Overlay Controls */}
+          <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2">
             <div className="pointer-events-auto inline-flex flex-wrap items-center gap-1 rounded-2xl border border-white/20 bg-slate-900/80 p-1 shadow-xl backdrop-blur-md">
               <span className="hidden items-center gap-1 px-2 text-[11px] font-extrabold text-slate-300 sm:inline-flex">
                 <Layers className="h-3.5 w-3.5 text-[#F47C20]" />
               </span>
-              {(['hybrid', 'satellite', 'street', 'dark'] as MapStyleMode[]).map(
+              {(['hybrid', 'satellite', 'voyager', 'dark'] as MapStyleMode[]).map(
                 (mode) => (
                   <button
                     key={mode}
@@ -1241,6 +1409,19 @@ export default function LiveFleetMap({
             <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                onClick={handleToggle3dTilt}
+                className={`inline-flex items-center gap-1.5 rounded-2xl border px-3 py-2 text-[11px] font-extrabold shadow-lg backdrop-blur-md transition-all ${
+                  is3dTilt
+                    ? 'border-sky-400 bg-sky-500 text-slate-950'
+                    : 'border-white/20 bg-slate-900/80 text-slate-100 hover:bg-slate-800/90'
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                <span>{is3dTilt ? '3D Tilt' : '2D Flat'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowKsaPois((prev) => !prev)}
                 className={`inline-flex items-center gap-1.5 rounded-2xl border px-3 py-2 text-[11px] font-extrabold shadow-lg backdrop-blur-md transition-all ${
                   showKsaPois
@@ -1251,9 +1432,9 @@ export default function LiveFleetMap({
                 <MapPin className="h-3.5 w-3.5" />
                 <span>
                   {locale === 'ar-SA'
-                    ? 'نقاط التفتيش والمحطات'
+                    ? 'نقاط التفتيش'
                     : locale === 'ur-PK'
-                      ? 'چیک پوسٹس اور مراکز'
+                      ? 'چیک پوسٹس'
                       : 'KSA Checkpoints'}
                 </span>
               </button>
@@ -1266,9 +1447,9 @@ export default function LiveFleetMap({
                 <Maximize2 className="h-3.5 w-3.5 text-[#F47C20]" />
                 <span>
                   {locale === 'ar-SA'
-                    ? 'إظهار الكل'
+                    ? 'الكل'
                     : locale === 'ur-PK'
-                      ? 'سب گاڑیاں'
+                      ? 'سب'
                       : 'Fit All'}
                 </span>
               </button>
@@ -1292,7 +1473,7 @@ export default function LiveFleetMap({
 
           {/* Glassmorphic Vehicle Telemetry HUD Card */}
           {selectedUnit && (
-            <div className="pointer-events-auto absolute bottom-3 start-3 z-[460] w-[calc(100%-24px)] max-w-md rounded-2xl border border-white/20 bg-slate-950/88 p-4 text-white shadow-2xl backdrop-blur-xl">
+            <div className="pointer-events-auto absolute bottom-3 start-3 z-30 w-[calc(100%-24px)] max-w-md rounded-2xl border border-white/20 bg-slate-950/88 p-4 text-white shadow-2xl backdrop-blur-xl">
               {(() => {
                 const vis = resolveStatusVisual(selectedUnit);
                 const statusLabel =
@@ -1449,14 +1630,13 @@ export default function LiveFleetMap({
                           setFollowLocked(next);
                           if (next && mapRef.current && hasValidCoords(selectedUnit)) {
                             const kin = kinematicsRef.current.get(selectedUnit.driverId);
-                            mapRef.current.setView(
-                              [
-                                kin?.currentLat ?? selectedUnit.lastLat,
+                            mapRef.current.jumpTo({
+                              center: [
                                 kin?.currentLng ?? selectedUnit.lastLng,
+                                kin?.currentLat ?? selectedUnit.lastLat,
                               ],
-                              Math.max(mapRef.current.getZoom(), 15),
-                              { animate: false }
-                            );
+                              zoom: Math.max(mapRef.current.getZoom(), 15),
+                            });
                           }
                         }}
                         className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold transition-all ${
@@ -1536,10 +1716,10 @@ export default function LiveFleetMap({
           )}
 
           {trackedCount === 0 && (
-            <div className="pointer-events-none absolute inset-x-4 bottom-4 z-[440] rounded-2xl border border-white/20 bg-slate-900/90 px-4 py-3 text-center text-sm font-bold text-slate-100 shadow-xl backdrop-blur">
+            <div className="pointer-events-none absolute inset-x-4 bottom-4 z-20 rounded-2xl border border-white/20 bg-slate-900/90 px-4 py-3 text-center text-sm font-bold text-slate-100 shadow-xl backdrop-blur">
               {isRtl
                 ? 'لا توجد إحداثيات GPS حية بعد. ستظهر المركبات تلقائياً فور إرسال السائقين لإشارات التتبع.'
-                : 'No live GPS pings recorded yet. Vehicles will glide continuously at 60fps as telemetry arrives.'}
+                : 'No live GPS pings recorded yet. Vehicles will glide continuously at 60fps on WebGL MapLibre as telemetry arrives.'}
             </div>
           )}
         </div>
