@@ -274,8 +274,8 @@ export async function POST(request: Request) {
         driverPin: driverRecord.driverPin,
         driverCardNumber: driverRecord.driverCardNumber,
         operatingCardNumber:
-          driverRecord.operatingCardNumber ??
           assignedVehicle?.operatingCardNumber ??
+          driverRecord.operatingCardNumber ??
           null,
         assignedVehicleId: driverRecord.assignedVehicleId,
       },
@@ -286,6 +286,9 @@ export async function POST(request: Request) {
             nameAr: companyRecord.nameAr,
             crNumber: companyRecord.crNumber,
             tgaLicenseNumber: companyRecord.tgaLicenseNumber,
+            tgaLicenseCity: companyRecord.tgaLicenseCity ?? null,
+            tgaLicenseIssueDate: companyRecord.tgaLicenseIssueDate ?? null,
+            tgaLicenseExpiryDate: companyRecord.tgaLicenseExpiryDate ?? null,
             logoUrl: companyRecord.logoUrl,
             officeAddress: companyRecord.officeAddress,
           }
@@ -296,9 +299,13 @@ export async function POST(request: Request) {
         plateNumberEn: v.plateNumberEn,
         plateNumberAr: v.plateNumberAr,
         vehicleModel: v.vehicleModel,
+        modelYear: v.modelYear ?? null,
+        vehicleColor: v.vehicleColor ?? null,
         vehicleType: v.vehicleType,
         seatCapacity: v.seatCapacity,
         operatingCardNumber: v.operatingCardNumber,
+        operatingCardIssueDate: v.operatingCardIssueDate ?? null,
+        operatingCardExpiryDate: v.operatingCardExpiryDate ?? null,
         chassisNumber: v.chassisNumber,
         sequenceNumber: v.sequenceNumber,
       })),
@@ -308,9 +315,13 @@ export async function POST(request: Request) {
             plateNumberEn: assignedVehicle.plateNumberEn,
             plateNumberAr: assignedVehicle.plateNumberAr,
             vehicleModel: assignedVehicle.vehicleModel,
+            modelYear: assignedVehicle.modelYear ?? null,
+            vehicleColor: assignedVehicle.vehicleColor ?? null,
             vehicleType: assignedVehicle.vehicleType,
             seatCapacity: assignedVehicle.seatCapacity,
             operatingCardNumber: assignedVehicle.operatingCardNumber,
+            operatingCardIssueDate: assignedVehicle.operatingCardIssueDate ?? null,
+            operatingCardExpiryDate: assignedVehicle.operatingCardExpiryDate ?? null,
             chassisNumber: assignedVehicle.chassisNumber,
             sequenceNumber: assignedVehicle.sequenceNumber,
           }

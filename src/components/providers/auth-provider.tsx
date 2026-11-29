@@ -41,6 +41,9 @@ export interface CachedCompanyProfile {
   nameAr: string;
   crNumber: string;
   tgaLicenseNumber: string;
+  tgaLicenseCity?: string | null;
+  tgaLicenseIssueDate?: string | null;
+  tgaLicenseExpiryDate?: string | null;
   logoUrl: string | null;
   officeAddress: string | null;
 }
@@ -50,9 +53,13 @@ export interface CachedAssignedVehicle {
   plateNumberEn: string;
   plateNumberAr: string;
   vehicleModel: string | null;
+  modelYear?: number | null;
+  vehicleColor?: string | null;
   vehicleType: string;
   seatCapacity: number;
   operatingCardNumber: string | null;
+  operatingCardIssueDate?: string | null;
+  operatingCardExpiryDate?: string | null;
   chassisNumber: string;
   sequenceNumber: string;
 }

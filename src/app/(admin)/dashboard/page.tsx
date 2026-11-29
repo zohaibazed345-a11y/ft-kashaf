@@ -143,7 +143,8 @@ export default function AdminDashboardPage() {
           nameAr: t('brand.company'),
           nameEn: 'FT International Services',
           crNumber: '7054629014',
-          tgaLicenseNumber: '-',
+          tgaLicenseNumber: '35/00009764',
+          tgaLicenseCity: 'Nufi / نفي',
         },
         driver: {
           ...mf.driver,
@@ -153,7 +154,7 @@ export default function AdminDashboardPage() {
         },
         vehicle: {
           ...mf.vehicle,
-          vehicleModel: mf.vehicle.vehicleModel ?? 'Hyundai Staria',
+          vehicleModel: mf.vehicle.vehicleModel ?? 'Hyundai STARIA',
           operatingCardNumber:
             mf.operatingCardNumber ?? mf.vehicle.operatingCardNumber ?? '-',
         },

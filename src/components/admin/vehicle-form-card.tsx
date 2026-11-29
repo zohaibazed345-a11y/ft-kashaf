@@ -13,11 +13,12 @@ import {
 import type { Vehicle } from '@/db/schema';
 
 const PLATE_TYPES = [
+  'PUBLIC_TRANSPORT',
+  'PASSENGER_BUS',
+  'GENERAL_TRANSPORT',
   'HEAVY_FREIGHT',
   'TRAILER',
-  'GENERAL_TRANSPORT',
   'REFRIGERATED',
-  'PASSENGER_BUS',
 ] as const;
 
 export interface VehicleFormPayload {
@@ -25,6 +26,12 @@ export interface VehicleFormPayload {
   plateNumberAr: string;
   plateNumberEn: string;
   plateType: string;
+  vehicleModel?: string | null;
+  modelYear?: number | null;
+  vehicleColor?: string | null;
+  operatingCardNumber?: string | null;
+  operatingCardIssueDate?: string | null;
+  operatingCardExpiryDate?: string | null;
   chassisNumber: string;
   sequenceNumber: string;
   status: 'ACTIVE' | 'MAINTENANCE' | 'INACTIVE';
@@ -55,7 +62,29 @@ export function VehicleFormCard({
   const [lettersEn, setLettersEn] = React.useState(initialParts.letters);
   const [digits, setDigits] = React.useState(initialParts.digits);
   const [plateType, setPlateType] = React.useState(
-    initialVehicle?.plateType ?? 'HEAVY_FREIGHT'
+    initialVehicle?.plateType ?? 'PUBLIC_TRANSPORT'
+  );
+  const [vehicleModel, setVehicleModel] = React.useState(
+    initialVehicle?.vehicleModel ?? 'Hyundai STARIA 2022'
+  );
+  const [modelYear, setModelYear] = React.useState(
+    initialVehicle?.modelYear ? String(initialVehicle.modelYear) : '2022'
+  );
+  const [vehicleColor, setVehicleColor] = React.useState(
+    initialVehicle?.vehicleColor ?? ''
+  );
+  const [operatingCardNumber, setOperatingCardNumber] = React.useState(
+    initialVehicle?.operatingCardNumber ?? ''
+  );
+  const [operatingCardIssueDate, setOperatingCardIssueDate] = React.useState(
+    initialVehicle?.operatingCardIssueDate
+      ? String(initialVehicle.operatingCardIssueDate).slice(0, 10)
+      : ''
+  );
+  const [operatingCardExpiryDate, setOperatingCardExpiryDate] = React.useState(
+    initialVehicle?.operatingCardExpiryDate
+      ? String(initialVehicle.operatingCardExpiryDate).slice(0, 10)
+      : ''
   );
   const [chassisNumber, setChassisNumber] = React.useState(
     initialVehicle?.chassisNumber ?? ''
@@ -94,11 +123,19 @@ export function VehicleFormCard({
       return;
     }
 
+    const parsedYear = modelYear.trim() ? Number(modelYear.trim()) : null;
+
     await onSubmit({
       ...(initialVehicle?.id ? { id: initialVehicle.id } : {}),
       plateNumberEn: formattedPlate.plateEn,
       plateNumberAr: formattedPlate.plateAr,
       plateType,
+      vehicleModel: vehicleModel.trim() || null,
+      modelYear: Number.isFinite(parsedYear) ? parsedYear : null,
+      vehicleColor: vehicleColor.trim() || null,
+      operatingCardNumber: operatingCardNumber.trim() || null,
+      operatingCardIssueDate: operatingCardIssueDate.trim() || null,
+      operatingCardExpiryDate: operatingCardExpiryDate.trim() || null,
       chassisNumber: chassisNumber.trim().toUpperCase(),
       sequenceNumber: sequenceNumber.trim(),
       status,
@@ -172,6 +209,84 @@ export function VehicleFormCard({
               onChange={(e) => setDigits(e.target.value)}
               placeholder="1234"
               className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-extrabold tracking-widest text-slate-deep focus:border-saudi-green focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label className="block text-sm font-bold text-slate-deep">
+              {isRtl ? 'طراز المركبة' : 'Vehicle Model'}
+            </label>
+            <input
+              type="text"
+              value={vehicleModel}
+              onChange={(e) => setVehicleModel(e.target.value)}
+              placeholder="Hyundai STARIA 2022"
+              className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-slate-deep">
+              {isRtl ? 'سنة الصنع' : 'Model Year'}
+            </label>
+            <input
+              type="number"
+              min={1990}
+              max={2040}
+              value={modelYear}
+              onChange={(e) => setModelYear(e.target.value)}
+              placeholder="2022"
+              className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-slate-deep">
+              {isRtl ? 'اللون' : 'Color'}
+            </label>
+            <input
+              type="text"
+              value={vehicleColor}
+              onChange={(e) => setVehicleColor(e.target.value)}
+              placeholder="اسود (Black)"
+              className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label className="block text-sm font-bold text-slate-deep">
+              {isRtl ? 'رقم بطاقة التشغيل (TGA)' : 'TGA Operation Card No.'}
+            </label>
+            <input
+              type="text"
+              value={operatingCardNumber}
+              onChange={(e) => setOperatingCardNumber(e.target.value)}
+              placeholder="35-00065886"
+              className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-slate-deep">
+              {isRtl ? 'تاريخ إصدار البطاقة' : 'Card Issue Date'}
+            </label>
+            <input
+              type="date"
+              value={operatingCardIssueDate}
+              onChange={(e) => setOperatingCardIssueDate(e.target.value)}
+              className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-bold text-slate-deep">
+              {isRtl ? 'تاريخ انتهاء البطاقة' : 'Card Expiry Date'}
+            </label>
+            <input
+              type="date"
+              value={operatingCardExpiryDate}
+              onChange={(e) => setOperatingCardExpiryDate(e.target.value)}
+              className="mt-1.5 min-h-[56px] w-full rounded-xl border-2 border-slate-300 bg-surface-pure px-4 text-base font-bold text-slate-deep focus:border-saudi-green focus:outline-none"
             />
           </div>
         </div>

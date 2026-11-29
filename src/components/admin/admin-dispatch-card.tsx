@@ -353,10 +353,11 @@ export function AdminDispatchCard({
           issuedAt: data.manifest?.createdAt ?? new Date().toISOString(),
           company: company ?? {
             id: 'company',
-            nameAr: 'شركة إف تي إنترناشونال للخدمات',
+            nameAr: 'شركة اف تي انترناشونال سيرفيسز',
             nameEn: 'FT International Services',
             crNumber: '7054629014',
-            tgaLicenseNumber: '-',
+            tgaLicenseNumber: '35/00009764',
+            tgaLicenseCity: 'Nufi / نفي',
           },
           driver: {
             id: selectedDriver.id,
@@ -376,7 +377,7 @@ export function AdminDispatchCard({
             plateNumberAr: selectedVehicle.plateNumberAr ?? selectedVehicle.plateNumberEn,
             plateNumberEn: selectedVehicle.plateNumberEn,
             plateType: selectedVehicle.plateType ?? 'PUBLIC_TRANSPORT',
-            vehicleModel: selectedVehicle.vehicleModel ?? 'Hyundai Staria',
+            vehicleModel: selectedVehicle.vehicleModel ?? 'Hyundai STARIA',
             operatingCardNumber:
               selectedVehicle.operatingCardNumber ?? selectedDriver.operatingCardNumber ?? '-',
             chassisNumber: selectedVehicle.chassisNumber ?? '-',

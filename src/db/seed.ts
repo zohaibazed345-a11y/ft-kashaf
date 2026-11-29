@@ -2,19 +2,18 @@ import { eq } from 'drizzle-orm';
 import { db } from './index';
 import { appUsers, companies, drivers, vehicles } from './schema';
 import { hashPassword } from '@/lib/auth/session';
+import {
+  FT_OFFICIAL_COMPANY,
+  FT_OFFICIAL_VEHICLES,
+} from '@/lib/compliance/ft-official-fleet';
 
 const FLEET_SEED_DRIVERS: ReadonlyArray<{
   pin: string | null;
   fullNameEn: string;
   fullNameAr: string;
-  plateEn: string;
-  plateAr: string;
-  seatCapacity?: number;
-  chassisNumber: string;
-  sequenceNumber: string;
+  vehiclePlateEn: string;
   identityNumber: string;
   driverCardNumber?: string | null;
-  operatingCardNumber?: string | null;
   licenseNumber: string;
   mobileNumber: string;
   email: string;
@@ -23,13 +22,9 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     pin: null,
     fullNameEn: 'Asif Khan Tanoli Abdul Hannan',
     fullNameAr: 'آصف خان تنولي عبدالمنان',
-    plateEn: '6845-STA',
-    plateAr: '٦٨٤٥ أ ط س',
-    chassisNumber: 'KMHSTARIA00006845',
-    sequenceNumber: '1000684501',
+    vehiclePlateEn: '6845-STA',
     identityNumber: '2625590191',
     driverCardNumber: '2625590191',
-    operatingCardNumber: '538241320',
     licenseNumber: 'DL-FT-0001',
     mobileNumber: '0535529206',
     email: 'driver1@ftinternational.sa',
@@ -38,13 +33,9 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     pin: '2',
     fullNameEn: 'Muhammad Asghar Sher Muhammad',
     fullNameAr: 'محمد أصغر شير محمد',
-    plateEn: '2670-NTA',
-    plateAr: '٢٦٧٠ أ ط ن',
-    chassisNumber: 'KMHSTARIA00002670',
-    sequenceNumber: '1000267002',
+    vehiclePlateEn: '2670-NTA',
     identityNumber: '2594266401',
     driverCardNumber: '2594266401',
-    operatingCardNumber: '240743320',
     licenseNumber: 'DL-FT-0002',
     mobileNumber: '0567429627',
     email: 'driver2@ftinternational.sa',
@@ -53,13 +44,9 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     pin: null,
     fullNameEn: 'Sheraz Kayani',
     fullNameAr: 'شيراز كياني',
-    plateEn: '3957-ATA',
-    plateAr: '٣٩٥٧ أ ط أ',
-    chassisNumber: 'KMHSTARIA00003957',
-    sequenceNumber: '1000395703',
+    vehiclePlateEn: '3957-ATA',
     identityNumber: '2588729703',
     driverCardNumber: '2588729703',
-    operatingCardNumber: '882355220',
     licenseNumber: 'DL-FT-0003',
     mobileNumber: '0590808893',
     email: 'driver3@ftinternational.sa',
@@ -68,13 +55,9 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     pin: null,
     fullNameEn: 'Muhammad Talha Abdullah',
     fullNameAr: 'محمد طلحة عبدالله',
-    plateEn: '6846-STA',
-    plateAr: '٦٨٤٦ أ ط س',
-    chassisNumber: 'KMHSTARIA00006846',
-    sequenceNumber: '1000684604',
+    vehiclePlateEn: '6846-STA',
     identityNumber: '2549946610',
     driverCardNumber: '2549946610',
-    operatingCardNumber: '148241320',
     licenseNumber: 'DL-FT-0004',
     mobileNumber: '0540649138',
     email: 'driver4@ftinternational.sa',
@@ -83,13 +66,9 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     pin: '5',
     fullNameEn: 'Jamshed Ahsan Muhammad Ahsan',
     fullNameAr: 'جمشيد أحسن محمد أحسن',
-    plateEn: 'SXA-8117',
-    plateAr: '٨١١٧ أ ص س',
-    chassisNumber: 'KMHSTARIA00008117',
-    sequenceNumber: '1000811705',
+    vehiclePlateEn: '8117-SXA',
     identityNumber: '2550780056',
     driverCardNumber: '2550780056',
-    operatingCardNumber: null,
     licenseNumber: 'DL-FT-0005',
     mobileNumber: '0531216225',
     email: 'driver5@ftinternational.sa',
@@ -98,40 +77,20 @@ const FLEET_SEED_DRIVERS: ReadonlyArray<{
     pin: '6',
     fullNameEn: 'Zain Ul Abedin Muhammad Ahsan',
     fullNameAr: 'زين العابدين محمد احسان',
-    plateEn: '7872-SXA',
-    plateAr: '٧٨٧٢ أ ص س',
-    seatCapacity: 11,
-    chassisNumber: 'KMHYA811BNU044110',
-    sequenceNumber: '116847120',
+    vehiclePlateEn: '6677-KDA',
     identityNumber: '2602169514',
     driverCardNumber: '2602169514',
-    operatingCardNumber: null,
     licenseNumber: 'DL-FT-0006',
     mobileNumber: '0537617561',
     email: 'driver6@ftinternational.sa',
-  },
-  {
-    pin: '99',
-    fullNameEn: 'Bilal Ahmed Tariq',
-    fullNameAr: 'بلال أحمد طارق',
-    plateEn: '9901-SXA',
-    plateAr: '٩٩٠١ أ ص س',
-    seatCapacity: 9,
-    chassisNumber: 'KMHSTARIA00009901',
-    sequenceNumber: '1000990199',
-    identityNumber: '2699001122',
-    driverCardNumber: '2699001122',
-    operatingCardNumber: '990824130',
-    licenseNumber: 'DL-FT-9901',
-    mobileNumber: '0509901122',
-    email: 'demo.driver@ftinternational.sa',
   },
 ];
 
 /**
  * Operator & Fleet Bootstrap Script
- * Idempotently inserts the operator company, ADMIN account, and the 5 fleet
- * Hyundai Staria vehicles + PIN-enabled drivers from the Drivers sheet.
+ * Idempotently upserts FT International Services (CR 7054629014 / TGA 35/00009764),
+ * the ADMIN account, all 6 official TGA Hyundai STARIA fleet vehicles, and the
+ * fleet drivers mapped to their official Operation Cards.
  */
 export async function bootstrapOperatorAccount(): Promise<void> {
   if (!process.env.POSTGRES_URL) {
@@ -141,25 +100,23 @@ export async function bootstrapOperatorAccount(): Promise<void> {
   }
 
   const requiredEnv = {
-    companyNameAr: process.env.BOOTSTRAP_COMPANY_NAME_AR?.trim(),
-    companyNameEn: process.env.BOOTSTRAP_COMPANY_NAME_EN?.trim(),
-    crNumber: process.env.BOOTSTRAP_CR_NUMBER?.trim(),
-    tgaLicenseNumber: process.env.BOOTSTRAP_TGA_LICENSE?.trim(),
+    companyNameAr:
+      process.env.BOOTSTRAP_COMPANY_NAME_AR?.trim() || FT_OFFICIAL_COMPANY.nameAr,
+    companyNameEn:
+      process.env.BOOTSTRAP_COMPANY_NAME_EN?.trim() || FT_OFFICIAL_COMPANY.nameEn,
+    crNumber:
+      process.env.BOOTSTRAP_CR_NUMBER?.trim() || FT_OFFICIAL_COMPANY.crNumber,
+    tgaLicenseNumber:
+      process.env.BOOTSTRAP_TGA_LICENSE?.trim() ||
+      FT_OFFICIAL_COMPANY.tgaLicenseNumber,
     adminEmail: process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase(),
     adminPassword: process.env.BOOTSTRAP_ADMIN_PASSWORD,
     adminMobile: process.env.BOOTSTRAP_ADMIN_MOBILE?.trim() ?? '+966500000000',
   };
 
-  if (
-    !requiredEnv.companyNameAr ||
-    !requiredEnv.companyNameEn ||
-    !requiredEnv.crNumber ||
-    !requiredEnv.tgaLicenseNumber ||
-    !requiredEnv.adminEmail ||
-    !requiredEnv.adminPassword
-  ) {
+  if (!requiredEnv.adminEmail || !requiredEnv.adminPassword) {
     throw new Error(
-      'Missing required BOOTSTRAP_* environment variables. Set BOOTSTRAP_COMPANY_NAME_AR, BOOTSTRAP_COMPANY_NAME_EN, BOOTSTRAP_CR_NUMBER, BOOTSTRAP_TGA_LICENSE, BOOTSTRAP_ADMIN_EMAIL, and BOOTSTRAP_ADMIN_PASSWORD.'
+      'Missing required BOOTSTRAP_ADMIN_EMAIL or BOOTSTRAP_ADMIN_PASSWORD environment variables.'
     );
   }
 
@@ -170,8 +127,21 @@ export async function bootstrapOperatorAccount(): Promise<void> {
       nameEn: requiredEnv.companyNameEn,
       crNumber: requiredEnv.crNumber,
       tgaLicenseNumber: requiredEnv.tgaLicenseNumber,
+      tgaLicenseCity: FT_OFFICIAL_COMPANY.tgaLicenseCity,
+      tgaLicenseIssueDate: FT_OFFICIAL_COMPANY.tgaLicenseIssueDate,
+      tgaLicenseExpiryDate: FT_OFFICIAL_COMPANY.tgaLicenseExpiryDate,
     })
-    .onConflictDoNothing()
+    .onConflictDoUpdate({
+      target: companies.crNumber,
+      set: {
+        nameAr: requiredEnv.companyNameAr,
+        nameEn: requiredEnv.companyNameEn,
+        tgaLicenseNumber: requiredEnv.tgaLicenseNumber,
+        tgaLicenseCity: FT_OFFICIAL_COMPANY.tgaLicenseCity,
+        tgaLicenseIssueDate: FT_OFFICIAL_COMPANY.tgaLicenseIssueDate,
+        tgaLicenseExpiryDate: FT_OFFICIAL_COMPANY.tgaLicenseExpiryDate,
+      },
+    })
     .returning({ id: companies.id });
 
   if (!company) {
@@ -199,41 +169,68 @@ export async function bootstrapOperatorAccount(): Promise<void> {
     })
     .onConflictDoNothing();
 
-  // Idempotently upsert the 5 Hyundai Staria fleet vehicles & drivers
-  for (const item of FLEET_SEED_DRIVERS) {
+  // 1. Idempotently upsert all 6 official TGA Operation Card vehicles
+  const vehicleByPlate = new Map<
+    string,
+    { id: string; operatingCardNumber: string }
+  >();
+
+  for (const v of FT_OFFICIAL_VEHICLES) {
     await db
       .insert(vehicles)
       .values({
         companyId: company.id,
-        plateNumberEn: item.plateEn,
-        plateNumberAr: item.plateAr,
-        plateType: 'PUBLIC_TRANSPORT',
-        vehicleType: 'H1_VAN',
-        vehicleModel: 'Hyundai Staria',
-        operatingCardNumber: item.operatingCardNumber ?? null,
-        seatCapacity: item.seatCapacity ?? 9,
-        chassisNumber: item.chassisNumber,
-        sequenceNumber: item.sequenceNumber,
+        plateNumberEn: v.plateNumberEn,
+        plateNumberAr: v.plateNumberAr,
+        plateType: v.plateType,
+        vehicleType: v.vehicleType,
+        vehicleModel: v.vehicleModel,
+        modelYear: v.modelYear,
+        vehicleColor: v.vehicleColor,
+        operatingCardNumber: v.operatingCardNumber,
+        operatingCardIssueDate: v.operatingCardIssueDate,
+        operatingCardExpiryDate: v.operatingCardExpiryDate,
+        seatCapacity: v.seatCapacity,
+        chassisNumber: v.chassisNumber,
+        sequenceNumber: v.sequenceNumber,
         status: 'ACTIVE',
       })
       .onConflictDoUpdate({
         target: vehicles.chassisNumber,
         set: {
-          plateNumberEn: item.plateEn,
-          plateNumberAr: item.plateAr,
-          vehicleModel: 'Hyundai Staria',
-          operatingCardNumber: item.operatingCardNumber ?? null,
-          seatCapacity: item.seatCapacity ?? 9,
-          sequenceNumber: item.sequenceNumber,
+          plateNumberEn: v.plateNumberEn,
+          plateNumberAr: v.plateNumberAr,
+          plateType: v.plateType,
+          vehicleType: v.vehicleType,
+          vehicleModel: v.vehicleModel,
+          modelYear: v.modelYear,
+          vehicleColor: v.vehicleColor,
+          operatingCardNumber: v.operatingCardNumber,
+          operatingCardIssueDate: v.operatingCardIssueDate,
+          operatingCardExpiryDate: v.operatingCardExpiryDate,
+          seatCapacity: v.seatCapacity,
+          sequenceNumber: v.sequenceNumber,
           status: 'ACTIVE',
         },
       });
 
-    const [vehicle] = await db
+    const [savedVehicle] = await db
       .select({ id: vehicles.id })
       .from(vehicles)
-      .where(eq(vehicles.chassisNumber, item.chassisNumber))
+      .where(eq(vehicles.chassisNumber, v.chassisNumber))
       .limit(1);
+
+    if (savedVehicle) {
+      vehicleByPlate.set(v.plateNumberEn, {
+        id: savedVehicle.id,
+        operatingCardNumber: v.operatingCardNumber,
+      });
+    }
+  }
+
+  // 2. Idempotently upsert the fleet drivers with matching official Operation Cards
+  for (const item of FLEET_SEED_DRIVERS) {
+    const assigned = vehicleByPlate.get(item.vehiclePlateEn);
 
     await db
       .insert(drivers)
@@ -250,8 +247,8 @@ export async function bootstrapOperatorAccount(): Promise<void> {
         iqamaExpiryDate: '2028-12-31',
         driverPin: item.pin,
         driverCardNumber: item.driverCardNumber ?? null,
-        operatingCardNumber: item.operatingCardNumber ?? null,
-        assignedVehicleId: vehicle?.id ?? null,
+        operatingCardNumber: assigned?.operatingCardNumber ?? null,
+        assignedVehicleId: assigned?.id ?? null,
         trackingStatus: 'OFFLINE',
       })
       .onConflictDoUpdate({
@@ -263,8 +260,8 @@ export async function bootstrapOperatorAccount(): Promise<void> {
           licenseNumber: item.licenseNumber,
           driverPin: item.pin,
           driverCardNumber: item.driverCardNumber ?? null,
-          operatingCardNumber: item.operatingCardNumber ?? null,
-          assignedVehicleId: vehicle?.id ?? null,
+          operatingCardNumber: assigned?.operatingCardNumber ?? null,
+          assignedVehicleId: assigned?.id ?? null,
         },
       });
 
@@ -298,7 +295,7 @@ export async function bootstrapOperatorAccount(): Promise<void> {
   }
 
   console.log(
-    'Operator company, ADMIN account, and 5 Hyundai Staria PIN drivers bootstrapped cleanly.'
+    `Operator company (${FT_OFFICIAL_COMPANY.tgaLicenseNumber}), ADMIN account, and ${FT_OFFICIAL_VEHICLES.length} official Hyundai STARIA vehicles bootstrapped cleanly.`
   );
 }
 

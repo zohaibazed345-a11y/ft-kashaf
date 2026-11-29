@@ -125,7 +125,7 @@ export function createEmptyWizardDraft(driverId: string = ''): KashafWizardDraft
     driverCardNumber: '',
     operatingCardNumber: '',
     vehicleId: '',
-    vehicleModel: 'Hyundai Staria',
+    vehicleModel: 'Hyundai STARIA',
     plateLettersEn: '',
     plateDigits: '',
     plateNumberEn: '',

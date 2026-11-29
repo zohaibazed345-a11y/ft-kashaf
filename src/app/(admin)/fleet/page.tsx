@@ -108,6 +108,9 @@ export default function AdminFleetPage() {
     return (
       v.plateNumberEn.toLowerCase().includes(q) ||
       v.plateNumberAr.toLowerCase().includes(q) ||
+      (v.vehicleModel ?? '').toLowerCase().includes(q) ||
+      (v.vehicleColor ?? '').toLowerCase().includes(q) ||
+      (v.operatingCardNumber ?? '').toLowerCase().includes(q) ||
       v.chassisNumber.toLowerCase().includes(q) ||
       v.sequenceNumber.toLowerCase().includes(q)
     );
@@ -233,7 +236,11 @@ export default function AdminFleetPage() {
                         </span>
                       </div>
                       <p className="mt-1 truncate text-xs font-bold text-slate-500">
-                        {v.plateType}
+                        {v.vehicleModel || 'Hyundai STARIA'}
+                        {v.modelYear && !(v.vehicleModel ?? '').includes(String(v.modelYear))
+                          ? ` • ${v.modelYear}`
+                          : ''}
+                        {v.vehicleColor ? ` • ${v.vehicleColor}` : ''}
                       </p>
                     </div>
                     <span
@@ -250,6 +257,24 @@ export default function AdminFleetPage() {
                   </div>
 
                   <dl className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <dt className="font-bold text-slate-500">
+                        {isRtl ? 'بطاقة التشغيل (TGA)' : 'TGA Operation Card'}
+                      </dt>
+                      <dd className="font-extrabold text-saudi-green-dark" dir="ltr">
+                        {v.operatingCardNumber || '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="font-bold text-slate-500">
+                        {isRtl ? 'صلاحية البطاقة' : 'Card Validity'}
+                      </dt>
+                      <dd className="font-bold text-slate-deep" dir="ltr">
+                        {v.operatingCardIssueDate || v.operatingCardExpiryDate
+                          ? `${String(v.operatingCardIssueDate ?? '—').slice(0, 10)} → ${String(v.operatingCardExpiryDate ?? '—').slice(0, 10)}`
+                          : '—'}
+                      </dd>
+                    </div>
                     <div>
                       <dt className="font-bold text-slate-500">VIN</dt>
                       <dd className="font-bold text-slate-deep" dir="ltr">

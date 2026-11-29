@@ -344,11 +344,11 @@ export default function DriverMinimalPage() {
       licenseNumber: driverProfile?.licenseNumber ?? prev.licenseNumber,
       driverCardNumber: driverProfile?.driverCardNumber ?? prev.driverCardNumber,
       operatingCardNumber:
-        driverProfile?.operatingCardNumber ??
         assignedVehicle?.operatingCardNumber ??
+        driverProfile?.operatingCardNumber ??
         prev.operatingCardNumber,
       vehicleId: assignedVehicle?.id ?? prev.vehicleId,
-      vehicleModel: assignedVehicle?.vehicleModel ?? prev.vehicleModel ?? 'Hyundai Staria',
+      vehicleModel: assignedVehicle?.vehicleModel ?? prev.vehicleModel ?? 'Hyundai STARIA',
       plateNumberEn: assignedVehicle?.plateNumberEn ?? prev.plateNumberEn,
       plateNumberAr: assignedVehicle?.plateNumberAr ?? prev.plateNumberAr,
       chassisNumber: assignedVehicle?.chassisNumber ?? prev.chassisNumber,
@@ -453,10 +453,13 @@ export default function DriverMinimalPage() {
         issuedAt: new Date().toISOString(),
         company: {
           id: companyProfile?.id ?? user?.companyId ?? 'ft-international',
-          nameAr: companyProfile?.nameAr ?? t('brand.company'),
+          nameAr: companyProfile?.nameAr ?? 'شركة اف تي انترناشونال سيرفيسز',
           nameEn: companyProfile?.nameEn ?? 'FT International Services',
           crNumber: companyProfile?.crNumber ?? '7054629014',
-          tgaLicenseNumber: companyProfile?.tgaLicenseNumber ?? '35/00009662',
+          tgaLicenseNumber: companyProfile?.tgaLicenseNumber ?? '35/00009764',
+          tgaLicenseCity: companyProfile?.tgaLicenseCity ?? 'Nufi / نفي',
+          tgaLicenseIssueDate: companyProfile?.tgaLicenseIssueDate ?? '2026-11-05',
+          tgaLicenseExpiryDate: companyProfile?.tgaLicenseExpiryDate ?? '2029-11-05',
           logoUrl: companyProfile?.logoUrl ?? null,
           officeAddress: companyProfile?.officeAddress ?? null,
         },
@@ -476,9 +479,14 @@ export default function DriverMinimalPage() {
           id: draft.vehicleId || 'vehicle',
           plateNumberAr: draft.plateNumberAr || draft.plateNumberEn || '-',
           plateNumberEn: draft.plateNumberEn || '-',
-          plateType: draft.vehicleModel || '-',
-          vehicleModel: draft.vehicleModel || '-',
-          operatingCardNumber: draft.operatingCardNumber || null,
+          plateType: draft.vehicleModel || 'PUBLIC_TRANSPORT',
+          vehicleModel: draft.vehicleModel || assignedVehicle?.vehicleModel || 'Hyundai STARIA',
+          modelYear: assignedVehicle?.modelYear ?? null,
+          vehicleColor: assignedVehicle?.vehicleColor ?? null,
+          operatingCardNumber:
+            draft.operatingCardNumber || assignedVehicle?.operatingCardNumber || null,
+          operatingCardIssueDate: assignedVehicle?.operatingCardIssueDate ?? null,
+          operatingCardExpiryDate: assignedVehicle?.operatingCardExpiryDate ?? null,
           chassisNumber: draft.chassisNumber || '-',
           sequenceNumber: draft.sequenceNumber || '-',
         },

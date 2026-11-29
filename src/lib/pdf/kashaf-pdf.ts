@@ -36,6 +36,9 @@ export interface KashafPdfInput {
     nameEn: string;
     crNumber: string;
     tgaLicenseNumber: string;
+    tgaLicenseCity?: string | null;
+    tgaLicenseIssueDate?: string | null;
+    tgaLicenseExpiryDate?: string | null;
     logoUrl?: string | null;
     officeAddress?: string | null;
   };
@@ -57,7 +60,11 @@ export interface KashafPdfInput {
     plateNumberEn: string;
     plateType: string;
     vehicleModel?: string | null;
+    modelYear?: number | null;
+    vehicleColor?: string | null;
     operatingCardNumber?: string | null;
+    operatingCardIssueDate?: string | null;
+    operatingCardExpiryDate?: string | null;
     chassisNumber: string;
     sequenceNumber: string;
   };
@@ -430,7 +437,7 @@ export async function generateKashafPdfBytes(
   }
 
   const companyNameEnUpper = sanitizeAscii(input.company.nameEn || 'FT International Services').toUpperCase();
-  const companyNameArDisplay = input.company.nameAr || 'شركة إف تي إنترناشونال سيرفيسز';
+  const companyNameArDisplay = input.company.nameAr || 'شركة اف تي انترناشونال سيرفيسز';
   const companyCrDisplay = sanitizeAscii(input.company.crNumber || '7054629014');
   const companyOfficeDisplay = sanitizeAscii(
     input.company.officeAddress ||
@@ -887,20 +894,44 @@ export async function generateKashafPdfBytes(
   y2 = drawBilingualSection(page2, y2, 'VEHICLE INFORMATION', 'بيانات المركبة');
   drawBilingualField(page2, y2, 'Vehicle Plate', 'رقم اللوحة', input.vehicle.plateNumberEn);
   y2 -= 20;
-  drawBilingualField(
-    page2,
-    y2,
-    'Vehicle Model',
-    'طراز ونوع المركبة',
-    input.vehicle.vehicleModel || input.vehicle.plateType || 'Hyundai Staria'
-  );
+  const baseModelDisplay =
+    input.vehicle.vehicleModel || input.vehicle.plateType || 'Hyundai STARIA';
+  const yearSuffix =
+    input.vehicle.modelYear && !baseModelDisplay.includes(String(input.vehicle.modelYear))
+      ? ` ${input.vehicle.modelYear}`
+      : '';
+  const colorAscii = input.vehicle.vehicleColor
+    ? sanitizeAscii(
+        input.vehicle.vehicleColor.match(/\(([^)]+)\)/)?.[1] ?? input.vehicle.vehicleColor
+      ).trim()
+    : '';
+  const modelLine = `${sanitizeAscii(baseModelDisplay)}${yearSuffix}${colorAscii ? ` | ${colorAscii}` : ''}`;
+  drawBilingualField(page2, y2, 'Vehicle Model', 'طراز ونوع المركبة', modelLine);
   y2 -= 20;
+  const opCardBase = input.vehicle.operatingCardNumber || input.cargo.sealNumber || '-';
+  const opCardValidity =
+    input.vehicle.operatingCardIssueDate && input.vehicle.operatingCardExpiryDate
+      ? ` (${String(input.vehicle.operatingCardIssueDate).slice(0, 10)} to ${String(input.vehicle.operatingCardExpiryDate).slice(0, 10)})`
+      : '';
   drawBilingualField(
     page2,
     y2,
     'Operating Card No.',
     'رقم بطاقة التشغيل',
-    input.vehicle.operatingCardNumber || input.cargo.sealNumber || '-'
+    `${opCardBase}${opCardValidity}`
+  );
+  y2 -= 20;
+  const tgaLicenseDisplay =
+    input.company.tgaLicenseNumber && input.company.tgaLicenseNumber !== '-'
+      ? input.company.tgaLicenseNumber
+      : '35/00009764';
+  const tgaCityAscii = sanitizeAscii(input.company.tgaLicenseCity || 'Nufi').replace(/\/.*$/, '').trim();
+  drawBilingualField(
+    page2,
+    y2,
+    'TGA License No.',
+    'رقم ترخيص النقل',
+    `${tgaLicenseDisplay}${tgaCityAscii ? ` | ${tgaCityAscii}` : ''}`
   );
   y2 -= 28;
 

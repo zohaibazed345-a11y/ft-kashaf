@@ -10,7 +10,11 @@ const createVehicleSchema = z.intersection(
   vehicleComplianceSchema,
   z.object({
     vehicleModel: z.string().trim().max(100).nullable().optional(),
+    modelYear: z.coerce.number().int().min(1990).max(2040).nullable().optional(),
+    vehicleColor: z.string().trim().max(60).nullable().optional(),
     operatingCardNumber: z.string().trim().max(80).nullable().optional(),
+    operatingCardIssueDate: z.string().trim().max(20).nullable().optional(),
+    operatingCardExpiryDate: z.string().trim().max(20).nullable().optional(),
   })
 );
 
@@ -21,7 +25,11 @@ const patchVehicleSchema = z.object({
   plateType: z.string().trim().min(2).optional(),
   vehicleType: z.enum(['BUS_49', 'COASTER_28', 'H1_VAN', 'GMC_VIP']).optional(),
   vehicleModel: z.string().trim().max(100).nullable().optional(),
+  modelYear: z.coerce.number().int().min(1990).max(2040).nullable().optional(),
+  vehicleColor: z.string().trim().max(60).nullable().optional(),
   operatingCardNumber: z.string().trim().max(80).nullable().optional(),
+  operatingCardIssueDate: z.string().trim().max(20).nullable().optional(),
+  operatingCardExpiryDate: z.string().trim().max(20).nullable().optional(),
   seatCapacity: z.coerce.number().int().min(4).max(70).optional(),
   chassisNumber: z.string().trim().length(17).optional(),
   sequenceNumber: z.string().trim().min(7).max(12).optional(),
@@ -97,7 +105,11 @@ export async function POST(request: Request) {
         plateType: data.plateType,
         vehicleType: data.vehicleType,
         vehicleModel: data.vehicleModel ?? null,
+        modelYear: data.modelYear ?? null,
+        vehicleColor: data.vehicleColor ?? null,
         operatingCardNumber: data.operatingCardNumber ?? null,
+        operatingCardIssueDate: data.operatingCardIssueDate || null,
+        operatingCardExpiryDate: data.operatingCardExpiryDate || null,
         seatCapacity: data.seatCapacity,
         chassisNumber: normalizedVin,
         sequenceNumber: data.sequenceNumber.trim(),
@@ -153,8 +165,20 @@ export async function PATCH(request: Request) {
         ...(updates.vehicleModel !== undefined
           ? { vehicleModel: updates.vehicleModel || null }
           : {}),
+        ...(updates.modelYear !== undefined
+          ? { modelYear: updates.modelYear ?? null }
+          : {}),
+        ...(updates.vehicleColor !== undefined
+          ? { vehicleColor: updates.vehicleColor || null }
+          : {}),
         ...(updates.operatingCardNumber !== undefined
           ? { operatingCardNumber: updates.operatingCardNumber || null }
+          : {}),
+        ...(updates.operatingCardIssueDate !== undefined
+          ? { operatingCardIssueDate: updates.operatingCardIssueDate || null }
+          : {}),
+        ...(updates.operatingCardExpiryDate !== undefined
+          ? { operatingCardExpiryDate: updates.operatingCardExpiryDate || null }
           : {}),
         ...(updates.seatCapacity ? { seatCapacity: updates.seatCapacity } : {}),
         ...(updates.chassisNumber

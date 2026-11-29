@@ -194,7 +194,7 @@ export default function DriverVoicePage() {
       if (found) {
         updateDraft({
           vehicleId: found.id,
-          vehicleModel: found.vehicleModel ?? 'Hyundai Staria',
+          vehicleModel: found.vehicleModel ?? 'Hyundai STARIA',
           plateNumberEn: found.plateNumberEn,
           plateNumberAr: found.plateNumberAr,
           operatingCardNumber: found.operatingCardNumber ?? '',
@@ -1004,7 +1004,7 @@ export default function DriverVoicePage() {
         driverRecord?.operatingCardNumber ??
         '',
       vehicleId: assignedVehicle?.id ?? '',
-      vehicleModel: assignedVehicle?.vehicleModel ?? 'Hyundai Staria',
+      vehicleModel: assignedVehicle?.vehicleModel ?? 'Hyundai STARIA',
       plateNumberEn: assignedVehicle?.plateNumberEn ?? '',
       plateNumberAr: assignedVehicle?.plateNumberAr ?? '',
       chassisNumber: assignedVehicle?.chassisNumber ?? '',
