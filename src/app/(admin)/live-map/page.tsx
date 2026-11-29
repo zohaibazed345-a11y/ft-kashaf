@@ -2,7 +2,15 @@
 
 import * as React from 'react';
 import dynamic from 'next/dynamic';
-import { Pause, Play, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  Pause,
+  Play,
+  Radio,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
 import { AppHeader } from '@/components/layout/app-header';
 import { RoleGate } from '@/components/auth/role-gate';
 import { Button } from '@/components/ui/button';
@@ -15,29 +23,27 @@ const LiveFleetMap = dynamic(
   { ssr: false }
 );
 
-type StatusFilter = 'ALL' | 'ONLINE' | 'SIGNAL_DELAYED' | 'LOCATION_OFF' | 'MOVING' | 'IDLE' | 'OFFLINE';
-
-function formatLiveDuration(sinceIso: string | null, serverNowMs: number): string {
-  if (!sinceIso) return '0s';
-  const sinceMs = Date.parse(sinceIso);
-  if (Number.isNaN(sinceMs)) return '0s';
-  const totalSec = Math.max(0, Math.floor((serverNowMs - sinceMs) / 1000));
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (hrs > 0) return `${hrs}h ${mins}m`;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
-}
+type StatusFilter =
+  | 'ALL'
+  | 'MOVING'
+  | 'IDLE'
+  | 'OVERSPEED'
+  | 'LOCATION_OFF'
+  | 'OFFLINE';
 
 const SIGNAL_DELAYED_THRESHOLD_MS = 25_000;
 const STALE_OFFLINE_THRESHOLD_MS = 120_000;
-const LIVE_MAP_POLL_INTERVAL_MS = 10_000;
+const LIVE_MAP_POLL_INTERVAL_MS = 8_000;
+const OVERSPEED_KMH = 135;
 
 export default function AdminLiveMapPage() {
-  const { dir, isRtl, t } = useLanguage();
+  const { dir, locale } = useLanguage();
   const [fleet, setFleet] = React.useState<LiveFleetUnit[]>([]);
   const [filter, setFilter] = React.useState<StatusFilter>('ALL');
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [selectedDriverId, setSelectedDriverId] = React.useState<string | null>(
+    null
+  );
   const [polling, setPolling] = React.useState(true);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -61,7 +67,10 @@ export default function AdminLiveMapPage() {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      const json = (await res.json()) as { fleet: LiveFleetUnit[]; serverTime?: string };
+      const json = (await res.json()) as {
+        fleet: LiveFleetUnit[];
+        serverTime?: string;
+      };
       if (json.serverTime) {
         const parsedServer = Date.parse(json.serverTime);
         if (!Number.isNaN(parsedServer)) {
@@ -99,109 +108,228 @@ export default function AdminLiveMapPage() {
 
   const serverNowMs = tickNowMs + serverOffsetMs;
 
-  const getLiveStatus = (u: LiveFleetUnit) => {
-    const isLocOff = u.locationState === 'OFF' || Boolean(u.locationOffSince);
-    const lastSeenMs = u.lastSeenAt ? Date.parse(u.lastSeenAt) : NaN;
-    const ageMs = Number.isNaN(lastSeenMs)
-      ? null
-      : Math.max(0, serverNowMs - lastSeenMs);
-    const isOffline =
-      !isLocOff &&
-      (u.telemetryStatus === 'OFFLINE' ||
-        ageMs === null ||
-        ageMs > STALE_OFFLINE_THRESHOLD_MS);
-    const isDelayed =
-      !isLocOff &&
-      !isOffline &&
-      ageMs !== null &&
-      ageMs > SIGNAL_DELAYED_THRESHOLD_MS;
-    return {
-      isLocOff,
-      isOffline,
-      isDelayed,
-      isOnline: !isLocOff && !isOffline && !isDelayed && ageMs !== null,
-    };
-  };
+  const classifyUnit = React.useCallback(
+    (u: LiveFleetUnit) => {
+      const isLocOff = u.locationState === 'OFF' || Boolean(u.locationOffSince);
+      const lastSeenMs = u.lastSeenAt ? Date.parse(u.lastSeenAt) : NaN;
+      const ageMs = Number.isNaN(lastSeenMs)
+        ? null
+        : Math.max(0, serverNowMs - lastSeenMs);
+      const isOffline =
+        !isLocOff &&
+        (u.telemetryStatus === 'OFFLINE' ||
+          u.trackingStatus === 'OFFLINE' ||
+          ageMs === null ||
+          ageMs > STALE_OFFLINE_THRESHOLD_MS);
+      const isOverspeed =
+        !isLocOff &&
+        !isOffline &&
+        u.trackingStatus === 'MOVING' &&
+        u.lastSpeedKmh !== null &&
+        u.lastSpeedKmh >= OVERSPEED_KMH;
+      const isMoving = !isLocOff && !isOffline && u.trackingStatus === 'MOVING';
+      const isDelayed =
+        !isLocOff &&
+        !isOffline &&
+        ageMs !== null &&
+        ageMs > SIGNAL_DELAYED_THRESHOLD_MS;
+      const isIdle = !isLocOff && !isOffline && (!isMoving || isDelayed);
+      return { isLocOff, isOffline, isOverspeed, isMoving, isIdle };
+    },
+    [serverNowMs]
+  );
 
   const counts = React.useMemo(() => {
-    let online = 0;
-    let delayed = 0;
+    let moving = 0;
+    let idle = 0;
+    let overspeed = 0;
     let locOff = 0;
     let offline = 0;
     for (const u of fleet) {
-      const s = getLiveStatus(u);
-      if (s.isLocOff) locOff += 1;
-      else if (s.isOffline) offline += 1;
-      else if (s.isDelayed) delayed += 1;
-      else online += 1;
+      const c = classifyUnit(u);
+      if (c.isOverspeed) overspeed += 1;
+      if (c.isLocOff) locOff += 1;
+      else if (c.isOffline) offline += 1;
+      else if (c.isMoving) moving += 1;
+      else idle += 1;
     }
-    return { online, delayed, locOff, offline };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fleet, serverNowMs]);
+    return { moving, idle, overspeed, locOff, offline };
+  }, [fleet, classifyUnit]);
 
-  const filteredFleet =
-    filter === 'ALL'
-      ? fleet
-      : filter === 'ONLINE'
-        ? fleet.filter((u) => getLiveStatus(u).isOnline)
-        : filter === 'SIGNAL_DELAYED'
-          ? fleet.filter((u) => getLiveStatus(u).isDelayed)
-          : filter === 'LOCATION_OFF'
-            ? fleet.filter((u) => getLiveStatus(u).isLocOff)
-            : filter === 'OFFLINE'
-              ? fleet.filter((u) => getLiveStatus(u).isOffline)
-              : fleet.filter((unit) => unit.trackingStatus === filter);
+  const filteredFleet = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return fleet.filter((u) => {
+      const c = classifyUnit(u);
+      if (filter === 'MOVING' && !c.isMoving) return false;
+      if (filter === 'IDLE' && !c.isIdle) return false;
+      if (filter === 'OVERSPEED' && !c.isOverspeed) return false;
+      if (filter === 'LOCATION_OFF' && !c.isLocOff) return false;
+      if (filter === 'OFFLINE' && !c.isOffline) return false;
+      if (!q) return true;
+      return (
+        u.fullNameEn.toLowerCase().includes(q) ||
+        u.fullNameAr.toLowerCase().includes(q) ||
+        u.mobileNumber.toLowerCase().includes(q) ||
+        (u.vehicle?.plateNumberEn ?? '').toLowerCase().includes(q) ||
+        (u.vehicle?.plateNumberAr ?? '').toLowerCase().includes(q) ||
+        (u.vehicle?.operatingCardNumber ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [fleet, filter, searchQuery, classifyUnit]);
 
-  const filters: StatusFilter[] = [
-    'ALL',
-    'ONLINE',
-    'SIGNAL_DELAYED',
-    'LOCATION_OFF',
-    'OFFLINE',
-    'MOVING',
-    'IDLE',
+  const labels = {
+    title:
+      locale === 'ar-SA'
+        ? 'مركز القيادة الحية للأسطول (60fps • قمر صناعي)'
+        : locale === 'ur-PK'
+          ? 'لائیو فلیٹ کمانڈ میپ (60fps • ارتھ ویو)'
+          : 'Live Fleet Command Map (60fps Earth View)',
+    subtitle:
+      locale === 'ar-SA'
+        ? 'تتبع تنبؤي فائق السلاسة كل ٨ ثوانٍ مع عرض القمر الصناعي ونقاط التفتيش السعودية'
+        : locale === 'ur-PK'
+          ? 'ہر 8 سیکنڈ میں 60fps لائیو اپ ڈیٹ، سیٹلائٹ ویو اور سعودی چیک پوسٹس'
+          : '60fps dead-reckoning telemetry every 8s • Satellite Earth View • KSA Checkpoints',
+    pause:
+      locale === 'ar-SA'
+        ? 'إيقاف التحديث'
+        : locale === 'ur-PK'
+          ? 'روکیں'
+          : 'Pause',
+    resume:
+      locale === 'ar-SA'
+        ? 'استئناف'
+        : locale === 'ur-PK'
+          ? 'جاری رکھیں'
+          : 'Resume',
+    refresh:
+      locale === 'ar-SA'
+        ? 'تحديث'
+        : locale === 'ur-PK'
+          ? 'ریفریش'
+          : 'Refresh',
+    searchPlaceholder:
+      locale === 'ar-SA'
+        ? 'ابحث باللوحة أو السائق أو بطاقة التشغيل...'
+        : locale === 'ur-PK'
+          ? 'پلیٹ، ڈرائیور یا TGA کارڈ تلاش کریں...'
+          : 'Search plate, driver, or TGA card...',
+  };
+
+  const filterChips: Array<{
+    key: StatusFilter;
+    label: string;
+    count: number;
+    tone: string;
+  }> = [
+    {
+      key: 'ALL',
+      label:
+        locale === 'ar-SA' ? 'الكل' : locale === 'ur-PK' ? 'سب' : 'All',
+      count: fleet.length,
+      tone: 'border-[#162657] bg-[#162657] text-white',
+    },
+    {
+      key: 'MOVING',
+      label:
+        locale === 'ar-SA'
+          ? 'متحرك'
+          : locale === 'ur-PK'
+            ? 'رواں دواں'
+            : 'Moving',
+      count: counts.moving,
+      tone: 'border-emerald-600 bg-emerald-600 text-white',
+    },
+    {
+      key: 'IDLE',
+      label:
+        locale === 'ar-SA'
+          ? 'متوقف'
+          : locale === 'ur-PK'
+            ? 'رکا ہوا'
+            : 'Idle',
+      count: counts.idle,
+      tone: 'border-amber-500 bg-amber-500 text-white',
+    },
+    {
+      key: 'OVERSPEED',
+      label:
+        locale === 'ar-SA'
+          ? 'تجاوز السرعة'
+          : locale === 'ur-PK'
+            ? 'تیز رفتاری'
+            : 'Overspeed',
+      count: counts.overspeed,
+      tone: 'border-red-600 bg-red-600 text-white',
+    },
+    ...(counts.locOff > 0
+      ? [
+          {
+            key: 'LOCATION_OFF' as StatusFilter,
+            label:
+              locale === 'ar-SA'
+                ? 'الموقع مغلق'
+                : locale === 'ur-PK'
+                  ? 'لوکیشن بند'
+                  : 'Location Off',
+            count: counts.locOff,
+            tone: 'border-red-700 bg-red-700 text-white',
+          },
+        ]
+      : []),
+    {
+      key: 'OFFLINE',
+      label:
+        locale === 'ar-SA'
+          ? 'غير متصل'
+          : locale === 'ur-PK'
+            ? 'آف لائن'
+            : 'Offline',
+      count: counts.offline,
+      tone: 'border-slate-600 bg-slate-600 text-white',
+    },
   ];
 
   return (
-    <div dir={dir} className="min-h-screen overflow-x-hidden bg-surface-pure text-slate-deep">
+    <div
+      dir={dir}
+      className="min-h-screen overflow-x-hidden bg-[#F5F7FB] text-slate-deep"
+    >
       <AppHeader portalMode="ADMIN" />
 
       <RoleGate allowedRoles={['ADMIN']}>
-        <main className="mx-auto max-w-6xl space-y-5 px-5 py-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
+        <main className="mx-auto max-w-7xl space-y-4 px-4 py-5 sm:px-6">
+          {/* Header Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="text-2xl font-extrabold text-slate-deep">
-                {isRtl
-                  ? 'خريطة تتبع الأسطول الحية (OpenStreetMap)'
-                  : 'Live Fleet GPS Map (OpenStreetMap)'}
-              </h1>
-              <p className="mt-1 text-sm font-semibold text-slate-600">
-                {isRtl
-                  ? 'تحديث تلقائي كل ١٠ ثوانٍ بدون أي واجهات خرائط مدفوعة'
-                  : 'Auto-polling every 10 seconds — 100% free OpenStreetMap tiles'}
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />
+                <h1 className="text-xl font-extrabold text-[#162657] sm:text-2xl">
+                  {labels.title}
+                </h1>
+              </div>
+              <p className="mt-0.5 text-xs font-semibold text-slate-600 sm:text-sm">
+                {labels.subtitle}
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-700 sm:inline-flex">
+                <Radio className="h-3.5 w-3.5" />
+                {polling ? '8s LIVE' : 'PAUSED'}
+              </span>
+
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setPolling((prev) => !prev)}
               >
                 {polling ? (
-                  <Pause className="h-5 w-5" />
+                  <Pause className="h-4 w-4" />
                 ) : (
-                  <Play className="h-5 w-5" />
+                  <Play className="h-4 w-4" />
                 )}
-                <span>
-                  {polling
-                    ? isRtl
-                      ? 'إيقاف التحديث'
-                      : 'Pause Polling'
-                    : isRtl
-                      ? 'استئناف التحديث'
-                      : 'Resume Polling'}
-                </span>
+                <span>{polling ? labels.pause : labels.resume}</span>
               </Button>
 
               <Button
@@ -211,116 +339,78 @@ export default function AdminLiveMapPage() {
                 onClick={() => void fetchFleet()}
               >
                 <RefreshCw
-                  className={`h-5 w-5 ${loading ? 'animate-spin' : ''}`}
+                  className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
                 />
-                <span>{isRtl ? 'تحديث الآن' : 'Refresh'}</span>
+                <span>{labels.refresh}</span>
               </Button>
             </div>
           </div>
 
-          {/* Summary & Status Filters */}
-          <div className="flex flex-wrap gap-2">
-            {filters.map((f) => {
-              const active = filter === f;
-              const label =
-                f === 'ALL'
-                  ? `${isRtl ? 'الكل' : 'All'} (${fleet.length})`
-                  : f === 'ONLINE'
-                    ? `${isRtl ? 'متصل' : 'Online'} (${counts.online})`
-                    : f === 'SIGNAL_DELAYED'
-                      ? `${isRtl ? 'تأخر الإشارة' : 'Signal Delayed'} (${counts.delayed})`
-                      : f === 'LOCATION_OFF'
-                        ? `${isRtl ? 'الموقع مغلق' : 'Location Off'} (${counts.locOff})`
-                        : f === 'OFFLINE'
-                          ? `${isRtl ? 'غير متصل' : 'Offline'} (${counts.offline})`
-                          : t(`gps.${f}`);
-              return (
+          {/* Floating Fleet Summary & Quick Filter + Search HUD Bar */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {filterChips.map((chip) => {
+                const active = filter === chip.key;
+                return (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={() => setFilter(chip.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-extrabold transition-all ${
+                      active
+                        ? chip.tone
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-[#162657]'
+                    }`}
+                  >
+                    {chip.key === 'OVERSPEED' && chip.count > 0 && (
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {chip.label} ({chip.count})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="relative w-full lg:w-72">
+              <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={labels.searchPlaceholder}
+                className="w-full rounded-xl border-2 border-slate-200 bg-slate-50 py-2 ps-9 pe-8 text-xs font-bold text-slate-deep placeholder:text-slate-400 focus:border-[#162657] focus:bg-white focus:outline-none"
+              />
+              {searchQuery && (
                 <button
-                  key={f}
                   type="button"
-                  onClick={() => setFilter(f)}
-                  className={`min-h-[44px] rounded-xl border-2 px-4 py-1.5 text-xs font-extrabold transition-colors ${
-                    active
-                      ? 'border-saudi-green bg-saudi-green text-surface-pure'
-                      : 'border-slate-300 bg-surface-muted text-slate-deep hover:border-saudi-green'
-                  }`}
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                 >
-                  {label}
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              );
-            })}
+              )}
+            </div>
           </div>
 
           {error && (
             <div
               role="alert"
-              className="rounded-xl border-2 border-offline-amber bg-offline-amber-light p-4 text-sm font-bold text-slate-deep"
+              className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-3.5 text-sm font-bold text-amber-900"
             >
               {error}
             </div>
           )}
 
-          {/* Live Driver Telemetry Cards with Ticking Duration Counters */}
-          {filteredFleet.length > 0 && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredFleet.map((u) => {
-                const s = getLiveStatus(u);
-                const locOffDuration = s.isLocOff
-                  ? formatLiveDuration(u.locationOffSince ?? u.lastSeenAt, serverNowMs)
-                  : null;
-                const delayedDuration = s.isDelayed
-                  ? formatLiveDuration(u.signalDelayedSince ?? u.lastSeenAt, serverNowMs)
-                  : null;
-                return (
-                  <div
-                    key={u.driverId}
-                    className="flex flex-col justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-extrabold text-slate-deep">
-                          {isRtl ? u.fullNameAr : u.fullNameEn}
-                        </p>
-                        <p className="truncate text-xs font-semibold text-slate-500">
-                          {u.vehicle ? u.vehicle.plateNumberEn : '—'} • {u.mobileNumber}
-                        </p>
-                      </div>
-                      {s.isOnline && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
-                          <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                          {isRtl ? 'مباشر' : 'Online'}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {s.isLocOff && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-extrabold text-red-800">
-                          {isRtl ? 'الموقع مغلق' : 'Location Off'} • {locOffDuration}
-                        </span>
-                      )}
-                      {s.isDelayed && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-900">
-                          {isRtl ? 'تأخر الإشارة' : 'Signal Delayed'} • {delayedDuration}
-                        </span>
-                      )}
-                      {s.isOffline && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-700">
-                          {u.lastSeenAt
-                            ? `${isRtl ? 'غير متصل' : 'Offline'} • ${formatLiveDuration(u.lastSeenAt, serverNowMs)}`
-                            : isRtl
-                              ? 'غير متصل • لا توجد إشارة'
-                              : 'Offline • No Signal Yet'}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <LiveFleetMap fleet={filteredFleet} />
+          {/* 60fps Earth-View Command Map + Telemetry HUD */}
+          <LiveFleetMap
+            fleet={filteredFleet}
+            serverNowMs={serverNowMs}
+            selectedDriverId={selectedDriverId}
+            onSelectDriver={setSelectedDriverId}
+          />
         </main>
       </RoleGate>
     </div>

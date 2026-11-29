@@ -16,6 +16,7 @@ export interface LiveFleetUnit {
   lastLat: number | null;
   lastLng: number | null;
   lastSpeedKmh: number | null;
+  lastHeading: number | null;
   lastSeenAt: string | null;
   lastLocationAt: string | null;
   locationOffSince: string | null;
@@ -24,6 +25,10 @@ export interface LiveFleetUnit {
     plateNumberAr: string;
     plateNumberEn: string;
     plateType: string;
+    vehicleModel: string | null;
+    modelYear: number | null;
+    vehicleColor: string | null;
+    operatingCardNumber: string | null;
   } | null;
   activeManifest: {
     manifestNumber: string;
@@ -31,10 +36,14 @@ export interface LiveFleetUnit {
     destinationCity: string;
     borderCrossing: string | null;
     status: string;
+    pdfBlobUrl: string | null;
+    sha256Hash: string | null;
   } | null;
   recentTrail: Array<{
     latitude: number;
     longitude: number;
+    heading: number | null;
+    speedKmh: number | null;
     recordedAt: string;
   }>;
 }
@@ -42,7 +51,29 @@ export interface LiveFleetUnit {
 const SIGNAL_DELAYED_THRESHOLD_MS = 25 * 1000;
 const STALE_MOVING_THRESHOLD_MS = 45 * 1000;
 const STALE_OFFLINE_THRESHOLD_MS = 2 * 60 * 1000;
-const TRAIL_POINTS_PER_DRIVER = 10;
+const TRAIL_POINTS_PER_DRIVER = 12;
+
+function computeBearingDeg(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number | null {
+  const dLat = Math.abs(lat2 - lat1);
+  const dLng = Math.abs(lng2 - lng1);
+  // Ignore tiny GPS jitter (< ~5m)
+  if (dLat < 0.00004 && dLng < 0.00004) return null;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const deltaLambda = toRad(lng2 - lng1);
+  const y = Math.sin(deltaLambda) * Math.cos(phi2);
+  const x =
+    Math.cos(phi1) * Math.sin(phi2) -
+    Math.sin(phi1) * Math.cos(phi2) * Math.cos(deltaLambda);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
 
 export async function GET(request: Request) {
   try {
@@ -75,7 +106,7 @@ export async function GET(request: Request) {
         .select()
         .from(vehicles)
         .where(eq(vehicles.companyId, session.companyId)),
-      // Fetch up to 10 latest breadcrumb points per driver independently so one active
+      // Fetch up to 12 latest breadcrumb points per driver independently so one active
       // driver can never starve other drivers' trails.
       Promise.all(
         driverIds.map((driverId) =>
@@ -84,6 +115,8 @@ export async function GET(request: Request) {
               driverId: driverLocations.driverId,
               latitude: driverLocations.latitude,
               longitude: driverLocations.longitude,
+              heading: driverLocations.heading,
+              speedKmh: driverLocations.speedKmh,
               recordedAt: driverLocations.recordedAt,
             })
             .from(driverLocations)
@@ -105,7 +138,13 @@ export async function GET(request: Request) {
 
     const trailByDriver = new Map<
       string,
-      Array<{ latitude: number; longitude: number; recordedAt: string }>
+      Array<{
+        latitude: number;
+        longitude: number;
+        heading: number | null;
+        speedKmh: number | null;
+        recordedAt: string;
+      }>
     >();
 
     for (const rows of perDriverLocationRows) {
@@ -114,11 +153,23 @@ export async function GET(request: Request) {
       trailByDriver.set(
         dId,
         rows
-          .map((loc) => ({
-            latitude: Number(loc.latitude),
-            longitude: Number(loc.longitude),
-            recordedAt: loc.recordedAt.toISOString(),
-          }))
+          .map((loc) => {
+            const parsedHeading = loc.heading !== null ? Number(loc.heading) : null;
+            const parsedSpeed = loc.speedKmh !== null ? Number(loc.speedKmh) : null;
+            return {
+              latitude: Number(loc.latitude),
+              longitude: Number(loc.longitude),
+              heading:
+                parsedHeading !== null && Number.isFinite(parsedHeading)
+                  ? ((parsedHeading % 360) + 360) % 360
+                  : null,
+              speedKmh:
+                parsedSpeed !== null && Number.isFinite(parsedSpeed)
+                  ? parsedSpeed
+                  : null,
+              recordedAt: loc.recordedAt.toISOString(),
+            };
+          })
           .filter(
             (pt) => Number.isFinite(pt.latitude) && Number.isFinite(pt.longitude)
           )
@@ -128,10 +179,11 @@ export async function GET(request: Request) {
     const serverNowMs = Date.now();
     const fleet: LiveFleetUnit[] = driverRows.map((d) => {
       const mf = latestManifestByDriver.get(d.id) ?? null;
-      const veh = mf
-        ? vehicleById.get(mf.vehicleId) ?? null
-        : d.assignedVehicleId
-          ? vehicleById.get(d.assignedVehicleId) ?? null
+      const veh = d.assignedVehicleId
+        ? vehicleById.get(d.assignedVehicleId) ??
+          (mf ? vehicleById.get(mf.vehicleId) ?? null : null)
+        : mf
+          ? vehicleById.get(mf.vehicleId) ?? null
           : null;
 
       const rawGpsState = d.gpsState;
@@ -191,6 +243,29 @@ export async function GET(request: Request) {
       const parsedLat = d.lastLat !== null ? Number(d.lastLat) : null;
       const parsedLng = d.lastLng !== null ? Number(d.lastLng) : null;
 
+      const chronologicalTrail = (trailByDriver.get(d.id) ?? []).slice().reverse();
+      let resolvedHeading: number | null = null;
+      for (let i = chronologicalTrail.length - 1; i >= 0; i--) {
+        if (chronologicalTrail[i].heading !== null) {
+          resolvedHeading = chronologicalTrail[i].heading;
+          break;
+        }
+      }
+      if (resolvedHeading === null && chronologicalTrail.length >= 2) {
+        for (let i = chronologicalTrail.length - 1; i >= 1; i--) {
+          const b = computeBearingDeg(
+            chronologicalTrail[i - 1].latitude,
+            chronologicalTrail[i - 1].longitude,
+            chronologicalTrail[i].latitude,
+            chronologicalTrail[i].longitude
+          );
+          if (b !== null) {
+            resolvedHeading = b;
+            break;
+          }
+        }
+      }
+
       return {
         driverId: d.id,
         fullNameAr: d.fullNameAr,
@@ -203,6 +278,7 @@ export async function GET(request: Request) {
         lastLat: parsedLat !== null && Number.isFinite(parsedLat) ? parsedLat : null,
         lastLng: parsedLng !== null && Number.isFinite(parsedLng) ? parsedLng : null,
         lastSpeedKmh: d.lastSpeedKmh !== null ? Number(d.lastSpeedKmh) : null,
+        lastHeading: resolvedHeading,
         lastSeenAt: lastSeenIso,
         lastLocationAt: lastLocationIso,
         locationOffSince: locationOffSinceIso,
@@ -212,6 +288,10 @@ export async function GET(request: Request) {
               plateNumberAr: veh.plateNumberAr,
               plateNumberEn: veh.plateNumberEn,
               plateType: veh.plateType,
+              vehicleModel: veh.vehicleModel ?? null,
+              modelYear: veh.modelYear ?? null,
+              vehicleColor: veh.vehicleColor ?? null,
+              operatingCardNumber: veh.operatingCardNumber ?? null,
             }
           : null,
         activeManifest: mf
@@ -221,9 +301,11 @@ export async function GET(request: Request) {
               destinationCity: mf.destinationCity,
               borderCrossing: mf.borderCrossing,
               status: mf.status,
+              pdfBlobUrl: mf.pdfBlobUrl ?? null,
+              sha256Hash: mf.sha256Hash ?? null,
             }
           : null,
-        recentTrail: (trailByDriver.get(d.id) ?? []).reverse(),
+        recentTrail: chronologicalTrail,
       };
     });
 
