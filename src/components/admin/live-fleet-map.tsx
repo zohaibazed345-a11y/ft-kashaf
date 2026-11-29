@@ -49,7 +49,7 @@ const EARTH_RADIUS_M = 6_371_000;
 const TELEPORT_SNAP_METERS = 5_000;
 const MAX_WAYPOINT_QUEUE = 25;
 
-export type MapStyleMode = 'hybrid' | 'satellite' | 'voyager' | 'dark';
+export type MapStyleMode = 'hybrid' | 'satellite' | 'street' | 'dark';
 
 interface QueuedWaypoint {
   lat: number;
@@ -383,10 +383,9 @@ function updateMarkerDomInPlace(
 }
 
 /**
- * Single unified 100% keyless MapLibre GL StyleSpecification hosting all 4 raster
- * basemaps (Esri Satellite, Hybrid Labels, CARTO Voyager, CARTO Dark) plus GPU GeoJSON
- * layers. Switching styles toggles layer visibility with zero flicker and preserves
- * camera center, zoom, pitch, bearing, and all GeoJSON overlays.
+ * Single unified 100% keyless MapLibre GL StyleSpecification hosting 4 visually-verified
+ * zero-key raster basemaps (Esri Satellite, Esri Hybrid Roads+Labels, OpenStreetMap Street,
+ * and Esri Dark Gray Command) plus GPU GeoJSON layers. Zero CARTO/Mapbox/Google keys.
  */
 function buildKeylessMapStyle(): StyleSpecification {
   return {
@@ -401,38 +400,48 @@ function buildKeylessMapStyle(): StyleSpecification {
         maxzoom: 19,
         attribution: 'Tiles &copy; Esri &mdash; World Imagery',
       },
-      'carto-labels': {
+      'esri-roads': {
         type: 'raster',
         tiles: [
-          'https://a.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png',
-          'https://b.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png',
-          'https://c.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png',
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
         ],
         tileSize: 256,
         maxzoom: 19,
-        attribution: '&copy; CARTO',
+        attribution: '&copy; Esri',
       },
-      'carto-voyager': {
+      'esri-labels': {
         type: 'raster',
         tiles: [
-          'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-          'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-          'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
         ],
         tileSize: 256,
         maxzoom: 19,
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        attribution: '&copy; Esri',
       },
-      'carto-dark': {
+      'osm-street': {
         type: 'raster',
-        tiles: [
-          'https://a.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}@2x.png',
-          'https://b.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}@2x.png',
-          'https://c.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}@2x.png',
-        ],
+        tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
         tileSize: 256,
         maxzoom: 19,
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        attribution: '&copy; OpenStreetMap contributors',
+      },
+      'esri-dark-base': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 16,
+        attribution: '&copy; Esri Dark Gray Canvas',
+      },
+      'esri-dark-ref': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 16,
+        attribution: '&copy; Esri',
       },
       'selected-trail': {
         type: 'geojson',
@@ -472,22 +481,36 @@ function buildKeylessMapStyle(): StyleSpecification {
         layout: { visibility: 'visible' },
       },
       {
-        id: 'basemap-carto-labels',
+        id: 'basemap-esri-roads',
         type: 'raster',
-        source: 'carto-labels',
-        paint: { 'raster-opacity': 0.94 },
+        source: 'esri-roads',
+        paint: { 'raster-opacity': 0.85 },
         layout: { visibility: 'visible' },
       },
       {
-        id: 'basemap-carto-voyager',
+        id: 'basemap-esri-labels',
         type: 'raster',
-        source: 'carto-voyager',
+        source: 'esri-labels',
+        paint: { 'raster-opacity': 0.96 },
+        layout: { visibility: 'visible' },
+      },
+      {
+        id: 'basemap-osm-street',
+        type: 'raster',
+        source: 'osm-street',
         layout: { visibility: 'none' },
       },
       {
-        id: 'basemap-carto-dark',
+        id: 'basemap-esri-dark-base',
         type: 'raster',
-        source: 'carto-dark',
+        source: 'esri-dark-base',
+        layout: { visibility: 'none' },
+      },
+      {
+        id: 'basemap-esri-dark-ref',
+        type: 'raster',
+        source: 'esri-dark-ref',
+        paint: { 'raster-opacity': 0.95 },
         layout: { visibility: 'none' },
       },
       {
@@ -765,9 +788,11 @@ export default function LiveFleetMap({
         }
       };
       setVis('basemap-esri-imagery', mapStyle === 'hybrid' || mapStyle === 'satellite');
-      setVis('basemap-carto-labels', mapStyle === 'hybrid');
-      setVis('basemap-carto-voyager', mapStyle === 'voyager');
-      setVis('basemap-carto-dark', mapStyle === 'dark');
+      setVis('basemap-esri-roads', mapStyle === 'hybrid');
+      setVis('basemap-esri-labels', mapStyle === 'hybrid');
+      setVis('basemap-osm-street', mapStyle === 'street');
+      setVis('basemap-esri-dark-base', mapStyle === 'dark');
+      setVis('basemap-esri-dark-ref', mapStyle === 'dark');
     };
 
     if (mapReadyRef.current) {
@@ -1346,18 +1371,18 @@ export default function LiveFleetMap({
         : locale === 'ur-PK'
           ? 'سیٹلائٹ'
           : 'Satellite Earth',
-    voyager:
+    street:
       locale === 'ar-SA'
         ? 'خريطة الطرق'
         : locale === 'ur-PK'
           ? 'اسٹریٹ میپ'
-          : 'CARTO Voyager',
+          : 'Street Map',
     dark:
       locale === 'ar-SA'
         ? 'الوضع الليلي'
         : locale === 'ur-PK'
           ? 'ڈارک کمانڈ'
-          : 'CARTO Dark',
+          : 'Dark Command',
   };
 
   return (
@@ -1388,7 +1413,7 @@ export default function LiveFleetMap({
               <span className="hidden items-center gap-1 px-2 text-[11px] font-extrabold text-slate-300 sm:inline-flex">
                 <Layers className="h-3.5 w-3.5 text-[#F47C20]" />
               </span>
-              {(['hybrid', 'satellite', 'voyager', 'dark'] as MapStyleMode[]).map(
+              {(['hybrid', 'satellite', 'street', 'dark'] as MapStyleMode[]).map(
                 (mode) => (
                   <button
                     key={mode}
