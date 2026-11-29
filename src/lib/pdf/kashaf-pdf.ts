@@ -832,7 +832,7 @@ export async function generateKashafPdfBytes(
   // Customer box details
   drawEn(page1, customerName.slice(0, 24), col0X + 8, y1 - 28, 7.8, deepSlate, true);
   drawArRight(page1, 'معتمد نظاما', col0X + boxW - 8, y1 - 56, 8, statusOkGreen, true);
-  // Carrier box details + optional driver signature
+  // Carrier box details + driver signature or crisp digital verification approval
   drawEn(page1, companyNameEnUpper.slice(0, 24), col1X + 8, y1 - 24, 7.4, brandNavy, true);
   drawEn(page1, `Unified No: ${companyCrDisplay}`, col1X + 8, y1 - 36, 7, mutedGray, false);
   if (signatureImage) {
@@ -842,6 +842,9 @@ export async function generateKashafPdfBytes(
       width: 110,
       height: 30,
     });
+  } else {
+    drawEn(page1, 'Digitally Verified', col1X + 8, y1 - 54, 7.6, statusOkGreen, true);
+    drawArRight(page1, 'معتمد إلكترونياً', col1X + boxW - 8, y1 - 66, 7.8, statusOkGreen, true);
   }
   // Company Stamp box — center circular blue FT International Services stamp cleanly
   if (stampImage) {
@@ -1122,6 +1125,18 @@ export async function generateKashafPdfBytes(
       width: 105,
       height: 28,
     });
+  } else {
+    drawEn(page4, 'Digitally Verified', margin + 8, y4 - 46, 8, statusOkGreen, true);
+    drawEn(
+      page4,
+      `Driver ID: ${sanitizeAscii(input.driver.identityNumber)}`,
+      margin + 8,
+      y4 - 57,
+      7,
+      mutedGray,
+      false
+    );
+    drawArRight(page4, 'معتمد إلكترونياً', margin + 287, y4 - 52, 8, statusOkGreen, true);
   }
   // Right box: Company Approval (224pt wide) + Circular Blue Stamp (50x50)
   const compBoxX = margin + 307;

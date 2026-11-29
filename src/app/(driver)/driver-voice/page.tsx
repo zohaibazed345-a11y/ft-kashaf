@@ -27,6 +27,7 @@ import { useAuth } from '@/components/providers/auth-provider';
 import { useLanguage } from '@/components/providers/language-provider';
 import { useOfflineStatus } from '@/hooks/use-offline-status';
 import { useDriverGps } from '@/hooks/use-driver-gps';
+import { useKashafPdfActions } from '@/hooks/use-kashaf-pdf-actions';
 import { PinLoginScreen } from '@/components/driver/pin-login-screen';
 import { LocationRequiredGate } from '@/components/driver/location-required-gate';
 import {
@@ -46,7 +47,6 @@ import {
   createEmptyWizardDraft,
   normalizeIsoDate,
   saveActiveWizardDraft,
-  saveDraftToManifestStore,
   type KashafWizardDraft,
   type PassengerDraftRow,
 } from '@/lib/driver/wizard-draft';
@@ -54,14 +54,15 @@ import {
   getOrCreateDeviceId,
   loadOfflineAuthSession,
 } from '@/lib/offline/auth-session';
-import { getCachedMasterData } from '@/lib/offline/offline-store';
+import {
+  getCachedMasterData,
+  saveOfflineManifest,
+} from '@/lib/offline/offline-store';
 import { runTwoWaySync } from '@/lib/offline/sync-engine';
 import { extractPassengersFromFiles } from '@/lib/passengers/client-ocr';
-import { generateKashafPdfBlob } from '@/lib/pdf/kashaf-pdf';
-import {
-  saveKashafPdfLocally,
-  shareKashafPdfNative,
-} from '@/lib/native/file-share-bridge';
+import { captureSingleManifestPoint } from '@/lib/telemetry/gps-tracker';
+import { buildDriverKashafPdfInput } from '@/lib/pdf/build-driver-kashaf-input';
+import type { KashafPdfInput } from '@/lib/pdf/kashaf-pdf';
 import type { VoiceCopilotResponse } from '@/app/api/v1/voice/copilot/route';
 
 interface FtNativeTtsBridge {
@@ -81,15 +82,6 @@ function getNativeTtsBridge(): FtNativeTtsBridge | null {
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
-function uint8ToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
-
 function getAuthHeaders(includeJson = true): Record<string, string> {
   const session = loadOfflineAuthSession();
   const headers: Record<string, string> = {};
@@ -101,10 +93,19 @@ function getAuthHeaders(includeJson = true): Record<string, string> {
 }
 
 export default function DriverVoicePage() {
-  const { user, isAuthenticated, isLoading: authLoading, logout } = useAuth();
-  const { dir, locale } = useLanguage();
+  const {
+    user,
+    driverProfile,
+    companyProfile,
+    isAuthenticated,
+    isLoading: authLoading,
+    logout,
+  } = useAuth();
+  const { dir, locale, t } = useLanguage();
   const { isOnline } = useOfflineStatus();
   const gps = useDriverGps();
+  const { generateAndSaveLocal, generateAndShare, archiveToCloud } =
+    useKashafPdfActions();
 
   const [company, setCompany] = React.useState<Company | null>(null);
   const [driverRecord, setDriverRecord] = React.useState<Driver | null>(null);
@@ -142,8 +143,7 @@ export default function DriverVoicePage() {
   const [generatingPdf, setGeneratingPdf] = React.useState(false);
   const [generatedResult, setGeneratedResult] = React.useState<{
     manifestNumber: string;
-    pdfBlob: Blob;
-    uri?: string;
+    pdfInput: KashafPdfInput;
   } | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -905,7 +905,28 @@ export default function DriverVoicePage() {
         draft.customerName.trim() ||
         draft.umrahGroupName.trim() ||
         draft.passengers[0]?.fullName ||
-        'Individual / Walk-in';
+        'Umrah Group';
+
+      // Silent background GPS capture if not yet stamped (matches /driver/page.tsx)
+      let capturedGps = draft.gpsStamp;
+      const effectiveDriverId =
+        draft.driverId || driverProfile?.id || user?.driverId || user?.userId || '';
+      if (!capturedGps && effectiveDriverId) {
+        try {
+          const sample = await captureSingleManifestPoint({
+            driverId: effectiveDriverId,
+            vehicleId: draft.vehicleId || vehicleRecord?.id || undefined,
+            manifestId: draft.id,
+          });
+          capturedGps = {
+            latitude: sample.latitude,
+            longitude: sample.longitude,
+            recordedAt: sample.recordedAt,
+          };
+        } catch {
+          // Proceed cleanly even if GPS fix times out
+        }
+      }
 
       const finalizedDraft: KashafWizardDraft = {
         ...draft,
@@ -914,154 +935,96 @@ export default function DriverVoicePage() {
         umrahGroupName: effectiveCustomer,
         checkpointName: effectiveCheckpoint ?? '',
         borderCrossing: effectiveCheckpoint ?? '',
+        gpsStamp: capturedGps ?? null,
         status: 'ISSUED',
       };
 
-      const generated = await generateKashafPdfBlob({
-        manifestNumber: effectiveManifestNum,
-        status: 'ISSUED',
-        issuedAt: new Date().toISOString(),
-        company: company ?? {
-          id: user?.companyId ?? 'company',
-          nameAr: 'شركة إف تي إنترناشونال للخدمات',
-          nameEn: 'FT International Services',
-          crNumber: '7054629014',
-          tgaLicenseNumber: '-',
-        },
-        driver: {
-          id: finalizedDraft.driverId || user?.driverId || 'driver',
-          fullNameAr: finalizedDraft.driverNameAr || driverRecord?.fullNameAr || 'سائق',
-          fullNameEn: finalizedDraft.driverNameEn || driverRecord?.fullNameEn || 'Driver',
-          identityType: finalizedDraft.identityType || 'IQAMA',
-          identityNumber: finalizedDraft.identityNumber || driverRecord?.identityNumber || '-',
-          nationality: finalizedDraft.nationality || driverRecord?.nationality || '-',
-          licenseNumber: finalizedDraft.licenseNumber || driverRecord?.licenseNumber || '-',
-          licenseExpiryDate: driverRecord?.licenseExpiryDate ?? '-',
-          mobileNumber: driverRecord?.mobileNumber ?? '-',
-          driverCardNumber: finalizedDraft.driverCardNumber || finalizedDraft.identityNumber || '-',
-        },
-        vehicle: {
-          id: finalizedDraft.vehicleId || vehicleRecord?.id || 'vehicle',
-          plateNumberAr: finalizedDraft.plateNumberAr || vehicleRecord?.plateNumberAr || '-',
-          plateNumberEn: finalizedDraft.plateNumberEn || vehicleRecord?.plateNumberEn || '-',
-          plateType: vehicleRecord?.plateType ?? 'PUBLIC_TRANSPORT',
-          vehicleModel: finalizedDraft.vehicleModel || vehicleRecord?.vehicleModel || 'Hyundai Staria',
-          operatingCardNumber:
-            finalizedDraft.operatingCardNumber || vehicleRecord?.operatingCardNumber || '-',
-          chassisNumber: finalizedDraft.chassisNumber || vehicleRecord?.chassisNumber || '-',
-          sequenceNumber: finalizedDraft.sequenceNumber || vehicleRecord?.sequenceNumber || '-',
-        },
-        route: {
-          originCity: finalizedDraft.originCity,
-          destinationCity: finalizedDraft.destinationCity,
-          borderCrossing: effectiveCheckpoint,
-        },
-        cargo: {
-          descriptionAr: effectiveCustomer,
-          descriptionEn: effectiveCustomer,
-          totalWeightKg: String(finalizedDraft.passengers.length),
-          sealNumber: null,
-        },
-        trip: {
-          tripDate: finalizedDraft.tripDate,
-          tripTime: finalizedDraft.tripTime,
-          customerName: effectiveCustomer,
-          notes: finalizedDraft.notes || null,
-        },
-        passengers: finalizedDraft.passengers,
-        inspectionChecklist: finalizedDraft.inspectionChecklist,
-        signatureDataUrl: null,
+      const pdfInput = buildDriverKashafPdfInput({
+        draft: finalizedDraft,
+        company: companyProfile ?? company,
+        driverProfile: driverRecord ?? driverProfile,
+        vehicle: vehicleRecord,
+        user,
+        fallbackCompanyNameAr: t('brand.company'),
+        customerNameOverride: effectiveCustomer,
+        gpsOverride: capturedGps ?? null,
+        signatureDataUrlOverride: null,
+        baseUrl: typeof window !== 'undefined' ? window.location.origin : undefined,
       });
 
-      finalizedDraft.sha256Hash = generated.sha256Hash;
-      updateDraft(finalizedDraft);
-
-      // Persist locally first (offline-safe)
-      await saveDraftToManifestStore(finalizedDraft);
-
-      // Push directly to /api/v1/sync/push + archive PDF so it appears immediately in Admin Panel
-      if (isOnline && finalizedDraft.driverId && finalizedDraft.vehicleId) {
-        try {
-          const pushItemId = Date.now();
-          const idempotencyKey =
-            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-              ? crypto.randomUUID()
-              : finalizedDraft.id;
-
-          await fetch('/api/v1/sync/push', {
-            method: 'POST',
-            headers: getAuthHeaders(true),
-            body: JSON.stringify({
-              items: [
-                {
-                  id: pushItemId,
-                  idempotencyKey,
-                  entityType: 'MANIFEST',
-                  actionType: 'VOICE_CREATE',
-                  timestamp: Date.now(),
-                  payload: {
-                    manifestId: finalizedDraft.id,
-                    manifestNumber: effectiveManifestNum,
-                    driverId: finalizedDraft.driverId,
-                    vehicleId: finalizedDraft.vehicleId,
-                    originCity: finalizedDraft.originCity,
-                    destinationCity: finalizedDraft.destinationCity,
-                    borderCrossing: effectiveCheckpoint,
-                    checkpointName: effectiveCheckpoint,
-                    tripType: finalizedDraft.tripType || 'AIRPORT_PICKUP',
-                    umrahGroupName: effectiveCustomer,
-                    customerName: effectiveCustomer,
-                    mutamerCount: finalizedDraft.passengers.length,
-                    tripDate: finalizedDraft.tripDate,
-                    tripTime: finalizedDraft.tripTime,
-                    operatingCardNumber: finalizedDraft.operatingCardNumber || null,
-                    driverCardNumber: finalizedDraft.driverCardNumber || null,
-                    notes: finalizedDraft.notes || null,
-                    inspectionChecklist: finalizedDraft.inspectionChecklist,
-                    passengers: finalizedDraft.passengers,
-                    status: 'ISSUED',
-                    sha256Hash: generated.sha256Hash,
-                  },
-                },
-              ],
-            }),
-          });
-
-          await fetch('/api/v1/manifests/archive', {
-            method: 'POST',
-            headers: getAuthHeaders(true),
-            body: JSON.stringify({
-              manifestId: finalizedDraft.id,
-              manifestNumber: effectiveManifestNum,
-              driverId: finalizedDraft.driverId,
-              sha256Hash: generated.sha256Hash,
-              pdfBase64: uint8ToBase64(generated.pdfBytes),
-              signatureDataUrl: null,
-            }),
-          }).catch(() => {});
-        } catch {
-          // Offline queue already has it for automatic sync when online
-        }
+      const savedLocal = await generateAndSaveLocal(pdfInput);
+      if (!savedLocal) {
+        throw new Error('Failed to generate and save Kashaf PDF');
       }
 
-      const saved = await saveKashafPdfLocally({
-        fileName: effectiveManifestNum,
-        pdfBytes: generated.pdfBytes,
-      });
+      finalizedDraft.sha256Hash = savedLocal.pdf.sha256Hash;
+      updateDraft(finalizedDraft);
+
+      // Persist offline manifest & sync queue identically to /driver/page.tsx
+      const now = Date.now();
+      await saveOfflineManifest(
+        {
+          id: finalizedDraft.id,
+          manifestNumber: effectiveManifestNum,
+          driverId: effectiveDriverId,
+          vehicleId: finalizedDraft.vehicleId || vehicleRecord?.id || '',
+          status: 'ISSUED',
+          syncStatus: 'PENDING_SYNC',
+          payload: {
+            manifestId: finalizedDraft.id,
+            manifestNumber: effectiveManifestNum,
+            driverId: effectiveDriverId,
+            vehicleId: finalizedDraft.vehicleId || vehicleRecord?.id || '',
+            originCity: finalizedDraft.originCity,
+            destinationCity: finalizedDraft.destinationCity,
+            borderCrossing: effectiveCheckpoint,
+            checkpointName: effectiveCheckpoint,
+            tripType: finalizedDraft.tripType || 'AIRPORT_PICKUP',
+            tripDate: finalizedDraft.tripDate,
+            tripTime: finalizedDraft.tripTime,
+            customerName: effectiveCustomer,
+            umrahGroupName: effectiveCustomer,
+            mutamerCount:
+              finalizedDraft.passengers.length || Number(finalizedDraft.mutamerCount) || 0,
+            operatingCardNumber:
+              finalizedDraft.operatingCardNumber ||
+              vehicleRecord?.operatingCardNumber ||
+              null,
+            driverCardNumber:
+              finalizedDraft.driverCardNumber ||
+              driverProfile?.driverCardNumber ||
+              null,
+            notes: finalizedDraft.notes?.trim() || null,
+            manifestRequest: 'REQUESTED',
+            manifestStatus: 'ISSUED',
+            inspectionChecklist:
+              finalizedDraft.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST,
+            passengers: finalizedDraft.passengers,
+            status: 'ISSUED',
+            sha256Hash: savedLocal.pdf.sha256Hash,
+          },
+          sha256Hash: savedLocal.pdf.sha256Hash,
+          updatedAt: now,
+          createdAt: now,
+        },
+        'MANIFEST_SIGN'
+      );
+
+      if (isOnline && effectiveDriverId) {
+        void archiveToCloud(pdfInput, {
+          manifestId: finalizedDraft.id,
+          driverId: effectiveDriverId,
+        }).catch(() => {});
+        void runTwoWaySync().catch(() => {});
+      }
 
       setGeneratedResult({
         manifestNumber: effectiveManifestNum,
-        pdfBlob: generated.pdfBlob,
-        uri: saved.uri,
+        pdfInput,
       });
 
       if (shareAfter) {
-        await shareKashafPdfNative({
-          title: `Kashaf ${effectiveManifestNum}`,
-          fileName: effectiveManifestNum,
-          uri: saved.uri,
-          pdfBlob: generated.pdfBlob,
-        });
+        await generateAndShare(pdfInput);
       }
     } catch (err: unknown) {
       setError(
@@ -1717,14 +1680,7 @@ export default function DriverVoicePage() {
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  void shareKashafPdfNative({
-                    title: `Kashaf ${generatedResult.manifestNumber}`,
-                    fileName: generatedResult.manifestNumber,
-                    uri: generatedResult.uri,
-                    pdfBlob: generatedResult.pdfBlob,
-                  })
-                }
+                onClick={() => void generateAndShare(generatedResult.pdfInput)}
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-black text-white hover:bg-emerald-700"
               >
                 <Share2 className="h-4 w-4" />
