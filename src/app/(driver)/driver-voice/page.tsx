@@ -3,23 +3,20 @@
 import * as React from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
+  ArrowUpDown,
+  Bus,
   CheckCircle2,
   ClipboardCheck,
-  FileText,
+  Download,
+  FileCheck2,
   Globe,
   Loader2,
-  LogOut,
-  MapPin,
   Mic,
   MicOff,
   RotateCcw,
   Send,
   Share2,
-  ShieldCheck,
   Sparkles,
-  Trash2,
-  Upload,
-  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -28,8 +25,11 @@ import { useLanguage } from '@/components/providers/language-provider';
 import { useOfflineStatus } from '@/hooks/use-offline-status';
 import { useDriverGps } from '@/hooks/use-driver-gps';
 import { useKashafPdfActions } from '@/hooks/use-kashaf-pdf-actions';
+import { LanguageSwitcher } from '@/components/ui/language-switcher';
+import { FtPreloader } from '@/components/common/ft-preloader';
 import { PinLoginScreen } from '@/components/driver/pin-login-screen';
 import { LocationRequiredGate } from '@/components/driver/location-required-gate';
+import { PassengersDrawer } from '@/components/driver/passengers-drawer';
 import {
   DEFAULT_INSPECTION_CHECKLIST,
   type Company,
@@ -40,6 +40,7 @@ import {
 import {
   KSA_CHECKPOINTS,
   KSA_CITIES,
+  UMRAH_STANDARD_CORRIDORS,
   generateKashafManifestNumber,
   resolveCheckpointsForRoute,
 } from '@/lib/compliance/ksa-corridors';
@@ -48,7 +49,6 @@ import {
   normalizeIsoDate,
   saveActiveWizardDraft,
   type KashafWizardDraft,
-  type PassengerDraftRow,
 } from '@/lib/driver/wizard-draft';
 import {
   getOrCreateDeviceId,
@@ -59,7 +59,6 @@ import {
   saveOfflineManifest,
 } from '@/lib/offline/offline-store';
 import { runTwoWaySync } from '@/lib/offline/sync-engine';
-import { extractPassengersFromFiles } from '@/lib/passengers/client-ocr';
 import { captureSingleManifestPoint } from '@/lib/telemetry/gps-tracker';
 import { buildDriverKashafPdfInput } from '@/lib/pdf/build-driver-kashaf-input';
 import type { KashafPdfInput } from '@/lib/pdf/kashaf-pdf';
@@ -78,7 +77,6 @@ function getNativeTtsBridge(): FtNativeTtsBridge | null {
   return w.FtNativeTts ?? null;
 }
 
-// Tiny valid silent WAV used to synchronously unlock HTML5 <audio> inside user gesture
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
@@ -98,18 +96,27 @@ export default function DriverVoicePage() {
     driverProfile,
     companyProfile,
     isAuthenticated,
-    isLoading: authLoading,
-    logout,
+    isLoading,
   } = useAuth();
-  const { dir, locale, t } = useLanguage();
+  const { dir, locale, isRtl, t } = useLanguage();
   const { isOnline } = useOfflineStatus();
   const gps = useDriverGps();
-  const { generateAndSaveLocal, generateAndShare, archiveToCloud } =
-    useKashafPdfActions();
+  const {
+    isGenerating,
+    isSaving,
+    isSharing,
+    error: pdfError,
+    generateAndSaveLocal,
+    generateAndShare,
+    archiveToCloud,
+  } = useKashafPdfActions();
 
+  const [mounted, setMounted] = React.useState(false);
   const [company, setCompany] = React.useState<Company | null>(null);
   const [driverRecord, setDriverRecord] = React.useState<Driver | null>(null);
-  const [vehicleRecord, setVehicleRecord] = React.useState<Vehicle | null>(null);
+  const [availableVehicles, setAvailableVehicles] = React.useState<Vehicle[]>([]);
+  const [assignedVehicle, setAssignedVehicle] = React.useState<Vehicle | null>(null);
+  const [customerIndex, setCustomerIndex] = React.useState<number>(-1);
 
   const [draft, setDraft] = React.useState<KashafWizardDraft>(() => {
     const d = createEmptyWizardDraft();
@@ -120,32 +127,25 @@ export default function DriverVoicePage() {
     return d;
   });
 
-  // Voice recording & Co-Pilot state
+  // Voice recording & English-only male Co-Pilot state
   const [recording, setRecording] = React.useState(false);
   const [recordingSec, setRecordingSec] = React.useState(0);
   const [audioLevels, setAudioLevels] = React.useState<number[]>([20, 35, 25, 45, 30, 40, 22]);
   const [processingVoice, setProcessingVoice] = React.useState(false);
   const [ttsEnabled, setTtsEnabled] = React.useState(true);
+  const [isSpeaking, setIsSpeaking] = React.useState(false);
   const [textCommand, setTextCommand] = React.useState('');
 
   const [detectedLanguage, setDetectedLanguage] = React.useState<string | null>(null);
-  const [detectedLanguageCode, setDetectedLanguageCode] = React.useState<string>('en-US');
-  const [isSpeaking, setIsSpeaking] = React.useState(false);
   const [lastTranscript, setLastTranscript] = React.useState<string | null>(null);
   const [assistantReply, setAssistantReply] = React.useState<string | null>(null);
-  const [highlightedPaxIndices, setHighlightedPaxIndices] = React.useState<number[]>([]);
 
-  // OCR upload state
-  const [extractingDocs, setExtractingDocs] = React.useState(false);
-  const [ocrStatus, setOcrStatus] = React.useState<string | null>(null);
-
-  // Generation & Share state
-  const [generatingPdf, setGeneratingPdf] = React.useState(false);
-  const [generatedResult, setGeneratedResult] = React.useState<{
-    manifestNumber: string;
-    pdfInput: KashafPdfInput;
-  } | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  // Manifest submission state
+  const [submitting, setSubmitting] = React.useState(false);
+  const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
+  const [issuedHash, setIssuedHash] = React.useState<string | null>(null);
+  const [lastPdfInput, setLastPdfInput] = React.useState<KashafPdfInput | null>(null);
+  const [formError, setFormError] = React.useState<string | null>(null);
 
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const mediaStreamRef = React.useRef<MediaStream | null>(null);
@@ -155,6 +155,10 @@ export default function DriverVoicePage() {
   const audioContextRef = React.useRef<AudioContext | null>(null);
   const ttsAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const audioUnlockedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const unlockHtmlAudio = React.useCallback(() => {
     if (audioUnlockedRef.current || !ttsAudioRef.current) return;
@@ -183,7 +187,26 @@ export default function DriverVoicePage() {
     });
   }, []);
 
-  // Load driver, vehicle, and company master data on login
+  const selectVehicle = React.useCallback(
+    (vehicleId: string) => {
+      const found = availableVehicles.find((v) => v.id === vehicleId) ?? null;
+      setAssignedVehicle(found);
+      if (found) {
+        updateDraft({
+          vehicleId: found.id,
+          vehicleModel: found.vehicleModel ?? 'Hyundai Staria',
+          plateNumberEn: found.plateNumberEn,
+          plateNumberAr: found.plateNumberAr,
+          operatingCardNumber: found.operatingCardNumber ?? '',
+          chassisNumber: found.chassisNumber,
+          sequenceNumber: found.sequenceNumber,
+        });
+      }
+    },
+    [availableVehicles, updateDraft]
+  );
+
+  // Hydrate driver, vehicles, and company master data
   React.useEffect(() => {
     if (!isAuthenticated || !user) return;
     let cancelled = false;
@@ -212,31 +235,44 @@ export default function DriverVoicePage() {
         null;
       setDriverRecord(matchedDriver);
 
+      const vehiclesList = cachedVehicles ?? [];
+      setAvailableVehicles(vehiclesList);
+
       const matchedVehicle =
         (matchedDriver?.assignedVehicleId
-          ? cachedVehicles?.find((v) => v.id === matchedDriver.assignedVehicleId)
+          ? vehiclesList.find((v) => v.id === matchedDriver.assignedVehicleId)
           : null) ??
-        cachedVehicles?.[0] ??
+        vehiclesList[0] ??
         null;
-      setVehicleRecord(matchedVehicle);
+      setAssignedVehicle(matchedVehicle);
 
-      if (matchedDriver || matchedVehicle) {
+      if (matchedDriver || matchedVehicle || driverProfile) {
         setDraft((prev) => ({
           ...prev,
-          driverId: matchedDriver?.id ?? user.driverId ?? prev.driverId,
-          driverNameAr: matchedDriver?.fullNameAr ?? prev.driverNameAr,
-          driverNameEn: matchedDriver?.fullNameEn ?? prev.driverNameEn,
-          identityType: (matchedDriver?.identityType as KashafWizardDraft['identityType']) ?? prev.identityType,
-          identityNumber: matchedDriver?.identityNumber ?? prev.identityNumber,
-          nationality: matchedDriver?.nationality ?? prev.nationality,
-          licenseNumber: matchedDriver?.licenseNumber ?? prev.licenseNumber,
+          driverId: matchedDriver?.id ?? driverProfile?.id ?? user.driverId ?? prev.driverId,
+          driverNameAr:
+            matchedDriver?.fullNameAr ?? driverProfile?.fullNameAr ?? prev.driverNameAr,
+          driverNameEn:
+            matchedDriver?.fullNameEn ?? driverProfile?.fullNameEn ?? prev.driverNameEn,
+          identityType:
+            ((matchedDriver?.identityType ?? driverProfile?.identityType) as KashafWizardDraft['identityType']) ??
+            prev.identityType,
+          identityNumber:
+            matchedDriver?.identityNumber ?? driverProfile?.identityNumber ?? prev.identityNumber,
+          nationality:
+            matchedDriver?.nationality ?? driverProfile?.nationality ?? prev.nationality,
+          licenseNumber:
+            matchedDriver?.licenseNumber ?? driverProfile?.licenseNumber ?? prev.licenseNumber,
           driverCardNumber:
             matchedDriver?.driverCardNumber ??
+            driverProfile?.driverCardNumber ??
             matchedDriver?.identityNumber ??
+            driverProfile?.identityNumber ??
             prev.driverCardNumber,
           operatingCardNumber:
             matchedVehicle?.operatingCardNumber ??
             matchedDriver?.operatingCardNumber ??
+            driverProfile?.operatingCardNumber ??
             prev.operatingCardNumber,
           vehicleId: matchedVehicle?.id ?? prev.vehicleId,
           vehicleModel: matchedVehicle?.vehicleModel ?? prev.vehicleModel,
@@ -252,9 +288,9 @@ export default function DriverVoicePage() {
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, user, isOnline]);
+  }, [isAuthenticated, user, driverProfile, isOnline]);
 
-  // Start live 8s GPS + native Android foreground service once gate is GRANTED_ALWAYS
+  // Start 8s live GPS + native Android foreground service
   React.useEffect(() => {
     if (!isAuthenticated || !user?.driverId || gps.gateState !== 'GRANTED_ALWAYS') {
       return;
@@ -262,7 +298,7 @@ export default function DriverVoicePage() {
 
     void gps.startTracking({
       driverId: user.driverId,
-      vehicleId: vehicleRecord?.id,
+      vehicleId: assignedVehicle?.id,
       intervalMs: 8000,
       isOnline,
     });
@@ -285,13 +321,13 @@ export default function DriverVoicePage() {
           driverId: user.driverId,
           driverSessionId: session?.driverSessionId ?? '',
           deviceId: getOrCreateDeviceId(),
-          vehicleId: vehicleRecord?.id ?? '',
+          vehicleId: assignedVehicle?.id ?? '',
           authToken: session?.accessToken ?? '',
         });
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthenticated, user?.driverId, gps.gateState, vehicleRecord?.id, isOnline]);
+  }, [isAuthenticated, user?.driverId, gps.gateState, assignedVehicle?.id, isOnline]);
 
   // Cleanup audio streams on unmount
   React.useEffect(() => {
@@ -299,7 +335,7 @@ export default function DriverVoicePage() {
       if (analyserIntervalRef.current) window.clearInterval(analyserIntervalRef.current);
       if (recordingTimerRef.current) window.clearInterval(recordingTimerRef.current);
       if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
       }
       if (audioContextRef.current) {
         void audioContextRef.current.close().catch(() => {});
@@ -333,9 +369,7 @@ export default function DriverVoicePage() {
       window.removeEventListener('ft-tts-state', handleNativeTtsState);
       try {
         getNativeTtsBridge()?.stop?.();
-        if (ttsAudioRef.current) {
-          ttsAudioRef.current.pause();
-        }
+        if (ttsAudioRef.current) ttsAudioRef.current.pause();
         if ('speechSynthesis' in window) {
           window.speechSynthesis.cancel();
           window.speechSynthesis.onvoiceschanged = null;
@@ -410,9 +444,7 @@ export default function DriverVoicePage() {
           const playPromise = el.play();
           if (playPromise && typeof playPromise.then === 'function') {
             playPromise
-              .then(() => {
-                setIsSpeaking(true);
-              })
+              .then(() => setIsSpeaking(true))
               .catch(() => {
                 setIsSpeaking(false);
                 finish(false);
@@ -427,66 +459,51 @@ export default function DriverVoicePage() {
     []
   );
 
-  const speakWithBrowserSynthesis = React.useCallback(
-    (text: string): boolean => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        return false;
-      }
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = 'en-US';
-        utter.pitch = 0.82;
-        utter.rate = 0.98;
-        utter.volume = 1.0;
+  const speakWithBrowserSynthesis = React.useCallback((text: string): boolean => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return false;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'en-US';
+      utter.pitch = 0.82;
+      utter.rate = 0.98;
+      utter.volume = 1.0;
 
-        const voices = window.speechSynthesis.getVoices();
-        if (voices.length > 0) {
-          const englishVoices = voices.filter((v) =>
-            v.lang.toLowerCase().startsWith('en')
+      const voices = window.speechSynthesis.getVoices();
+      if (voices.length > 0) {
+        const englishVoices = voices.filter((v) =>
+          v.lang.toLowerCase().startsWith('en')
+        );
+        const isMaleEn = (v: SpeechSynthesisVoice) => {
+          const n = v.name.toLowerCase();
+          return (
+            (n.includes('male') && !n.includes('female')) ||
+            /\b(david|mark|daniel|rishi|george|alex|guy|christopher|google uk english male)\b/.test(n)
           );
-          const isMaleEn = (v: SpeechSynthesisVoice) => {
-            const n = v.name.toLowerCase();
-            return (
-              (n.includes('male') && !n.includes('female')) ||
-              /\b(david|mark|daniel|rishi|george|alex|guy|christopher|google uk english male)\b/.test(
-                n
-              )
-            );
-          };
-          const matchedVoice =
-            englishVoices.find(isMaleEn) ??
-            englishVoices.find((v) =>
-              v.name.toLowerCase().includes('google us english')
-            ) ??
-            englishVoices.find((v) => v.lang.toLowerCase() === 'en-us') ??
-            englishVoices[0];
-          if (matchedVoice) {
-            utter.voice = matchedVoice;
-          }
-        }
-
-        utter.onstart = () => setIsSpeaking(true);
-        utter.onend = () => setIsSpeaking(false);
-        utter.onerror = () => setIsSpeaking(false);
-        window.speechSynthesis.speak(utter);
-        return true;
-      } catch {
-        setIsSpeaking(false);
-        return false;
+        };
+        const matchedVoice =
+          englishVoices.find(isMaleEn) ??
+          englishVoices.find((v) => v.name.toLowerCase().includes('google us english')) ??
+          englishVoices.find((v) => v.lang.toLowerCase() === 'en-us') ??
+          englishVoices[0];
+        if (matchedVoice) utter.voice = matchedVoice;
       }
-    },
-    []
-  );
 
-  /**
-   * 3-Layer Resilient English-Only Male Voice Playback:
-   * Layer 1: Native Android TextToSpeech bridge (English Male voice, pitch 0.82)
-   * Layer 2: Server MP3 TTS proxy (/api/v1/voice/tts?lang=en-US&gender=male) via unlocked HTML5 <audio>
-   * Layer 3: Native Android English fallback or Desktop browser English male speechSynthesis
-   */
+      utter.onstart = () => setIsSpeaking(true);
+      utter.onend = () => setIsSpeaking(false);
+      utter.onerror = () => setIsSpeaking(false);
+      window.speechSynthesis.speak(utter);
+      return true;
+    } catch {
+      setIsSpeaking(false);
+      return false;
+    }
+  }, []);
+
   const speakAssistantReply = React.useCallback(
-    (text: string, _langCode?: string, forceSpeak = false) => {
+    (text: string, forceSpeak = false) => {
       if ((!ttsEnabled && !forceSpeak) || !text.trim()) return;
       stopAllSpeech();
 
@@ -505,7 +522,7 @@ export default function DriverVoicePage() {
       // Layer 2: Server English Male MP3 proxy
       void playServerTtsAudio(text.trim()).then((played) => {
         if (played) return;
-        // Layer 3: Fallback to Native Android TTS or browser English male speechSynthesis
+        // Layer 3: Fallback
         if (nativeBridge?.isAvailable?.() && nativeBridge.speak) {
           nativeBridge.speak(text.trim(), 'en-US');
         } else {
@@ -519,13 +536,9 @@ export default function DriverVoicePage() {
   const applyCopilotResponse = React.useCallback(
     (res: VoiceCopilotResponse) => {
       setDetectedLanguage(res.detectedLanguage);
-      const nextLangCode = res.detectedLanguageCode || 'en-US';
-      setDetectedLanguageCode(nextLangCode);
       if (res.transcript) setLastTranscript(res.transcript);
       setAssistantReply(res.assistantReply);
-      speakAssistantReply(res.assistantReply, nextLangCode);
-
-      const touchedIndices: number[] = [];
+      speakAssistantReply(res.assistantReply);
 
       setDraft((prev) => {
         const next: KashafWizardDraft = {
@@ -535,17 +548,16 @@ export default function DriverVoicePage() {
           updatedAt: Date.now(),
         };
 
-        // 1. Apply Trip Updates
         const tu = res.tripUpdates;
         if (tu.originCity) next.originCity = tu.originCity;
         if (tu.destinationCity) next.destinationCity = tu.destinationCity;
         if (tu.customerName) {
           next.customerName = tu.customerName;
-          if (!next.umrahGroupName) next.umrahGroupName = tu.customerName;
+          next.umrahGroupName = tu.customerName;
         }
-        if (tu.umrahGroupName) {
+        if (tu.umrahGroupName && !tu.customerName) {
           next.umrahGroupName = tu.umrahGroupName;
-          if (!next.customerName) next.customerName = tu.umrahGroupName;
+          next.customerName = tu.umrahGroupName;
         }
         if (tu.tripDate) {
           const iso = normalizeIsoDate(tu.tripDate);
@@ -565,18 +577,15 @@ export default function DriverVoicePage() {
           next.checkpointName = primary;
         }
 
-        // 2. Apply Passenger Operations
         for (const op of res.passengerOperations) {
           if (op.action === 'add' && op.data?.fullName) {
             if (next.passengers.length < 45) {
-              const newIdx = next.passengers.length;
               next.passengers.push({
                 fullName: op.data.fullName,
                 passportNo: op.data.passportNo || '-',
                 nationality: op.data.nationality || '-',
                 visaType: op.data.visaType || 'UMRAH',
               });
-              touchedIndices.push(newIdx);
             }
           } else if (op.action === 'update' && op.data) {
             let idx = typeof op.index === 'number' ? op.index : -1;
@@ -593,7 +602,6 @@ export default function DriverVoicePage() {
                 nationality: op.data.nationality || next.passengers[idx].nationality,
                 visaType: op.data.visaType || next.passengers[idx].visaType,
               };
-              touchedIndices.push(idx);
             }
           } else if (op.action === 'remove') {
             let idx = typeof op.index === 'number' ? op.index : -1;
@@ -609,7 +617,6 @@ export default function DriverVoicePage() {
           }
         }
 
-        // 3. Apply Inspection Updates
         if (res.inspectionUpdate.markAllOk) {
           next.inspectionChecklist = { ...DEFAULT_INSPECTION_CHECKLIST };
         }
@@ -630,11 +637,6 @@ export default function DriverVoicePage() {
         void saveActiveWizardDraft(next);
         return next;
       });
-
-      setHighlightedPaxIndices(touchedIndices);
-      if (touchedIndices.length > 0) {
-        window.setTimeout(() => setHighlightedPaxIndices([]), 5000);
-      }
     },
     [speakAssistantReply]
   );
@@ -642,7 +644,7 @@ export default function DriverVoicePage() {
   const sendToVoiceCopilot = React.useCallback(
     async (payload: { audioBlob?: Blob; text?: string }) => {
       setProcessingVoice(true);
-      setError(null);
+      setFormError(null);
       try {
         const draftSnapshot = {
           originCity: draft.originCity,
@@ -688,7 +690,7 @@ export default function DriverVoicePage() {
         }
         applyCopilotResponse(data);
       } catch (err: unknown) {
-        setError(
+        setFormError(
           err instanceof Error ? err.message : 'Unable to process voice command'
         );
       } finally {
@@ -715,9 +717,9 @@ export default function DriverVoicePage() {
   }, []);
 
   const startRecording = React.useCallback(async () => {
-    setError(null);
+    setFormError(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setError('Microphone recording is not supported in this browser.');
+      setFormError('Microphone recording is not supported in this browser.');
       return;
     }
     try {
@@ -726,7 +728,8 @@ export default function DriverVoicePage() {
       audioChunksRef.current = [];
 
       const preferredMime =
-        typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        typeof MediaRecorder !== 'undefined' &&
+        MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus'
           : typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/mp4')
             ? 'audio/mp4'
@@ -743,7 +746,7 @@ export default function DriverVoicePage() {
       };
 
       recorder.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
+        stream.getTracks().forEach((tr) => tr.stop());
         mediaStreamRef.current = null;
         if (audioContextRef.current) {
           void audioContextRef.current.close().catch(() => {});
@@ -767,7 +770,6 @@ export default function DriverVoicePage() {
         setRecordingSec((s) => s + 1);
       }, 1000);
 
-      // Lightweight live audio visualizer bars
       try {
         const AudioCtx =
           window.AudioContext ||
@@ -790,10 +792,10 @@ export default function DriverVoicePage() {
           }, 120);
         }
       } catch {
-        // Fallback animated bars
+        // Fallback bars
       }
     } catch (err: unknown) {
-      setError(
+      setFormError(
         err instanceof Error
           ? `Microphone access denied: ${err.message}`
           : 'Please allow microphone access to use FT Kashaf Voice.'
@@ -812,86 +814,34 @@ export default function DriverVoicePage() {
     }
   };
 
-  const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-    const files = Array.from(fileList);
-    e.target.value = '';
+  const effectiveCustomerName = React.useMemo(() => {
+    const selected =
+      customerIndex >= 0 && customerIndex < draft.passengers.length
+        ? draft.passengers[customerIndex]
+        : null;
+    return (
+      draft.customerName.trim() ||
+      selected?.fullName?.trim() ||
+      draft.umrahGroupName.trim() ||
+      draft.passengers[0]?.fullName?.trim() ||
+      'Umrah Group'
+    );
+  }, [customerIndex, draft.passengers, draft.customerName, draft.umrahGroupName]);
 
-    setError(null);
-    setExtractingDocs(true);
-    setOcrStatus(`Scanning ${files.length} document(s)...`);
-
-    try {
-      const prevCount = draft.passengers.length;
-      const res = await extractPassengersFromFiles(
-        files,
-        draft.passengers,
-        (msg) => setOcrStatus(msg),
-        (incremental) => {
-          updateDraft({
-            passengers: incremental,
-            mutamerCount: String(incremental.length),
-          });
-        }
-      );
-
-      if (res.error) {
-        setError(res.error);
-      } else {
-        const added = res.passengers.length - prevCount;
-        const patch: Partial<KashafWizardDraft> = {
-          passengers: res.passengers,
-          mutamerCount: String(res.passengers.length),
-        };
-        if (res.extractedTrip.customerName && !draft.customerName) {
-          patch.customerName = res.extractedTrip.customerName;
-        }
-        if (res.extractedTrip.originCity && !draft.originCity) {
-          patch.originCity = res.extractedTrip.originCity;
-        }
-        if (res.extractedTrip.destinationCity && !draft.destinationCity) {
-          patch.destinationCity = res.extractedTrip.destinationCity;
-        }
-        const nextOrigin = patch.originCity ?? draft.originCity;
-        const nextDest = patch.destinationCity ?? draft.destinationCity;
-        if (nextOrigin && nextDest && !draft.checkpointName) {
-          const autoCp = resolveCheckpointsForRoute(nextOrigin, nextDest)[0]?.nameEn ?? '';
-          if (autoCp) {
-            patch.checkpointName = autoCp;
-            patch.borderCrossing = autoCp;
-          }
-        }
-        updateDraft(patch);
-
-        if (added === 0) {
-          const skipped = res.unreadableFiles?.length
-            ? ` (${res.unreadableFiles.slice(0, 3).join(', ')})`
-            : '';
-          const msg = `Unclear scan${skipped}. Please re-upload clearly or speak the passenger details.`;
-          setOcrStatus(msg);
-          setAssistantReply(msg);
-          speakAssistantReply(msg, detectedLanguageCode);
-        } else {
-          const msg = `Added ${added} verified passenger${added === 1 ? '' : 's'} from your document scan.`;
-          setOcrStatus(msg);
-          setAssistantReply(msg);
-          speakAssistantReply(msg, detectedLanguageCode);
-        }
-      }
-    } finally {
-      setExtractingDocs(false);
-    }
-  };
-
-  const handleGenerateAndShare = async (shareAfter: boolean) => {
-    setError(null);
+  const handleGenerateAndSend = async () => {
+    setFormError(null);
     if (!draft.originCity.trim() || !draft.destinationCity.trim()) {
-      setError('Please speak or enter both Pick-up and Drop-off locations first.');
+      setFormError(
+        isRtl
+          ? 'براہ کرم روانگی اور منزل کا مقام درج کریں'
+          : 'Please speak or enter both Pick-up and Drop-off locations'
+      );
       return;
     }
 
-    setGeneratingPdf(true);
+    setSubmitting(true);
+    setStatusMessage(null);
+
     try {
       const effectiveManifestNum =
         draft.manifestNumber || generateKashafManifestNumber();
@@ -901,13 +851,7 @@ export default function DriverVoicePage() {
       );
       const effectiveCheckpoint =
         draft.checkpointName || draft.borderCrossing || autoCps[0]?.nameEn || null;
-      const effectiveCustomer =
-        draft.customerName.trim() ||
-        draft.umrahGroupName.trim() ||
-        draft.passengers[0]?.fullName ||
-        'Umrah Group';
 
-      // Silent background GPS capture if not yet stamped (matches /driver/page.tsx)
       let capturedGps = draft.gpsStamp;
       const effectiveDriverId =
         draft.driverId || driverProfile?.id || user?.driverId || user?.userId || '';
@@ -915,7 +859,7 @@ export default function DriverVoicePage() {
         try {
           const sample = await captureSingleManifestPoint({
             driverId: effectiveDriverId,
-            vehicleId: draft.vehicleId || vehicleRecord?.id || undefined,
+            vehicleId: draft.vehicleId || assignedVehicle?.id || undefined,
             manifestId: draft.id,
           });
           capturedGps = {
@@ -924,15 +868,15 @@ export default function DriverVoicePage() {
             recordedAt: sample.recordedAt,
           };
         } catch {
-          // Proceed cleanly even if GPS fix times out
+          // Proceed even without GPS lock
         }
       }
 
       const finalizedDraft: KashafWizardDraft = {
         ...draft,
         manifestNumber: effectiveManifestNum,
-        customerName: effectiveCustomer,
-        umrahGroupName: effectiveCustomer,
+        customerName: effectiveCustomerName,
+        umrahGroupName: effectiveCustomerName,
         checkpointName: effectiveCheckpoint ?? '',
         borderCrossing: effectiveCheckpoint ?? '',
         gpsStamp: capturedGps ?? null,
@@ -943,140 +887,137 @@ export default function DriverVoicePage() {
         draft: finalizedDraft,
         company: companyProfile ?? company,
         driverProfile: driverRecord ?? driverProfile,
-        vehicle: vehicleRecord,
+        vehicle: assignedVehicle,
         user,
         fallbackCompanyNameAr: t('brand.company'),
-        customerNameOverride: effectiveCustomer,
+        customerNameOverride: effectiveCustomerName,
         gpsOverride: capturedGps ?? null,
         signatureDataUrlOverride: null,
         baseUrl: typeof window !== 'undefined' ? window.location.origin : undefined,
       });
 
-      const savedLocal = await generateAndSaveLocal(pdfInput);
-      if (!savedLocal) {
-        throw new Error('Failed to generate and save Kashaf PDF');
-      }
-
-      finalizedDraft.sha256Hash = savedLocal.pdf.sha256Hash;
-      updateDraft(finalizedDraft);
-
-      // Persist offline manifest & sync queue identically to /driver/page.tsx
-      const now = Date.now();
-      await saveOfflineManifest(
-        {
-          id: finalizedDraft.id,
-          manifestNumber: effectiveManifestNum,
-          driverId: effectiveDriverId,
-          vehicleId: finalizedDraft.vehicleId || vehicleRecord?.id || '',
+      const result = await generateAndSaveLocal(pdfInput);
+      if (result) {
+        const now = Date.now();
+        setIssuedHash(result.pdf.sha256Hash);
+        setLastPdfInput(pdfInput);
+        updateDraft({
+          ...finalizedDraft,
           status: 'ISSUED',
-          syncStatus: 'PENDING_SYNC',
-          payload: {
-            manifestId: finalizedDraft.id,
+          sha256Hash: result.pdf.sha256Hash,
+        });
+
+        await saveOfflineManifest(
+          {
+            id: finalizedDraft.id,
             manifestNumber: effectiveManifestNum,
             driverId: effectiveDriverId,
-            vehicleId: finalizedDraft.vehicleId || vehicleRecord?.id || '',
-            originCity: finalizedDraft.originCity,
-            destinationCity: finalizedDraft.destinationCity,
-            borderCrossing: effectiveCheckpoint,
-            checkpointName: effectiveCheckpoint,
-            tripType: finalizedDraft.tripType || 'AIRPORT_PICKUP',
-            tripDate: finalizedDraft.tripDate,
-            tripTime: finalizedDraft.tripTime,
-            customerName: effectiveCustomer,
-            umrahGroupName: effectiveCustomer,
-            mutamerCount:
-              finalizedDraft.passengers.length || Number(finalizedDraft.mutamerCount) || 0,
-            operatingCardNumber:
-              finalizedDraft.operatingCardNumber ||
-              vehicleRecord?.operatingCardNumber ||
-              null,
-            driverCardNumber:
-              finalizedDraft.driverCardNumber ||
-              driverProfile?.driverCardNumber ||
-              null,
-            notes: finalizedDraft.notes?.trim() || null,
-            manifestRequest: 'REQUESTED',
-            manifestStatus: 'ISSUED',
-            inspectionChecklist:
-              finalizedDraft.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST,
-            passengers: finalizedDraft.passengers,
+            vehicleId: finalizedDraft.vehicleId || assignedVehicle?.id || '',
             status: 'ISSUED',
-            sha256Hash: savedLocal.pdf.sha256Hash,
+            syncStatus: 'PENDING_SYNC',
+            payload: {
+              manifestId: finalizedDraft.id,
+              manifestNumber: effectiveManifestNum,
+              driverId: effectiveDriverId,
+              vehicleId: finalizedDraft.vehicleId || assignedVehicle?.id || '',
+              originCity: finalizedDraft.originCity,
+              destinationCity: finalizedDraft.destinationCity,
+              borderCrossing: effectiveCheckpoint,
+              checkpointName: effectiveCheckpoint,
+              tripType: finalizedDraft.tripType || 'AIRPORT_PICKUP',
+              tripDate: finalizedDraft.tripDate,
+              tripTime: finalizedDraft.tripTime,
+              customerName: effectiveCustomerName,
+              umrahGroupName: effectiveCustomerName,
+              mutamerCount:
+                finalizedDraft.passengers.length || Number(finalizedDraft.mutamerCount) || 0,
+              operatingCardNumber:
+                finalizedDraft.operatingCardNumber ||
+                assignedVehicle?.operatingCardNumber ||
+                null,
+              driverCardNumber:
+                finalizedDraft.driverCardNumber ||
+                driverProfile?.driverCardNumber ||
+                null,
+              notes: finalizedDraft.notes?.trim() || null,
+              manifestRequest: 'REQUESTED',
+              manifestStatus: 'ISSUED',
+              inspectionChecklist:
+                finalizedDraft.inspectionChecklist ?? DEFAULT_INSPECTION_CHECKLIST,
+              passengers: finalizedDraft.passengers,
+              status: 'ISSUED',
+              sha256Hash: result.pdf.sha256Hash,
+            },
+            sha256Hash: result.pdf.sha256Hash,
+            updatedAt: now,
+            createdAt: now,
           },
-          sha256Hash: savedLocal.pdf.sha256Hash,
-          updatedAt: now,
-          createdAt: now,
-        },
-        'MANIFEST_SIGN'
-      );
+          'MANIFEST_SIGN'
+        );
 
-      if (isOnline && effectiveDriverId) {
-        void archiveToCloud(pdfInput, {
-          manifestId: finalizedDraft.id,
-          driverId: effectiveDriverId,
-        }).catch(() => {});
-        void runTwoWaySync().catch(() => {});
-      }
+        if (isOnline && effectiveDriverId) {
+          void archiveToCloud(pdfInput, {
+            manifestId: finalizedDraft.id,
+            driverId: effectiveDriverId,
+          }).catch(() => {});
+          void runTwoWaySync().catch(() => {});
+        }
 
-      setGeneratedResult({
-        manifestNumber: effectiveManifestNum,
-        pdfInput,
-      });
-
-      if (shareAfter) {
-        await generateAndShare(pdfInput);
+        const doneMsg =
+          isRtl
+            ? 'عمرہ کَشَف کامیابی سے جاری، محفوظ اور کلاؤڈ سے مطابقت پذیر ہو رہا ہے!'
+            : 'Umrah Manifest issued, saved offline, and syncing to cloud!';
+        setStatusMessage(doneMsg);
+        speakAssistantReply('Your Kashaf manifest is ready and saved.');
       }
     } catch (err: unknown) {
-      setError(
+      setFormError(
         err instanceof Error ? err.message : 'Failed to generate Kashaf PDF'
       );
     } finally {
-      setGeneratingPdf(false);
+      setSubmitting(false);
     }
   };
 
-  const handleResetTrip = () => {
-    const fresh = createEmptyWizardDraft(driverRecord?.id ?? user?.driverId ?? '');
+  const handleNewTrip = () => {
+    const fresh = createEmptyWizardDraft(
+      driverRecord?.id ?? driverProfile?.id ?? user?.driverId ?? ''
+    );
     const now = new Date();
     fresh.manifestNumber = generateKashafManifestNumber(now);
     fresh.tripDate = now.toISOString().slice(0, 10);
     fresh.tripTime = now.toTimeString().slice(0, 5);
-    if (driverRecord) {
-      fresh.driverNameAr = driverRecord.fullNameAr;
-      fresh.driverNameEn = driverRecord.fullNameEn;
-      fresh.identityNumber = driverRecord.identityNumber;
-      fresh.nationality = driverRecord.nationality;
-      fresh.licenseNumber = driverRecord.licenseNumber;
-      fresh.driverCardNumber = driverRecord.driverCardNumber ?? driverRecord.identityNumber;
-    }
-    if (vehicleRecord) {
-      fresh.vehicleId = vehicleRecord.id;
-      fresh.vehicleModel = vehicleRecord.vehicleModel ?? 'Hyundai Staria';
-      fresh.plateNumberEn = vehicleRecord.plateNumberEn;
-      fresh.plateNumberAr = vehicleRecord.plateNumberAr;
-      fresh.operatingCardNumber = vehicleRecord.operatingCardNumber ?? '';
-      fresh.chassisNumber = vehicleRecord.chassisNumber;
-      fresh.sequenceNumber = vehicleRecord.sequenceNumber;
-    }
-    setDraft(fresh);
-    setGeneratedResult(null);
+    setDraft({
+      ...fresh,
+      driverNameEn: driverRecord?.fullNameEn ?? driverProfile?.fullNameEn ?? '',
+      driverNameAr: driverRecord?.fullNameAr ?? driverProfile?.fullNameAr ?? '',
+      identityNumber: driverRecord?.identityNumber ?? driverProfile?.identityNumber ?? '',
+      nationality: driverRecord?.nationality ?? driverProfile?.nationality ?? 'Pakistan',
+      licenseNumber: driverRecord?.licenseNumber ?? driverProfile?.licenseNumber ?? '',
+      driverCardNumber:
+        driverRecord?.driverCardNumber ??
+        driverProfile?.driverCardNumber ??
+        driverRecord?.identityNumber ??
+        '',
+      operatingCardNumber:
+        assignedVehicle?.operatingCardNumber ??
+        driverRecord?.operatingCardNumber ??
+        '',
+      vehicleId: assignedVehicle?.id ?? '',
+      vehicleModel: assignedVehicle?.vehicleModel ?? 'Hyundai Staria',
+      plateNumberEn: assignedVehicle?.plateNumberEn ?? '',
+      plateNumberAr: assignedVehicle?.plateNumberAr ?? '',
+      chassisNumber: assignedVehicle?.chassisNumber ?? '',
+      sequenceNumber: assignedVehicle?.sequenceNumber ?? '',
+    });
+    setCustomerIndex(-1);
+    setIssuedHash(null);
+    setLastPdfInput(null);
+    setStatusMessage(null);
+    setFormError(null);
     setAssistantReply(null);
     setLastTranscript(null);
-    setOcrStatus(null);
-    setError(null);
   };
-
-  if (authLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0F1B40] text-white">
-        <Loader2 className="h-8 w-8 animate-spin text-[#F47C20]" />
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
-    return <PinLoginScreen />;
-  }
 
   const routeCheckpoints = resolveCheckpointsForRoute(
     draft.originCity,
@@ -1096,750 +1037,897 @@ export default function DriverVoicePage() {
   const passedSafetyCount = Object.values(draft.inspectionChecklist).filter(Boolean).length;
 
   return (
-    <LocationRequiredGate
-      driverId={user?.driverId ?? driverRecord?.id ?? ''}
-      vehicleId={vehicleRecord?.id ?? null}
-    >
-      <div dir={dir} className="min-h-screen overflow-x-hidden bg-[#F4F6FA] pb-32 text-slate-deep">
-        {/* Persistent unlocked HTML5 audio element for Layer 2 multilingual TTS */}
-        <audio ref={ttsAudioRef} playsInline className="hidden" />
-        <datalist id="voice-ksa-cities">
-        {KSA_CITIES.map((city) => (
-          <option key={city.code} value={city.nameEn}>
-            {city.nameAr}
-          </option>
-        ))}
-      </datalist>
-      <datalist id="voice-ksa-checkpoints">
-        {KSA_CHECKPOINTS.map((cp) => (
-          <option key={cp.code} value={cp.nameEn}>
-            {cp.nameAr}
-          </option>
-        ))}
-      </datalist>
+    <div dir={dir} className="ft-safe-area min-h-screen overflow-x-hidden bg-[#F5F7FB] text-[#162657]">
+      {/* Persistent unlocked HTML5 audio element for English Male TTS */}
+      <audio ref={ttsAudioRef} playsInline className="hidden" />
 
-      {/* Top Header Bar */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#111C44] px-4 py-3 text-white shadow-md">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 shrink-0 text-[#F47C20]" />
-              <h1 className="truncate text-base font-black tracking-tight">
-                FT Kashaf Voice
-              </h1>
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-extrabold text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                {gps.isTracking ? 'GPS LIVE' : 'GPS READY'}
-              </span>
+      {/* Standard Clutter-Free Driver Top Bar (Matches /driver) */}
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-surface-pure/95 px-4 py-2.5 backdrop-blur">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icons/icon-192.png"
+              alt="FT"
+              className="h-9 w-9 rounded-xl shadow-sm"
+            />
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                title={isOnline ? 'Online' : 'Offline'}
+              />
+              <span className="text-sm font-black text-slate-deep">FT Kashaf Voice</span>
             </div>
-            <p className="truncate text-[11px] font-semibold text-slate-300">
-              {driverRecord?.fullNameEn ?? user?.email} •{' '}
-              {vehicleRecord?.plateNumberEn ?? 'Fleet'}
-            </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setTtsEnabled((v) => {
-                  if (v) stopAllSpeech();
-                  return !v;
-                });
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20"
-              title={ttsEnabled ? 'Mute Voice Replies' : 'Enable Voice Replies'}
-              aria-label="Toggle voice replies"
-            >
-              {ttsEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={handleResetTrip}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20"
-              title="New Kashaf Trip"
-              aria-label="New trip"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-500/20 text-red-200 hover:bg-red-500/40"
-              title="Sign Out"
-              aria-label="Sign out"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
-        {/* Hero Co-Pilot Action Panel: Mic + Document Scan Side-by-Side */}
-        <section className="rounded-3xl border-2 border-[#162657]/15 bg-gradient-to-br from-[#111C44] to-[#1D3270] p-5 text-white shadow-lg">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-extrabold text-white">
-              <Globe className="h-3.5 w-3.5 text-[#F47C20]" />
-              <span>
-                {detectedLanguage
-                  ? `Detected: ${detectedLanguage}`
-                  : 'Auto-Detects ANY Language'}
-              </span>
-            </span>
-            <span className="text-[11px] font-bold text-slate-300" dir="ltr">
-              {draft.manifestNumber}
-            </span>
-          </div>
+      {!mounted || isLoading ? (
+        <FtPreloader label={isRtl ? 'لوڈ ہو رہا ہے...' : 'Loading FT Kashaf Voice...'} />
+      ) : !isAuthenticated ? (
+        <PinLoginScreen />
+      ) : (
+        <LocationRequiredGate
+          driverId={driverRecord?.id ?? driverProfile?.id ?? user?.driverId ?? ''}
+          vehicleId={assignedVehicle?.id ?? null}
+        >
+          <main className="ft-fade-up mx-auto max-w-2xl space-y-4 px-4 py-5 pb-36">
+            <datalist id="voice-ksa-hubs">
+              {KSA_CITIES.map((city) => (
+                <option key={city.code} value={city.nameEn}>
+                  {city.nameAr}
+                </option>
+              ))}
+            </datalist>
+            <datalist id="voice-ksa-checkpoints">
+              {KSA_CHECKPOINTS.map((cp) => (
+                <option key={cp.code} value={cp.nameEn}>
+                  {cp.nameAr}
+                </option>
+              ))}
+            </datalist>
 
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {/* Large Central Mic Button */}
-            <button
-              type="button"
-              disabled={processingVoice}
-              onClick={handleToggleMic}
-              className={`flex min-h-[120px] flex-col items-center justify-center gap-2 rounded-2xl border-2 px-4 py-4 font-black shadow-md transition-all active:scale-[0.98] ${
-                recording
-                  ? 'border-red-300 bg-red-600 text-white'
-                  : processingVoice
-                    ? 'border-amber-300 bg-amber-500 text-white'
-                    : 'border-[#F47C20] bg-[#F47C20] text-white hover:bg-[#DF6A11]'
-              }`}
-            >
-              {processingVoice ? (
-                <>
-                  <Loader2 className="h-9 w-9 animate-spin" />
-                  <span className="text-sm">Understanding...</span>
-                </>
-              ) : recording ? (
-                <>
-                  <div className="flex h-9 items-end gap-1">
-                    {audioLevels.map((lvl, i) => (
-                      <span
-                        key={i}
-                        className="w-1.5 rounded-full bg-white transition-all duration-100"
-                        style={{ height: `${Math.max(20, lvl)}%` }}
-                      />
-                    ))}
+            {/* Top Auto-Filled Driver & Vehicle Banner + Switch Vehicle Selector (Matches /driver) */}
+            <section className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#162657] text-white shadow-sm">
+                    <Bus className="h-6 w-6" />
                   </div>
-                  <span className="flex items-center gap-1.5 text-sm">
-                    <MicOff className="h-4 w-4" />
-                    Tap to Stop ({recordingSec}s)
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Mic className="h-9 w-9" />
-                  <span className="text-base">Tap to Speak</span>
-                  <span className="text-[11px] font-semibold text-white/90">
-                    Urdu • Arabic • Punjabi • Pashto • English • Any
-                  </span>
-                </>
-              )}
-            </button>
-
-            {/* Side-by-Side Document / PDF Scanner */}
-            <label className="flex min-h-[120px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-emerald-400/70 bg-emerald-600/20 px-4 py-4 text-center font-black text-white transition-colors hover:bg-emerald-600/30">
-              {extractingDocs ? (
-                <>
-                  <Loader2 className="h-8 w-8 animate-spin text-emerald-300" />
-                  <span className="text-xs font-bold text-emerald-100">
-                    {ocrStatus || 'Scanning documents...'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Upload className="h-8 w-8 text-emerald-300" />
-                  <span className="text-base">Scan Passports / PDF</span>
-                  <span className="text-[11px] font-semibold text-emerald-100">
-                    Upload 1–10+ photos or multi-page PDFs
-                  </span>
-                </>
-              )}
-              <input
-                type="file"
-                multiple
-                accept="image/*,.heic,.heif,application/pdf,.csv,.txt"
-                onChange={(e) => void handleDocumentUpload(e)}
-                className="hidden"
-              />
-            </label>
-          </div>
-
-          {/* Quick Text Fallback Bar */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              unlockHtmlAudio();
-              if (!textCommand.trim() || processingVoice) return;
-              const cmd = textCommand.trim();
-              setTextCommand('');
-              void sendToVoiceCopilot({ text: cmd });
-            }}
-            className="mt-3 flex gap-2"
-          >
-            <input
-              type="text"
-              value={textCommand}
-              onChange={(e) => setTextCommand(e.target.value)}
-              placeholder="Or type in any language (e.g. Jeddah airport to Makkah, 3 pax...)"
-              className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-white/20 bg-white/10 px-3.5 text-xs font-semibold text-white placeholder:text-slate-300 focus:border-[#F47C20] focus:bg-white/15 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={processingVoice || !textCommand.trim()}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-white px-3.5 text-xs font-black text-[#111C44] hover:bg-[#FFF3E8] disabled:opacity-50"
-            >
-              <Send className="h-4 w-4" />
-            </button>
-          </form>
-
-          {/* AI Assistant Reply & Transcript Banner with Auto-Speak Indicator + Replay */}
-          {(assistantReply || lastTranscript || ocrStatus) && (
-            <div className="mt-3 space-y-2 rounded-2xl border border-white/15 bg-white/10 p-3 text-xs">
-              {lastTranscript && (
-                <p className="font-semibold text-slate-300">
-                  <span className="font-black text-white">You:</span> {lastTranscript}
-                </p>
-              )}
-              {assistantReply && (
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="min-w-0 flex-1 font-extrabold text-amber-200">
-                    <span className="font-black text-[#F47C20]">Co-Pilot:</span>{' '}
-                    {assistantReply}
-                  </p>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {isSpeaking && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] font-extrabold text-emerald-200">
-                        <Volume2 className="h-3 w-3 animate-pulse" />
-                        Speaking...
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        unlockHtmlAudio();
-                        speakAssistantReply(assistantReply, detectedLanguageCode, true);
-                      }}
-                      className="inline-flex min-h-[28px] items-center gap-1 rounded-full bg-white/15 px-2.5 text-[10px] font-extrabold text-white hover:bg-white/25"
-                    >
-                      <Volume2 className="h-3 w-3" />
-                      <span>Replay</span>
-                    </button>
+                  <div className="min-w-0 flex-1">
+                    <h1 className="truncate text-base font-black text-[#162657]">
+                      {isRtl
+                        ? draft.driverNameAr || draft.driverNameEn || user?.email
+                        : draft.driverNameEn || user?.email}
+                    </h1>
+                    <p className="truncate text-xs font-extrabold text-[#F47C20]" dir="ltr">
+                      {draft.plateNumberEn || '-'} • {draft.vehicleModel || '-'}
+                    </p>
                   </div>
                 </div>
-              )}
-              {ocrStatus && !extractingDocs && ocrStatus !== assistantReply && (
-                <p className="font-bold text-emerald-200">{ocrStatus}</p>
-              )}
-            </div>
-          )}
-        </section>
 
-        {error && (
-          <div
-            role="alert"
-            className="rounded-2xl border-2 border-red-600 bg-red-50 p-3.5 text-xs font-extrabold text-red-700"
-          >
-            {error}
-          </div>
-        )}
-
-        {/* Live Auto-Updating Kashaf Preview Card */}
-        <section className="space-y-4 rounded-3xl border-2 border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="flex items-center gap-2 text-base font-extrabold text-[#162657]">
-                <FileText className="h-5 w-5 text-saudi-green" />
-                <span>Live Kashaf Preview</span>
-              </h2>
-              {isCustomRoute && (
-                <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[10px] font-extrabold text-[#162657]">
-                  Custom Route
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                updateDraft({
-                  inspectionChecklist: { ...DEFAULT_INSPECTION_CHECKLIST },
-                })
-              }
-              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-extrabold ${
-                passedSafetyCount === 16
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-amber-100 text-amber-900'
-              }`}
-            >
-              <ClipboardCheck className="h-3.5 w-3.5" />
-              <span>Safety {passedSafetyCount}/16 OK</span>
-            </button>
-          </div>
-
-          {/* Route & Auto-Resolved KSA Checkpoint */}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="min-w-0">
-              <label className="block text-xs font-extrabold text-slate-600">
-                Pick-up (Origin)
-              </label>
-              <input
-                type="text"
-                list="voice-ksa-cities"
-                value={draft.originCity}
-                onChange={(e) => {
-                  const nextOrigin = e.target.value;
-                  const primaryCp =
-                    resolveCheckpointsForRoute(nextOrigin, draft.destinationCity)[0]
-                      ?.nameEn ?? '';
-                  updateDraft({
-                    originCity: nextOrigin,
-                    checkpointName: primaryCp,
-                    borderCrossing: primaryCp,
-                  });
-                }}
-                placeholder="Any city, hotel, district, or custom pickup"
-                className="mt-1 min-h-[46px] w-full rounded-xl border-2 border-slate-200 bg-[#F8FAFC] px-3 text-sm font-bold text-[#162657] focus:border-saudi-green focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div className="min-w-0">
-              <label className="block text-xs font-extrabold text-slate-600">
-                Drop-off (Destination)
-              </label>
-              <input
-                type="text"
-                list="voice-ksa-cities"
-                value={draft.destinationCity}
-                onChange={(e) => {
-                  const nextDest = e.target.value;
-                  const primaryCp =
-                    resolveCheckpointsForRoute(draft.originCity, nextDest)[0]
-                      ?.nameEn ?? '';
-                  updateDraft({
-                    destinationCity: nextDest,
-                    checkpointName: primaryCp,
-                    borderCrossing: primaryCp,
-                  });
-                }}
-                placeholder="Any city, hotel, district, or custom drop-off"
-                className="mt-1 min-h-[46px] w-full rounded-xl border-2 border-slate-200 bg-[#F8FAFC] px-3 text-sm font-bold text-[#162657] focus:border-saudi-green focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Auto-Resolved Saudi Checkpoints */}
-          <div className="rounded-2xl border border-saudi-green/30 bg-saudi-green-light/30 p-3">
-            <p className="flex items-center gap-1.5 text-xs font-extrabold text-saudi-green-dark">
-              <ShieldCheck className="h-4 w-4 shrink-0" />
-              <span>
-                {routeCheckpoints.length > 0
-                  ? 'Saudi Checkpoint / Miqat (Auto-Resolved)'
-                  : 'Checkpoint / Miqat (Optional — Custom Route Accepted)'}
-              </span>
-            </p>
-            {routeCheckpoints.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {routeCheckpoints.map((cp) => (
-                  <button
-                    key={cp.code}
-                    type="button"
-                    onClick={() =>
-                      updateDraft({
-                        checkpointName: cp.nameEn,
-                        borderCrossing: cp.nameEn,
-                      })
-                    }
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-extrabold ${
-                      activeCheckpoint === cp.nameEn
-                        ? 'border-saudi-green bg-saudi-green text-white'
-                        : 'border-slate-300 bg-white text-slate-700'
-                    }`}
-                  >
-                    {locale === 'ar-SA' ? cp.nameAr : cp.nameEn}
-                  </button>
-                ))}
+                {availableVehicles.length > 1 && (
+                  <div className="w-full sm:w-auto">
+                    <label className="block text-[11px] font-extrabold text-slate-500">
+                      {locale === 'ar-SA'
+                        ? 'تغيير المركبة'
+                        : locale === 'ur-PK'
+                          ? 'گاڑی بدلیں'
+                          : 'Switch Vehicle'}
+                    </label>
+                    <select
+                      value={assignedVehicle?.id ?? ''}
+                      onChange={(e) => selectVehicle(e.target.value)}
+                      className="mt-1 min-h-[42px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3 text-xs font-extrabold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                    >
+                      {availableVehicles.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.plateNumberEn} — {v.vehicleModel || v.vehicleType}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
-            )}
-            <input
-              type="text"
-              list="voice-ksa-checkpoints"
-              value={activeCheckpoint}
-              onChange={(e) =>
-                updateDraft({
-                  checkpointName: e.target.value,
-                  borderCrossing: e.target.value,
-                })
-              }
-              placeholder="Auto-filled checkpoint (editable)"
-              className="mt-2 min-h-[40px] w-full rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-deep"
-            />
-          </div>
+            </section>
 
-          {/* Customer / Date / Time */}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="min-w-0">
-              <label className="block text-xs font-extrabold text-slate-600">
-                Customer / Group
-              </label>
-              <input
-                type="text"
-                value={draft.customerName}
-                onChange={(e) =>
-                  updateDraft({
-                    customerName: e.target.value,
-                    umrahGroupName: e.target.value,
-                  })
-                }
-                placeholder="Customer or Group name"
-                className="mt-1 min-h-[44px] w-full rounded-xl border-2 border-slate-200 bg-[#F8FAFC] px-3 text-xs font-bold text-slate-deep focus:border-saudi-green focus:bg-white focus:outline-none"
-              />
-              {draft.passengers.length > 0 && (
+            {/* Compact Voice Co-Pilot Card (Matches Standard Card Styling) */}
+            <section className="rounded-3xl border border-slate-200/80 bg-white p-4 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-[#F47C20]" />
+                  <span className="text-sm font-black text-[#162657]">
+                    Voice Co-Pilot
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF2F7] px-2.5 py-0.5 text-[11px] font-extrabold text-[#162657]">
+                    <Globe className="h-3 w-3 text-[#F47C20]" />
+                    {detectedLanguage ? `${detectedLanguage} → EN` : 'Any Language → EN Male'}
+                  </span>
+                </div>
+                <span className="text-[11px] font-bold text-slate-400" dir="ltr">
+                  {draft.manifestNumber}
+                </span>
+              </div>
+
+              {(assistantReply || lastTranscript) && (
+                <div className="mt-3 space-y-1.5 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-3 text-xs">
+                  {lastTranscript && (
+                    <p className="font-semibold text-slate-600">
+                      <span className="font-black text-[#162657]">You:</span> {lastTranscript}
+                    </p>
+                  )}
+                  {assistantReply && (
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <p className="min-w-0 flex-1 font-extrabold text-[#006C35]">
+                        <span className="font-black text-[#F47C20]">Assistant:</span>{' '}
+                        {assistantReply}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          unlockHtmlAudio();
+                          speakAssistantReply(assistantReply, true);
+                        }}
+                        className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 text-[11px] font-extrabold text-[#162657] hover:border-[#F47C20]"
+                      >
+                        <Volume2 className="h-3.5 w-3.5 text-[#F47C20]" />
+                        <span>{isSpeaking ? 'Speaking...' : 'Replay'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Quick Text Fallback Bar */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  unlockHtmlAudio();
+                  if (!textCommand.trim() || processingVoice) return;
+                  const cmd = textCommand.trim();
+                  setTextCommand('');
+                  void sendToVoiceCopilot({ text: cmd });
+                }}
+                className="mt-3 flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={textCommand}
+                  onChange={(e) => setTextCommand(e.target.value)}
+                  placeholder="Tap pinned Speak below or type in any language..."
+                  className="min-h-[44px] min-w-0 flex-1 rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-xs font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={processingVoice || !textCommand.trim()}
+                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-2xl bg-[#162657] px-3.5 text-white hover:bg-[#111C44] disabled:opacity-50"
+                  aria-label="Send command"
+                >
+                  <Send className="h-4 w-4" />
+                </button>
+              </form>
+            </section>
+
+            {/* Section 1 · Trip Details (Exact Standard /driver Layout) */}
+            <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
+              <div className="mb-3.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-black text-[#162657]">
+                    {locale === 'ar-SA'
+                      ? '1 · تفاصيل الرحلة'
+                      : locale === 'ur-PK'
+                        ? '1 · سفر کی تفصیلات'
+                        : '1 · Trip details'}
+                  </h2>
+                  {isCustomRoute && (
+                    <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[10px] font-extrabold text-[#162657]">
+                      Custom Route
+                    </span>
+                  )}
+                </div>
+                <span className="text-xs font-bold text-slate-400">
+                  {locale === 'ar-SA'
+                    ? 'مسار بلمسة واحدة'
+                    : locale === 'ur-PK'
+                      ? '1-ٹیپ روٹ'
+                      : '1-tap route'}
+                </span>
+              </div>
+
+              {/* 12 Preset Routes Selector + Scrollable Pills */}
+              <div className="mb-3">
                 <select
                   value={
-                    draft.passengers.some((p) => p.fullName === draft.customerName)
-                      ? draft.customerName
-                      : ''
+                    UMRAH_STANDARD_CORRIDORS.find(
+                      (c) =>
+                        c.originCity === draft.originCity &&
+                        c.destinationCity === draft.destinationCity
+                    )?.id ?? ''
                   }
                   onChange={(e) => {
-                    if (!e.target.value) return;
-                    updateDraft({
-                      customerName: e.target.value,
-                      umrahGroupName: e.target.value,
-                    });
+                    const chosen = UMRAH_STANDARD_CORRIDORS.find(
+                      (c) => c.id === e.target.value
+                    );
+                    if (chosen) {
+                      updateDraft({
+                        originCity: chosen.originCity,
+                        destinationCity: chosen.destinationCity,
+                        checkpointName: chosen.borderCrossing ?? '',
+                        borderCrossing: chosen.borderCrossing ?? '',
+                        tripType:
+                          (chosen.tripType as KashafWizardDraft['tripType']) ??
+                          'AIRPORT_PICKUP',
+                      });
+                    }
                   }}
-                  aria-label="Select Customer from Extracted Passengers"
-                  className="mt-1.5 min-h-[38px] w-full rounded-xl border border-saudi-green/40 bg-saudi-green-light/30 px-2.5 text-[11px] font-extrabold text-[#162657] focus:border-saudi-green focus:outline-none"
+                  className="min-h-[50px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3.5 text-xs font-extrabold text-[#162657] focus:border-[#F47C20] focus:bg-white focus:outline-none"
                 >
-                  <option value="">-- Pick from extracted passengers --</option>
-                  {draft.passengers.map((p, idx) => (
-                    <option key={`cust-opt-${idx}-${p.passportNo}`} value={p.fullName}>
-                      {idx + 1}. {p.fullName}
+                  <option value="">
+                    {locale === 'ar-SA'
+                      ? '-- اختر المسار الجاهز (١٢ مساراً) --'
+                      : locale === 'ur-PK'
+                        ? '-- تیار روٹ منتخب کریں (12 روٹس) --'
+                        : '-- Select Preset Route (12 Routes) --'}
+                  </option>
+                  {UMRAH_STANDARD_CORRIDORS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.originCity} to {c.destinationCity}
                     </option>
                   ))}
                 </select>
-              )}
-            </div>
-            <div className="min-w-0">
-              <label className="block text-xs font-extrabold text-slate-600">
-                Trip Date
-              </label>
-              <input
-                type="date"
-                dir="ltr"
-                value={normalizeIsoDate(draft.tripDate)}
-                onChange={(e) => updateDraft({ tripDate: normalizeIsoDate(e.target.value) })}
-                className="mt-1 min-h-[44px] w-full rounded-xl border-2 border-slate-200 bg-[#F8FAFC] px-3 text-xs font-bold text-slate-deep"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block text-xs font-extrabold text-slate-600">
-                Trip Time
-              </label>
-              <input
-                type="time"
-                dir="ltr"
-                value={draft.tripTime}
-                onChange={(e) => updateDraft({ tripTime: e.target.value })}
-                className="mt-1 min-h-[44px] w-full rounded-xl border-2 border-slate-200 bg-[#F8FAFC] px-3 text-xs font-bold text-slate-deep"
-              />
-            </div>
-          </div>
+              </div>
 
-          {/* Clickable Extracted Passenger Pills for 1-Tap Customer Selection */}
-          {draft.passengers.length > 0 && (
-            <div className="rounded-2xl border border-[#162657]/15 bg-[#F8FAFC] p-3">
-              <p className="text-[11px] font-extrabold text-[#162657]">
-                Select Customer from Extracted Passengers:
-              </p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {draft.passengers.map((p, idx) => {
-                  const isCustomer = draft.customerName === p.fullName;
+              <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
+                {UMRAH_STANDARD_CORRIDORS.map((r) => {
+                  const active =
+                    draft.originCity === r.originCity &&
+                    draft.destinationCity === r.destinationCity;
                   return (
                     <button
-                      key={`cust-pill-${idx}-${p.passportNo}`}
+                      key={r.id}
                       type="button"
                       onClick={() =>
                         updateDraft({
-                          customerName: p.fullName,
-                          umrahGroupName: p.fullName,
+                          originCity: r.originCity,
+                          destinationCity: r.destinationCity,
+                          checkpointName: r.borderCrossing ?? '',
+                          borderCrossing: r.borderCrossing ?? '',
+                          tripType:
+                            (r.tripType as KashafWizardDraft['tripType']) ??
+                            'AIRPORT_PICKUP',
                         })
                       }
-                      className={`min-h-[32px] rounded-full border px-3 py-1 text-[11px] font-extrabold transition-colors ${
-                        isCustomer
-                          ? 'border-saudi-green bg-saudi-green text-white shadow-xs'
-                          : 'border-slate-300 bg-white text-[#162657] hover:border-saudi-green'
+                      className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-full px-4 py-2 text-xs font-extrabold transition-colors ${
+                        active
+                          ? 'bg-[#111C44] text-white shadow-sm'
+                          : 'border border-slate-200 bg-white text-[#111C44] hover:bg-[#EEF2F7]'
                       }`}
                     >
-                      {idx + 1}. {p.fullName}
+                      {r.originCity} → {r.destinationCity}
                     </button>
                   );
                 })}
               </div>
-            </div>
-          )}
 
-          {/* Live Passenger List with Voice-Edit Highlights */}
-          <div className="space-y-2 border-t border-slate-200 pt-3">
-            <div className="flex items-center justify-between">
-              <p className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#162657]">
-                <Users className="h-4 w-4 text-[#F47C20]" />
-                <span>Passengers ({draft.passengers.length})</span>
-              </p>
-              <span className="text-[11px] font-semibold text-slate-500">
-                Scan documents or speak to add / fix
-              </span>
-            </div>
+              {/* Stacked Pick-up & Drop-off with Swap Pill (Accepts ANY Custom Place) */}
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1.5 block text-xs font-extrabold text-[#162657]">
+                    {locale === 'ar-SA'
+                      ? 'نقطة الانطلاق'
+                      : locale === 'ur-PK'
+                        ? 'روانگی کا مقام'
+                        : 'Pick-up location'}
+                  </label>
+                  <input
+                    type="text"
+                    list="voice-ksa-hubs"
+                    value={draft.originCity}
+                    onChange={(e) => {
+                      const nextOrigin = e.target.value;
+                      const primaryCp =
+                        resolveCheckpointsForRoute(nextOrigin, draft.destinationCity)[0]
+                          ?.nameEn ?? '';
+                      updateDraft({
+                        originCity: nextOrigin,
+                        checkpointName: primaryCp,
+                        borderCrossing: primaryCp,
+                      });
+                    }}
+                    placeholder="Jeddah Airport (KAIA) or any custom location"
+                    className="min-h-[54px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                  />
+                </div>
 
-            {draft.passengers.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] px-4 py-4 text-center text-xs font-semibold text-slate-500">
-                No passengers yet — scan passports/PDFs or tap the Mic to add passengers.
-              </p>
-            ) : (
-              <div className="max-h-[280px] space-y-2 overflow-y-auto pr-1">
-                {draft.passengers.map((p: PassengerDraftRow, idx: number) => {
-                  const isHighlighted = highlightedPaxIndices.includes(idx);
-                  return (
-                    <div
-                      key={`${idx}-${p.passportNo}`}
-                      className={`flex items-center justify-between gap-2 rounded-xl border-2 px-3 py-2.5 transition-colors ${
-                        isHighlighted
-                          ? 'border-emerald-500 bg-emerald-50'
-                          : 'border-slate-200 bg-[#F8FAFC]'
-                      }`}
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="block text-xs font-extrabold text-[#162657]">
+                      {locale === 'ar-SA'
+                        ? 'نقطة الوصول'
+                        : locale === 'ur-PK'
+                          ? 'منزل کا مقام'
+                          : 'Drop-off location'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextOrigin = draft.destinationCity;
+                        const nextDest = draft.originCity;
+                        const resolved = resolveCheckpointsForRoute(nextOrigin, nextDest);
+                        const primaryCp = resolved[0]?.nameEn ?? '';
+                        updateDraft({
+                          originCity: nextOrigin,
+                          destinationCity: nextDest,
+                          checkpointName: primaryCp,
+                          borderCrossing: primaryCp,
+                        });
+                      }}
+                      className="ft-press inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-extrabold text-[#162657] shadow-sm hover:border-[#F47C20] hover:text-[#F47C20]"
+                      aria-label="Swap Origin and Destination"
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-extrabold text-[#162657]">
-                          {idx + 1}. {p.fullName}
-                        </p>
-                        <p className="truncate text-[11px] font-semibold text-slate-600">
-                          <span dir="ltr">{p.passportNo}</span> • {p.nationality} •{' '}
-                          <span className="font-extrabold text-saudi-green-dark">
-                            {p.visaType}
-                          </span>
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateDraft({
-                            passengers: draft.passengers.filter((_, i) => i !== idx),
-                            mutamerCount: String(Math.max(0, draft.passengers.length - 1)),
-                          })
-                        }
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50"
-                        aria-label="Remove passenger"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Generate & Share Actions */}
-          <div className="grid gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
-            <button
-              type="button"
-              disabled={generatingPdf}
-              onClick={() => void handleGenerateAndShare(true)}
-              className="flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-saudi-green px-5 text-sm font-black text-white shadow-md hover:bg-saudi-green-dark disabled:opacity-60"
-            >
-              {generatingPdf ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : (
-                <Share2 className="h-5 w-5" />
-              )}
-              <span>
-                {generatingPdf
-                  ? 'Generating Kashaf...'
-                  : 'Generate Kashaf & Share WhatsApp'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={generatingPdf}
-              onClick={() => void handleGenerateAndShare(false)}
-              className="flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl border-2 border-[#162657] bg-white px-5 text-sm font-black text-[#162657] hover:bg-[#EEF2FF] disabled:opacity-60"
-            >
-              <MapPin className="h-5 w-5 text-[#F47C20]" />
-              <span>Save Kashaf PDF Only</span>
-            </button>
-          </div>
-
-          {generatedResult && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-3.5 text-xs font-extrabold text-emerald-900">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-                <span>
-                  Kashaf {generatedResult.manifestNumber} saved & synced to Admin Panel!
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void generateAndShare(generatedResult.pdfInput)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-black text-white hover:bg-emerald-700"
-              >
-                <Share2 className="h-4 w-4" />
-                <span>Share Again</span>
-              </button>
-            </div>
-          )}
-        </section>
-      </main>
-
-      {/* Permanently Pinned Floating Voice Assistant Dock with Rich Multi-State Animations */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
-        <div className="pointer-events-auto mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-2xl border-2 border-[#162657]/25 bg-[#111C44]/95 px-3 py-2.5 text-white shadow-2xl backdrop-blur-md">
-          {/* Animated Multi-State Mic Button */}
-          <div className="relative shrink-0">
-            {/* Idle: Soft ambient breathing glow */}
-            {!recording && !processingVoice && !isSpeaking && (
-              <span className="pointer-events-none absolute -inset-1 rounded-2xl bg-[#F47C20]/30 blur-xs animate-pulse" />
-            )}
-
-            {/* Listening: Dual expanding sonar ripple rings */}
-            {recording && (
-              <>
-                <span className="pointer-events-none absolute -inset-2 rounded-2xl border-2 border-red-400/70 animate-ping" />
-                <span className="pointer-events-none absolute -inset-1 rounded-2xl bg-red-500/35 animate-pulse" />
-              </>
-            )}
-
-            {/* Processing: Rotating luminous ring */}
-            {processingVoice && (
-              <span className="pointer-events-none absolute -inset-1 rounded-2xl border-2 border-dashed border-amber-300 animate-spin" />
-            )}
-
-            {/* Speaking: Emerald rhythmic aura */}
-            {isSpeaking && !recording && !processingVoice && (
-              <span className="pointer-events-none absolute -inset-1 rounded-2xl bg-emerald-400/30 blur-xs animate-pulse" />
-            )}
-
-            <button
-              type="button"
-              disabled={processingVoice}
-              onClick={handleToggleMic}
-              className={`relative flex min-h-[52px] items-center gap-2 rounded-xl px-4 text-xs font-black shadow-lg transition-all active:scale-95 ${
-                recording
-                  ? 'bg-red-600 text-white'
-                  : processingVoice
-                    ? 'bg-amber-500 text-white'
-                    : isSpeaking
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-[#F47C20] text-white hover:bg-[#DF6A11]'
-              }`}
-              aria-label={recording ? 'Stop voice recording' : 'Tap to speak'}
-            >
-              {processingVoice ? (
-                <>
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                  <span>Thinking...</span>
-                </>
-              ) : recording ? (
-                <>
-                  <MicOff className="h-5 w-5 animate-pulse" />
-                  <span>Stop ({recordingSec}s)</span>
-                </>
-              ) : isSpeaking ? (
-                <>
-                  <div className="flex h-4 items-end gap-0.5">
-                    <span className="h-2.5 w-1 rounded-full bg-white animate-bounce" style={{ animationDelay: '0ms' }} />
-                    <span className="h-4 w-1 rounded-full bg-white animate-bounce" style={{ animationDelay: '120ms' }} />
-                    <span className="h-3 w-1 rounded-full bg-white animate-bounce" style={{ animationDelay: '240ms' }} />
-                    <span className="h-4 w-1 rounded-full bg-white animate-bounce" style={{ animationDelay: '360ms' }} />
+                      <ArrowUpDown className="h-3.5 w-3.5" />
+                      <span>
+                        {locale === 'ar-SA' ? 'تبديل' : locale === 'ur-PK' ? 'تبدیل' : 'Swap'}
+                      </span>
+                    </button>
                   </div>
-                  <span>Speaking</span>
-                </>
-              ) : (
-                <>
-                  <Mic className="h-5 w-5" />
-                  <span>Speak</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <div className="min-w-0 flex-1">
-            {recording ? (
-              <div className="flex items-center gap-2">
-                <div className="flex h-5 items-end gap-0.5">
-                  {audioLevels.map((lvl, i) => (
-                    <span
-                      key={i}
-                      className="w-1 rounded-full bg-[#F47C20] transition-all duration-100"
-                      style={{ height: `${Math.max(25, lvl)}%` }}
-                    />
-                  ))}
+                  <input
+                    type="text"
+                    list="voice-ksa-hubs"
+                    value={draft.destinationCity}
+                    onChange={(e) => {
+                      const nextDest = e.target.value;
+                      const primaryCp =
+                        resolveCheckpointsForRoute(draft.originCity, nextDest)[0]
+                          ?.nameEn ?? '';
+                      updateDraft({
+                        destinationCity: nextDest,
+                        checkpointName: primaryCp,
+                        borderCrossing: primaryCp,
+                      });
+                    }}
+                    placeholder="Makkah Hotels or any custom location"
+                    className="min-h-[54px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                  />
                 </div>
-                <span className="truncate text-xs font-extrabold text-amber-200">
-                  Listening in any language...
-                </span>
-              </div>
-            ) : isSpeaking ? (
-              <div className="flex items-center gap-2">
-                <div className="flex h-4 items-end gap-0.5">
-                  <span className="h-2 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '0ms' }} />
-                  <span className="h-4 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '100ms' }} />
-                  <span className="h-3 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '200ms' }} />
-                  <span className="h-4 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '300ms' }} />
-                  <span className="h-2.5 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '400ms' }} />
-                </div>
-                <span className="truncate text-xs font-extrabold text-emerald-300">
-                  Speaking (English Male)...
-                </span>
-              </div>
-            ) : (
-              <p className="truncate text-xs font-bold text-slate-200">
-                {assistantReply
-                  ? assistantReply
-                  : detectedLanguage
-                    ? `Input: ${detectedLanguage} • English Male Reply`
-                    : 'Voice Co-Pilot pinned — speak any language'}
-              </p>
-            )}
-          </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {assistantReply && (
-              <button
-                type="button"
-                onClick={() => {
-                  unlockHtmlAudio();
-                  speakAssistantReply(assistantReply, 'en-US', true);
-                }}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25"
-                title="Replay voice reply"
-                aria-label="Replay voice reply"
-              >
-                <Volume2 className="h-4 w-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setTtsEnabled((v) => {
-                  if (v) stopAllSpeech();
-                  return !v;
+                {/* Auto-Detected Saudi Checkpoints & Editable Override */}
+                <div className="rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-[#162657]">
+                      {routeCheckpoints.length > 0
+                        ? locale === 'ar-SA'
+                          ? 'نقطة التفتيش / الميقات (تلقائي)'
+                          : locale === 'ur-PK'
+                            ? 'چیک پوائنٹ / میقات (خودکار)'
+                            : 'Saudi Checkpoint / Miqat (Auto)'
+                        : 'Checkpoint / Miqat (Optional — Custom Route)'}
+                    </label>
+                    {routeCheckpoints.length > 0 && (
+                      <span className="rounded-full bg-[#E6F4EC] px-2 py-0.5 text-[10px] font-extrabold text-[#006C35]">
+                        {routeCheckpoints.length} detected
+                      </span>
+                    )}
+                  </div>
+
+                  {routeCheckpoints.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {routeCheckpoints.map((cp) => (
+                        <button
+                          key={cp.code}
+                          type="button"
+                          onClick={() =>
+                            updateDraft({
+                              checkpointName: cp.nameEn,
+                              borderCrossing: cp.nameEn,
+                            })
+                          }
+                          className={`min-h-[32px] rounded-full border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                            activeCheckpoint === cp.nameEn
+                              ? 'border-[#006C35] bg-[#006C35] text-white'
+                              : 'border-slate-200 bg-white text-[#162657] hover:border-[#006C35]'
+                          }`}
+                        >
+                          {locale === 'ar-SA' ? cp.nameAr : cp.nameEn}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <input
+                    type="text"
+                    list="voice-ksa-checkpoints"
+                    value={activeCheckpoint}
+                    onChange={(e) =>
+                      updateDraft({
+                        checkpointName: e.target.value,
+                        borderCrossing: e.target.value,
+                      })
+                    }
+                    placeholder="Auto-filled checkpoint (or type custom)"
+                    className="mt-2 min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Journey Date + Journey Time & Now Badge */}
+              <div className="mt-4 grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
+                <div className="min-w-0">
+                  <label className="mb-1.5 block text-xs font-extrabold text-[#162657]">
+                    {locale === 'ar-SA'
+                      ? 'تاريخ الرحلة'
+                      : locale === 'ur-PK'
+                        ? 'سفر کی تاریخ'
+                        : 'Journey date'}
+                  </label>
+                  <input
+                    type="date"
+                    dir="ltr"
+                    value={normalizeIsoDate(draft.tripDate)}
+                    onChange={(e) =>
+                      updateDraft({ tripDate: normalizeIsoDate(e.target.value) })
+                    }
+                    className="min-h-[52px] w-full min-w-0 rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3 text-sm font-extrabold text-[#111C44] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <div className="mb-1.5 flex items-center justify-between gap-1">
+                    <label className="truncate text-xs font-extrabold text-[#162657]">
+                      {locale === 'ar-SA'
+                        ? 'وقت الرحلة'
+                        : locale === 'ur-PK'
+                          ? 'سفر کا وقت'
+                          : 'Journey time'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const now = new Date();
+                        updateDraft({
+                          tripDate: now.toISOString().slice(0, 10),
+                          tripTime: now.toTimeString().slice(0, 5),
+                        });
+                      }}
+                      className="shrink-0 rounded-lg bg-[#FFEBD6] px-2.5 py-0.5 text-xs font-bold text-[#D9650F] transition-colors hover:bg-[#F47C20] hover:text-white"
+                    >
+                      {locale === 'ar-SA' ? 'الآن' : locale === 'ur-PK' ? 'ابھی' : 'Now'}
+                    </button>
+                  </div>
+                  <input
+                    type="time"
+                    dir="ltr"
+                    value={draft.tripTime}
+                    onChange={(e) => updateDraft({ tripTime: e.target.value })}
+                    className="min-h-[52px] w-full min-w-0 rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-3 text-sm font-extrabold text-[#111C44] focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Customer / Group Name + 1-Tap Extracted Passenger Selector */}
+              <div className="mt-4 space-y-2 border-t border-slate-200/80 pt-4">
+                <label className="block text-xs font-extrabold text-[#162657]">
+                  {locale === 'ar-SA'
+                    ? 'اسم العميل / المجموعة'
+                    : locale === 'ur-PK'
+                      ? 'کسٹمر / گروپ کا نام'
+                      : 'Customer / Group Name'}
+                </label>
+                <input
+                  type="text"
+                  value={draft.customerName}
+                  onChange={(e) =>
+                    updateDraft({
+                      customerName: e.target.value,
+                      umrahGroupName: e.target.value,
+                    })
+                  }
+                  placeholder="Enter customer/group name or pick from passengers"
+                  className="min-h-[48px] w-full rounded-2xl border border-slate-200/80 bg-[#EEF2F7] px-4 text-sm font-semibold text-[#111C44] placeholder:text-slate-400 focus:border-[#F47C20] focus:bg-white focus:outline-none"
+                />
+
+                {draft.passengers.length > 0 && (
+                  <div className="space-y-2 rounded-2xl border border-slate-200/80 bg-[#F8FAFC] p-3">
+                    <select
+                      value={
+                        draft.passengers.some((p) => p.fullName === draft.customerName)
+                          ? draft.customerName
+                          : ''
+                      }
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        const idx = draft.passengers.findIndex(
+                          (p) => p.fullName === e.target.value
+                        );
+                        setCustomerIndex(idx);
+                        updateDraft({
+                          customerName: e.target.value,
+                          umrahGroupName: e.target.value,
+                        });
+                      }}
+                      aria-label="Select Customer from Extracted Passengers"
+                      className="min-h-[42px] w-full rounded-xl border border-[#006C35]/40 bg-white px-3 text-xs font-extrabold text-[#162657] focus:border-[#006C35] focus:outline-none"
+                    >
+                      <option value="">-- Select Customer from Extracted Passengers --</option>
+                      {draft.passengers.map((p, idx) => (
+                        <option key={`cust-opt-${idx}-${p.passportNo}`} value={p.fullName}>
+                          {idx + 1}. {p.fullName}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {draft.passengers.map((p, idx) => {
+                        const isCust = draft.customerName === p.fullName;
+                        return (
+                          <button
+                            key={`cust-pill-${idx}-${p.passportNo}`}
+                            type="button"
+                            onClick={() => {
+                              setCustomerIndex(idx);
+                              updateDraft({
+                                customerName: p.fullName,
+                                umrahGroupName: p.fullName,
+                              });
+                            }}
+                            className={`min-h-[32px] rounded-full border px-3 py-1 text-[11px] font-extrabold transition-colors ${
+                              isCust
+                                ? 'border-[#006C35] bg-[#006C35] text-white'
+                                : 'border-slate-300 bg-white text-[#162657] hover:border-[#006C35]'
+                            }`}
+                          >
+                            {idx + 1}. {p.fullName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Section 2 · Standard PassengersDrawer (Exact Same UI & OCR as /driver) */}
+            <PassengersDrawer
+              passengers={draft.passengers}
+              customerIndex={customerIndex}
+              onSelectCustomer={(idx) => {
+                setCustomerIndex(idx);
+                const chosen = idx >= 0 ? draft.passengers[idx]?.fullName : '';
+                if (chosen) {
+                  updateDraft({ customerName: chosen, umrahGroupName: chosen });
+                }
+              }}
+              onChange={(next) => {
+                const prevLen = draft.passengers.length;
+                const safeIdx =
+                  next.length === 0
+                    ? -1
+                    : customerIndex < 0 || customerIndex >= next.length
+                      ? 0
+                      : customerIndex;
+                setCustomerIndex(safeIdx);
+                const chosenName =
+                  safeIdx >= 0 ? next[safeIdx]?.fullName ?? '' : '';
+                updateDraft({
+                  passengers: next,
+                  mutamerCount: String(next.length),
+                  ...(chosenName && !draft.customerName
+                    ? { customerName: chosenName, umrahGroupName: chosenName }
+                    : {}),
+                });
+                if (next.length > prevLen) {
+                  const added = next.length - prevLen;
+                  const msg = `Added ${added} passenger${added === 1 ? '' : 's'} to your Kashaf.`;
+                  setAssistantReply(msg);
+                  speakAssistantReply(msg);
+                }
+              }}
+              onTripMetadataDetected={(meta) => {
+                const nextOrigin = meta.originCity && !draft.originCity ? meta.originCity : draft.originCity;
+                const nextDest = meta.destinationCity && !draft.destinationCity ? meta.destinationCity : draft.destinationCity;
+                const autoCp =
+                  nextOrigin && nextDest && !draft.checkpointName
+                    ? resolveCheckpointsForRoute(nextOrigin, nextDest)[0]?.nameEn ?? ''
+                    : '';
+                updateDraft({
+                  ...(meta.customerName && !draft.customerName
+                    ? {
+                        customerName: meta.customerName,
+                        umrahGroupName: meta.customerName,
+                      }
+                    : {}),
+                  ...(meta.originCity && !draft.originCity
+                    ? { originCity: meta.originCity }
+                    : {}),
+                  ...(meta.destinationCity && !draft.destinationCity
+                    ? { destinationCity: meta.destinationCity }
+                    : {}),
+                  ...(autoCp ? { checkpointName: autoCp, borderCrossing: autoCp } : {}),
+                  ...(meta.tripDate && normalizeIsoDate(meta.tripDate)
+                    ? { tripDate: normalizeIsoDate(meta.tripDate) }
+                    : {}),
+                  ...(meta.tripTime ? { tripTime: meta.tripTime } : {}),
                 });
               }}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-                ttsEnabled
-                  ? 'bg-emerald-500/25 text-emerald-200 hover:bg-emerald-500/35'
-                  : 'bg-white/10 text-slate-400 hover:bg-white/20'
-              }`}
-              title={ttsEnabled ? 'Mute voice replies' : 'Unmute voice replies'}
-              aria-label="Toggle voice mute"
+            />
+
+            {/* Compact 16-Point Safety Inspection Status Pill */}
+            <section className="flex flex-wrap items-center justify-between gap-2 rounded-3xl border border-slate-200/80 bg-white px-5 py-3.5 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
+              <div className="flex items-center gap-2">
+                <ClipboardCheck className="h-5 w-5 text-[#006C35]" />
+                <span className="text-xs font-black text-[#162657]">
+                  16-Point Vehicle Safety Inspection
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  updateDraft({
+                    inspectionChecklist: { ...DEFAULT_INSPECTION_CHECKLIST },
+                  })
+                }
+                className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+                  passedSafetyCount === 16
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-100 text-amber-900'
+                }`}
+              >
+                {passedSafetyCount}/16 OK
+              </button>
+            </section>
+
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-xl border-2 border-red-600 bg-red-50 p-4 text-sm font-extrabold text-red-700"
+              >
+                {formError}
+              </div>
+            )}
+
+            {pdfError && (
+              <div
+                role="alert"
+                className="rounded-xl border-2 border-red-600 bg-red-50 p-4 text-sm font-extrabold text-red-700"
+              >
+                {pdfError}
+              </div>
+            )}
+
+            {/* Primary Action Button (Exact Same #F47C20 68px CTA as /driver, No Signature Required) */}
+            <button
+              type="button"
+              disabled={submitting || isGenerating || isSaving}
+              onClick={() => void handleGenerateAndSend()}
+              className="ft-press flex min-h-[68px] w-full items-center justify-center gap-3 rounded-2xl bg-[#F47C20] px-5 text-lg font-black text-white shadow-lg hover:bg-[#D9650F] disabled:opacity-60 sm:text-xl"
             >
-              {ttsEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+              {submitting || isGenerating ? (
+                <FileCheck2 className="h-6 w-6 shrink-0 animate-pulse sm:h-7 sm:w-7" />
+              ) : (
+                <Send className="h-6 w-6 shrink-0 sm:h-7 sm:w-7" />
+              )}
+              <span className="truncate">
+                {submitting || isGenerating
+                  ? locale === 'ar-SA'
+                    ? 'جاري إعداد الكشف...'
+                    : locale === 'ur-PK'
+                      ? 'کَشَف تیار ہو رہا ہے...'
+                      : 'Generating Manifest...'
+                  : locale === 'ar-SA'
+                    ? 'إصدار وإرسال الكشف (PDF)'
+                    : locale === 'ur-PK'
+                      ? 'کَشَف جاری اور ارسال کریں (PDF)'
+                      : 'Generate & Send Manifest (PDF)'}
+              </span>
             </button>
+
+            {/* Post-Issue Success & One-Tap WhatsApp Share / View PDF (Exact Match to /driver) */}
+            {statusMessage && (
+              <div className="space-y-3 rounded-3xl border border-[#162657]/20 bg-white p-5 shadow-[0_8px_24px_rgba(17,28,68,0.05)]">
+                <div className="flex items-start gap-2.5 text-sm font-black text-[#162657] sm:text-base">
+                  <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#F47C20]" />
+                  <span className="min-w-0 break-words">{statusMessage}</span>
+                </div>
+
+                {issuedHash && lastPdfInput && (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      disabled={isSharing}
+                      onClick={() => void generateAndShare(lastPdfInput)}
+                      className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-black text-white shadow-sm sm:text-base"
+                    >
+                      <Share2 className="h-5 w-5 shrink-0" />
+                      <span>
+                        {locale === 'ar-SA'
+                          ? 'مشاركة واتساب / PDF'
+                          : locale === 'ur-PK'
+                            ? 'واٹس ایپ شیئر / PDF'
+                            : 'WhatsApp Share'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => void generateAndSaveLocal(lastPdfInput)}
+                      className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-saudi-green bg-surface-pure px-4 text-sm font-black text-saudi-green-dark sm:text-base"
+                    >
+                      <Download className="h-5 w-5 shrink-0" />
+                      <span>
+                        {locale === 'ar-SA'
+                          ? 'عرض / حفظ PDF'
+                          : locale === 'ur-PK'
+                            ? 'PDF دیکھیں / محفوظ کریں'
+                            : 'View / Save PDF'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleNewTrip}
+                      className="flex min-h-[58px] items-center justify-center gap-2 rounded-xl border-2 border-slate-400 bg-surface-pure px-4 text-sm font-black text-slate-800 sm:text-base"
+                    >
+                      <RotateCcw className="h-5 w-5 shrink-0" />
+                      <span>
+                        {locale === 'ar-SA'
+                          ? 'رحلة جديدة'
+                          : locale === 'ur-PK'
+                            ? 'نیا سفر'
+                            : 'New Trip'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </main>
+
+          {/* Permanently Pinned Multi-State Animated Voice Assistant Dock */}
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
+            <div className="pointer-events-auto mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-2xl border-2 border-[#162657]/25 bg-[#111C44]/95 px-3 py-2.5 text-white shadow-2xl backdrop-blur-md">
+              <div className="relative shrink-0">
+                {!recording && !processingVoice && !isSpeaking && (
+                  <span className="pointer-events-none absolute -inset-1 rounded-2xl bg-[#F47C20]/30 blur-xs animate-pulse" />
+                )}
+                {recording && (
+                  <>
+                    <span className="pointer-events-none absolute -inset-2 rounded-2xl border-2 border-red-400/70 animate-ping" />
+                    <span className="pointer-events-none absolute -inset-1 rounded-2xl bg-red-500/35 animate-pulse" />
+                  </>
+                )}
+                {processingVoice && (
+                  <span className="pointer-events-none absolute -inset-1 rounded-2xl border-2 border-dashed border-amber-300 animate-spin" />
+                )}
+                {isSpeaking && !recording && !processingVoice && (
+                  <span className="pointer-events-none absolute -inset-1 rounded-2xl bg-emerald-400/30 blur-xs animate-pulse" />
+                )}
+
+                <button
+                  type="button"
+                  disabled={processingVoice}
+                  onClick={handleToggleMic}
+                  className={`relative flex min-h-[52px] items-center gap-2 rounded-xl px-4 text-xs font-black shadow-lg transition-all active:scale-95 ${
+                    recording
+                      ? 'bg-red-600 text-white'
+                      : processingVoice
+                        ? 'bg-amber-500 text-white'
+                        : isSpeaking
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[#F47C20] text-white hover:bg-[#DF6A11]'
+                  }`}
+                  aria-label={recording ? 'Stop voice recording' : 'Tap to speak'}
+                >
+                  {processingVoice ? (
+                    <>
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      <span>Thinking...</span>
+                    </>
+                  ) : recording ? (
+                    <>
+                      <MicOff className="h-5 w-5 animate-pulse" />
+                      <span>Stop ({recordingSec}s)</span>
+                    </>
+                  ) : isSpeaking ? (
+                    <>
+                      <div className="flex h-4 items-end gap-0.5">
+                        <span className="h-2.5 w-1 rounded-full bg-white animate-bounce" style={{ animationDelay: '0ms' }} />
+                        <span className="h-4 w-1 rounded-full bg-white animate-bounce" style={{ animationDelay: '120ms' }} />
+                        <span className="h-3 w-1 rounded-full bg-white animate-bounce" style={{ animationDelay: '240ms' }} />
+                        <span className="h-4 w-1 rounded-full bg-white animate-bounce" style={{ animationDelay: '360ms' }} />
+                      </div>
+                      <span>Speaking</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="h-5 w-5" />
+                      <span>Speak</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="min-w-0 flex-1">
+                {recording ? (
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-5 items-end gap-0.5">
+                      {audioLevels.map((lvl, i) => (
+                        <span
+                          key={i}
+                          className="w-1 rounded-full bg-[#F47C20] transition-all duration-100"
+                          style={{ height: `${Math.max(25, lvl)}%` }}
+                        />
+                      ))}
+                    </div>
+                    <span className="truncate text-xs font-extrabold text-amber-200">
+                      Listening in any language...
+                    </span>
+                  </div>
+                ) : isSpeaking ? (
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-4 items-end gap-0.5">
+                      <span className="h-2 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '0ms' }} />
+                      <span className="h-4 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '100ms' }} />
+                      <span className="h-3 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '200ms' }} />
+                      <span className="h-4 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '300ms' }} />
+                      <span className="h-2.5 w-1 rounded-full bg-emerald-300 animate-bounce" style={{ animationDelay: '400ms' }} />
+                    </div>
+                    <span className="truncate text-xs font-extrabold text-emerald-300">
+                      Speaking (English Male)...
+                    </span>
+                  </div>
+                ) : (
+                  <p className="truncate text-xs font-bold text-slate-200">
+                    {assistantReply
+                      ? assistantReply
+                      : detectedLanguage
+                        ? `Input: ${detectedLanguage} • English Male Reply`
+                        : 'Voice Co-Pilot pinned — speak any language'}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {assistantReply && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockHtmlAudio();
+                      speakAssistantReply(assistantReply, true);
+                    }}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-white hover:bg-white/25"
+                    title="Replay voice reply"
+                    aria-label="Replay voice reply"
+                  >
+                    <Volume2 className="h-4 w-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTtsEnabled((v) => {
+                      if (v) stopAllSpeech();
+                      return !v;
+                    });
+                  }}
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                    ttsEnabled
+                      ? 'bg-emerald-500/25 text-emerald-200 hover:bg-emerald-500/35'
+                      : 'bg-white/10 text-slate-400 hover:bg-white/20'
+                  }`}
+                  title={ttsEnabled ? 'Mute voice replies' : 'Unmute voice replies'}
+                  aria-label="Toggle voice mute"
+                >
+                  {ttsEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
-      </div>
-    </LocationRequiredGate>
+        </LocationRequiredGate>
+      )}
+    </div>
   );
 }
